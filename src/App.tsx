@@ -492,32 +492,43 @@ export default function App() {
           initialTab={initialPortalInfo.breakfastTab}
           onExitToMain={() => setShowBreakfastPortal(false)}
           exitLabel={session ? '返回管理工作台' : '返回統一登入中心'}
+          onOpenSettingsDrawer={() => setMobileDrawerOpen((v) => !v)}
+          settingsDrawerOpen={mobileDrawerOpen}
         />
       </>
     );
 
+    const breakfastDrawerOverlay = (
+      <MobileSettingsDrawer
+        isOpen={mobileDrawerOpen}
+        onClose={() => setMobileDrawerOpen(false)}
+        session={session}
+        lockedPortalRole={lockedPortalRole}
+        viewportMode={viewportMode}
+        isNativeFullscreen={isNativeFullscreen}
+        onSelectViewportMode={handleSelectViewportMode}
+        fontPrefs={fontPrefs}
+        onChangeFontPrefs={handleChangeFontPrefs}
+        onOpenShareModal={() => setShareDeployModal({ open: true, tab: 'share' })}
+        onOpenDeployModal={() => setShareDeployModal({ open: true, tab: 'deploy' })}
+      />
+    );
+
     return (
       <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
-        <ViewportToolbar
-          mode={viewportMode}
-          isNativeFullscreen={isNativeFullscreen}
-          onSelectMode={handleSelectViewportMode}
-          fontPrefs={fontPrefs}
-          onChangeFontPrefs={handleChangeFontPrefs}
-          onOpenShareModal={() => setShareDeployModal({ open: true, tab: 'share' })}
-          onOpenDeployModal={() => setShareDeployModal({ open: true, tab: 'deploy' })}
-        />
         {isMobilePreview ? (
           <MobileDeviceShell
             preset={mobilePreset}
             onChangePreset={setMobilePreset}
             onExitMobileMode={() => handleSelectViewportMode('desktop')}
             scrollContent={breakfastContent}
+            overlayContent={breakfastDrawerOverlay}
           />
         ) : (
           <div className="flex-1 bg-slate-950 overflow-x-auto">
             <div data-viewport={viewportMode} className={getViewportWrapperClass()}>
               {breakfastContent}
+              {breakfastDrawerOverlay}
             </div>
           </div>
         )}
@@ -538,7 +549,7 @@ export default function App() {
     const isMobilePreview = viewportMode === 'mobile';
     const guestScrollContent = (
       <>
-        {/* Mobile Compact Top Bar with Left Three-Line Settings Drawer Trigger */}
+        {/* Compact Top Bar with Left Three-Line Settings Drawer Trigger (visible on mobile; desktop uses clean top-left floating trigger) */}
         <div
           className={`${
             isMobilePreview ? 'flex' : 'flex md:hidden'
@@ -556,8 +567,32 @@ export default function App() {
           <span className="text-sm font-bold text-slate-100 truncate">
             {showPublicJoin ? '新會員自助開通' : '企業智能雲端入口'}
           </span>
-          <div className="w-10 shrink-0" aria-hidden="true" />
+          {!lockedPortalRole ? (
+            <button
+              type="button"
+              onClick={() => setShowBreakfastPortal(true)}
+              className="px-2.5 py-1.5 rounded-lg bg-amber-600/20 hover:bg-amber-600/35 border border-amber-500/50 text-[11px] font-semibold text-amber-200 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              早餐店 POS
+            </button>
+          ) : (
+            <div className="w-10 shrink-0" aria-hidden="true" />
+          )}
         </div>
+
+        {/* Desktop Floating Top-Left Three-Line Trigger (replaces hidden top preview bar cleanly) */}
+        {!isMobilePreview && (
+          <button
+            type="button"
+            onClick={() => setMobileDrawerOpen((v) => !v)}
+            title="開啟版面預覽、字體與系統設定"
+            aria-label={mobileDrawerOpen ? '關閉功能設定抽屜' : '開啟功能設定抽屜'}
+            aria-expanded={mobileDrawerOpen}
+            className="hidden md:flex fixed top-3.5 left-3.5 z-40 w-10 h-10 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 text-slate-100 items-center justify-center shadow-lg backdrop-blur-md transition-colors cursor-pointer"
+          >
+            <Menu className="w-5 h-5" />
+          </button>
+        )}
 
         <LineInAppBanner />
         {showPublicJoin ? (
@@ -599,6 +634,9 @@ export default function App() {
         onChangeFontPrefs={handleChangeFontPrefs}
         onOpenShareModal={() => setShareDeployModal({ open: true, tab: 'share' })}
         onOpenDeployModal={() => setShareDeployModal({ open: true, tab: 'deploy' })}
+        onOpenBreakfastSystem={
+          lockedPortalRole ? undefined : () => setShowBreakfastPortal(true)
+        }
       />
     );
 
@@ -612,6 +650,9 @@ export default function App() {
           onChangeFontPrefs={handleChangeFontPrefs}
           onOpenShareModal={() => setShareDeployModal({ open: true, tab: 'share' })}
           onOpenDeployModal={() => setShareDeployModal({ open: true, tab: 'deploy' })}
+          onOpenBreakfastSystem={
+            lockedPortalRole ? undefined : () => setShowBreakfastPortal(true)
+          }
         />
         {isMobilePreview ? (
           <MobileDeviceShell
@@ -1134,6 +1175,11 @@ export default function App() {
         onChangeFontPrefs={handleChangeFontPrefs}
         onOpenShareModal={() => setShareDeployModal({ open: true, tab: 'share' })}
         onOpenDeployModal={() => setShareDeployModal({ open: true, tab: 'deploy' })}
+        onOpenBreakfastSystem={
+          lockedPortalRole === 'STORE' || lockedPortalRole === 'CENTER'
+            ? undefined
+            : () => setShowBreakfastPortal(true)
+        }
       />
 
       {/* HQ-Only Floating Bottom Quick Toolbar & Global Lookup Modal */}
@@ -1182,6 +1228,11 @@ export default function App() {
         onChangeFontPrefs={handleChangeFontPrefs}
         onOpenShareModal={() => setShareDeployModal({ open: true, tab: 'share' })}
         onOpenDeployModal={() => setShareDeployModal({ open: true, tab: 'deploy' })}
+        onOpenBreakfastSystem={
+          lockedPortalRole === 'STORE' || lockedPortalRole === 'CENTER'
+            ? undefined
+            : () => setShowBreakfastPortal(true)
+        }
       />
 
       {isMobileMode ? (

@@ -555,6 +555,35 @@ export class ERPEngine {
           existingTracking.photoUrl = DEFAULT_SHEET_PHOTO_URL;
         }
       }
+
+      // 李永吉 (A-00064) 伺服器端預設永久綁定「傳統理療師系統」(TCM_THERAPIST + TCM 模組)
+      if (mid === 'A-00064') {
+        const curPacks = this.memberWorkspacePacks.get(mid) || ['CONTACT', 'EVENT'];
+        if (!curPacks.includes('TCM')) {
+          this.memberWorkspacePacks.set(mid, Array.from(new Set(['CONTACT', 'EVENT', ...curPacks, 'TCM'])));
+        }
+        const curMeta = this.memberWorkspaceMeta.get(mid);
+        const curSubs = { ...(curMeta?.subscriptions || {}) };
+        if (!curSubs.TCM || curSubs.TCM.status === 'NOT_ORDERED') {
+          curSubs.TCM = {
+            moduleKey: 'TCM',
+            licenseCode: 'SW-TCM-A00064',
+            status: 'TRIAL_ACTIVE',
+            activatedAt: now.toISOString(),
+            expiresAt: trialExpiry,
+            monthlyRentNtd: 100,
+            totalRenewalsCount: 0,
+          };
+        }
+        this.memberWorkspaceMeta.set(mid, {
+          ...(curMeta || {}),
+          subscriptions: curSubs,
+          profession: curMeta?.profession || 'TCM_THERAPIST',
+          customModules: curMeta?.customModules || [],
+          orderReceipts: curMeta?.orderReceipts || [],
+          updatedAt: curMeta?.updatedAt || now.toISOString(),
+        });
+      }
     }
 
     // 同步將既有的空白或舊預設圖庫照片統一更新為新版試算表預設圖片
@@ -4622,6 +4651,13 @@ export class ERPEngine {
 
     // Ensure BOOKING pack is reflected if server has an active BookingProfile
     let resolvedPacks = packs ? [...packs] : null;
+    if (keyMid === 'A-00064') {
+      if (!resolvedPacks) {
+        resolvedPacks = ['CONTACT', 'EVENT', 'TCM'];
+      } else if (!resolvedPacks.includes('TCM')) {
+        resolvedPacks.push('TCM');
+      }
+    }
     if (this.bookingProfiles.has(keyMid)) {
       if (!resolvedPacks) {
         resolvedPacks = ['CONTACT', 'EVENT', 'BOOKING'];
@@ -4630,11 +4666,18 @@ export class ERPEngine {
       }
     }
 
+    const resolvedProfession =
+      meta && meta.profession !== undefined
+        ? meta.profession ?? (keyMid === 'A-00064' ? 'TCM_THERAPIST' : null)
+        : keyMid === 'A-00064'
+          ? 'TCM_THERAPIST'
+          : undefined;
+
     return {
       unlockedPacks: resolvedPacks,
       recordsBySys,
       subscriptions: meta?.subscriptions ? { ...meta.subscriptions } : null,
-      profession: meta ? (meta.profession ?? null) : undefined,
+      profession: resolvedProfession,
       customModules: meta?.customModules ? [...meta.customModules] : null,
       orderReceipts: meta?.orderReceipts ? [...meta.orderReceipts] : null,
       metaUpdatedAt: meta?.updatedAt || null,

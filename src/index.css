@@ -39,6 +39,9 @@
   .ais-viewport-frame[data-viewport="mobile"] {
     transform: translateZ(0);
   }
+  .ais-viewport-frame[data-viewport="mobile"] .bf-pos-root {
+    min-height: 100%;
+  }
 }
 
 .ais-viewport-frame[data-viewport="mobile"] .ais-desktop-nav,
@@ -184,5 +187,601 @@
 .ais-viewport-frame[data-viewport="tablet"] .lg\:grid-cols-6 {
   grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
 }
+
+/* =========================================================================
+   Breakfast POS System: 24 Selectable Background Color Themes (12 Dark + 12 Light)
+   ========================================================================= */
+.bf-pos-root {
+  color-scheme: dark;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+.bf-pos-root[data-pos-mode="light"] {
+  color-scheme: light;
+  --color-emerald-400: #047857;
+  --color-emerald-300: #065f46;
+  --color-emerald-200: #064e3b;
+  --color-emerald-950: #e3f7ec;
+  --color-amber-400: #b45309;
+  --color-amber-300: #92400e;
+  --color-amber-200: #78350f;
+  --color-amber-950: #fef3c7;
+  --color-sky-400: #0369a1;
+  --color-sky-300: #075985;
+  --color-sky-200: #0c4a6e;
+  --color-sky-950: #e0f2fe;
+  --color-rose-400: #be123c;
+  --color-rose-300: #9f1239;
+  --color-rose-950: #ffe4e6;
+  --color-indigo-300: #4338ca;
+  --color-violet-300: #6d28d9;
+}
+
+/* --- 12 Dark Themes --- */
+.bf-pos-root[data-pos-theme="midnight"] {
+  color-scheme: dark;
+}
+
+.bf-pos-root[data-pos-theme="obsidian"] {
+  --color-slate-950: #09090b; --color-slate-900: #18181b; --color-slate-800: #27272a; --color-slate-700: #3f3f46;
+  --color-slate-600: #71717a; --color-slate-500: #a1a1aa; --color-slate-400: #b8b8c0; --color-slate-300: #d4d4d8;
+  --color-slate-200: #e4e4e7; --color-slate-100: #fafafa;
+}
+
+.bf-pos-root[data-pos-theme="espresso"] {
+  --color-slate-950: #160e0a; --color-slate-900: #231711; --color-slate-800: #3b271d; --color-slate-700: #553b2d;
+  --color-slate-600: #82614e; --color-slate-500: #a98b79; --color-slate-400: #cbb3a4; --color-slate-300: #e2d1c6;
+  --color-slate-200: #f0e5dd; --color-slate-100: #faf4ef;
+}
+
+.bf-pos-root[data-pos-theme="cocoa"] {
+  --color-slate-950: #1e1510; --color-slate-900: #2e2119; --color-slate-800: #493529; --color-slate-700: #63493a;
+  --color-slate-600: #8e705e; --color-slate-500: #b29684; --color-slate-400: #d1bcad; --color-slate-300: #e6d7cc;
+  --color-slate-200: #f3e9e2; --color-slate-100: #fbf6f2;
+}
+
+.bf-pos-root[data-pos-theme="wine"] {
+  --color-slate-950: #1b0a10; --color-slate-900: #2c121c; --color-slate-800: #4a2030; --color-slate-700: #662e43;
+  --color-slate-600: #915169; --color-slate-500: #b57b91; --color-slate-400: #d4a7b8; --color-slate-300: #e8cad5;
+  --color-slate-200: #f4e2e9; --color-slate-100: #fcf3f6;
+}
+
+.bf-pos-root[data-pos-theme="plum"] {
+  --color-slate-950: #160b21; --color-slate-900: #251436; --color-slate-800: #3d2259; --color-slate-700: #553378;
+  --color-slate-600: #7e5aa3; --color-slate-500: #a485c4; --color-slate-400: #c4aedc; --color-slate-300: #dcd0ec;
+  --color-slate-200: #ece4f6; --color-slate-100: #f8f4fc;
+}
+
+.bf-pos-root[data-pos-theme="indigo"] {
+  --color-slate-950: #0b0d26; --color-slate-900: #161940; --color-slate-800: #272c66; --color-slate-700: #3a418a;
+  --color-slate-600: #6169b3; --color-slate-500: #8a91d1; --color-slate-400: #b0b6e6; --color-slate-300: #d0d4f2;
+  --color-slate-200: #e6e8f9; --color-slate-100: #f4f5fe;
+}
+
+.bf-pos-root[data-pos-theme="ocean"] {
+  --color-slate-950: #051126; --color-slate-900: #0c1f3d; --color-slate-800: #1c3760; --color-slate-700: #2c5085;
+  --color-slate-600: #4f74a8; --color-slate-500: #789bc9; --color-slate-400: #a2bfe2; --color-slate-300: #c9dcf2;
+  --color-slate-200: #e3eef9; --color-slate-100: #f2f8ff;
+}
+
+.bf-pos-root[data-pos-theme="teal"] {
+  --color-slate-950: #04181c; --color-slate-900: #0a292f; --color-slate-800: #16444d; --color-slate-700: #23606c;
+  --color-slate-600: #458591; --color-slate-500: #6faab5; --color-slate-400: #99cad3; --color-slate-300: #c2e2e8;
+  --color-slate-200: #def1f5; --color-slate-100: #f1fafc;
+}
+
+.bf-pos-root[data-pos-theme="forest"] {
+  --color-slate-950: #051611; --color-slate-900: #0b241c; --color-slate-800: #183d31; --color-slate-700: #265949;
+  --color-slate-600: #467867; --color-slate-500: #72a392; --color-slate-400: #9dc6b8; --color-slate-300: #c4e0d6;
+  --color-slate-200: #e0efea; --color-slate-100: #f2faf7;
+}
+
+.bf-pos-root[data-pos-theme="olive"] {
+  --color-slate-950: #111609; --color-slate-900: #1d2511; --color-slate-800: #323f1e; --color-slate-700: #48592d;
+  --color-slate-600: #6f8252; --color-slate-500: #95a879; --color-slate-400: #b8c8a0; --color-slate-300: #d5e0c4;
+  --color-slate-200: #e8efe0; --color-slate-100: #f6f9f1;
+}
+
+.bf-pos-root[data-pos-theme="bronze"] {
+  --color-slate-950: #1a1308; --color-slate-900: #2b200e; --color-slate-800: #473619; --color-slate-700: #634c25;
+  --color-slate-600: #8f7447; --color-slate-500: #b39a6f; --color-slate-400: #d1be9a; --color-slate-300: #e6d9bf;
+  --color-slate-200: #f3ebda; --color-slate-100: #fbf7ef;
+}
+
+/* --- 12 Light Themes --- */
+.bf-pos-root[data-pos-theme="snow"] {
+  --color-slate-950: #eef2f6; --color-slate-900: #ffffff; --color-slate-800: #d6dfe9; --color-slate-700: #bcc9d8;
+  --color-slate-600: #7c8da1; --color-slate-500: #5c6c80; --color-slate-400: #425164; --color-slate-300: #2b3747;
+  --color-slate-200: #1b2431; --color-slate-100: #0f172a;
+}
+
+.bf-pos-root[data-pos-theme="cream"] {
+  --color-slate-950: #f4ede1; --color-slate-900: #fffdf8; --color-slate-800: #dfd2be; --color-slate-700: #c8b69b;
+  --color-slate-600: #968267; --color-slate-500: #72614b; --color-slate-400: #554635; --color-slate-300: #3d3125;
+  --color-slate-200: #292118; --color-slate-100: #19130d;
+}
+
+.bf-pos-root[data-pos-theme="latte"] {
+  --color-slate-950: #eee2d1; --color-slate-900: #fcf8f1; --color-slate-800: #d8c4aa; --color-slate-700: #bfa688;
+  --color-slate-600: #8f765a; --color-slate-500: #6d5841; --color-slate-400: #52412e; --color-slate-300: #3a2d1f;
+  --color-slate-200: #271e14; --color-slate-100: #17110a;
+}
+
+.bf-pos-root[data-pos-theme="butter"] {
+  --color-slate-950: #f8efd4; --color-slate-900: #fffdf2; --color-slate-800: #e5d4a6; --color-slate-700: #cfb97f;
+  --color-slate-600: #96814c; --color-slate-500: #736136; --color-slate-400: #574824; --color-slate-300: #3e3317;
+  --color-slate-200: #2a220d; --color-slate-100: #191406;
+}
+
+.bf-pos-root[data-pos-theme="apricot"] {
+  --color-slate-950: #f8e7d9; --color-slate-900: #fffaf5; --color-slate-800: #e5c9b3; --color-slate-700: #cfa98d;
+  --color-slate-600: #997458; --color-slate-500: #75563f; --color-slate-400: #593f2d; --color-slate-300: #402c1e;
+  --color-slate-200: #2b1d13; --color-slate-100: #1a1009;
+}
+
+.bf-pos-root[data-pos-theme="sakura"] {
+  --color-slate-950: #f7e6ec; --color-slate-900: #fff9fb; --color-slate-800: #e3c4cf; --color-slate-700: #cca3b2;
+  --color-slate-600: #966c7c; --color-slate-500: #73505d; --color-slate-400: #573a45; --color-slate-300: #3e2730;
+  --color-slate-200: #2a1920; --color-slate-100: #1a0e13;
+}
+
+.bf-pos-root[data-pos-theme="lavender"] {
+  --color-slate-950: #ede7fb; --color-slate-900: #fbf9ff; --color-slate-800: #d2c5ed; --color-slate-700: #b6a4db;
+  --color-slate-600: #7e6da3; --color-slate-500: #5e4f80; --color-slate-400: #463a63; --color-slate-300: #302647;
+  --color-slate-200: #201831; --color-slate-100: #120d1e;
+}
+
+.bf-pos-root[data-pos-theme="sky"] {
+  --color-slate-950: #e3f0fc; --color-slate-900: #f8fbff; --color-slate-800: #bfd8ef; --color-slate-700: #9cbfe0;
+  --color-slate-600: #6487a8; --color-slate-500: #476887; --color-slate-400: #324f6b; --color-slate-300: #20374d;
+  --color-slate-200: #142638; --color-slate-100: #0a1624;
+}
+
+.bf-pos-root[data-pos-theme="glacier"] {
+  --color-slate-950: #e0f2f3; --color-slate-900: #f6fcfc; --color-slate-800: #b8dcde; --color-slate-700: #94c4c7;
+  --color-slate-600: #5c8b8e; --color-slate-500: #406b6e; --color-slate-400: #2c5254; --color-slate-300: #1b3a3c;
+  --color-slate-200: #10282a; --color-slate-100: #08181a;
+}
+
+.bf-pos-root[data-pos-theme="matcha"] {
+  --color-slate-950: #e6f0e8; --color-slate-900: #f9fcf9; --color-slate-800: #c1d8c7; --color-slate-700: #a1c2aa;
+  --color-slate-600: #6b8d75; --color-slate-500: #4b6b54; --color-slate-400: #35523d; --color-slate-300: #223a29;
+  --color-slate-200: #16291c; --color-slate-100: #0d1b11;
+}
+
+.bf-pos-root[data-pos-theme="sage"] {
+  --color-slate-950: #e9ecdf; --color-slate-900: #fafbf6; --color-slate-800: #cdd3ba; --color-slate-700: #b2ba9a;
+  --color-slate-600: #7c8564; --color-slate-500: #5c6447; --color-slate-400: #444b33; --color-slate-300: #2f3521;
+  --color-slate-200: #1f2414; --color-slate-100: #12160b;
+}
+
+.bf-pos-root[data-pos-theme="sand"] {
+  --color-slate-950: #eae7e1; --color-slate-900: #faf9f7; --color-slate-800: #d1cbc1; --color-slate-700: #b7afa3;
+  --color-slate-600: #827a70; --color-slate-500: #615b52; --color-slate-400: #49443d; --color-slate-300: #332f2a;
+  --color-slate-200: #221f1c; --color-slate-100: #141210;
+}
+
+/* Keep food-photo price overlays high-contrast on both dark and light themes */
+.bf-pos-root .bf-photo-scrim {
+  background: linear-gradient(
+    to top,
+    rgba(2, 6, 23, 0.88) 0%,
+    rgba(2, 6, 23, 0.42) 55%,
+    transparent 100%
+  );
+}
+
+.bf-pos-root .bf-photo-overlay {
+  --color-emerald-300: #6ee7b7;
+  --color-rose-300: #fda4af;
+  --color-amber-300: #fcd34d;
+  --color-slate-300: #cbd5e1;
+  --color-slate-200: #e2e8f0;
+}
+
+/* Uniform sleek bounded scrollbars for Breakfast POS blocks (dark & light adaptive) */
+.bf-pos-root .bf-scroll-y,
+.bf-pos-root .bf-scroll-x {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.38) rgba(15, 23, 42, 0.22);
+}
+
+.bf-pos-root .bf-scroll-y {
+  scrollbar-gutter: stable;
+}
+
+.bf-pos-root .bf-scroll-y::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.bf-pos-root .bf-scroll-x::-webkit-scrollbar {
+  height: 6px;
+  width: 6px;
+}
+
+.bf-pos-root .bf-scroll-y::-webkit-scrollbar-track,
+.bf-pos-root .bf-scroll-x::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.25);
+  border-radius: 9999px;
+}
+
+.bf-pos-root .bf-scroll-y::-webkit-scrollbar-thumb,
+.bf-pos-root .bf-scroll-x::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.36);
+  border-radius: 9999px;
+  border: 1px solid transparent;
+  background-clip: content-box;
+  transition: background-color 150ms ease;
+}
+
+.bf-pos-root .bf-scroll-y::-webkit-scrollbar-thumb:hover,
+.bf-pos-root .bf-scroll-x::-webkit-scrollbar-thumb:hover {
+  background: rgba(16, 185, 129, 0.68);
+  border: 1px solid transparent;
+  background-clip: content-box;
+}
+
+.bf-pos-root .bf-scroll-y::-webkit-scrollbar-corner,
+.bf-pos-root .bf-scroll-x::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+.bf-pos-root[data-pos-mode="light"] .bf-scroll-y,
+.bf-pos-root[data-pos-mode="light"] .bf-scroll-x {
+  scrollbar-color: rgba(71, 85, 105, 0.38) rgba(15, 23, 42, 0.08);
+}
+
+.bf-pos-root[data-pos-mode="light"] .bf-scroll-y::-webkit-scrollbar-track,
+.bf-pos-root[data-pos-mode="light"] .bf-scroll-x::-webkit-scrollbar-track {
+  background: rgba(15, 23, 42, 0.08);
+}
+
+.bf-pos-root[data-pos-mode="light"] .bf-scroll-y::-webkit-scrollbar-thumb,
+.bf-pos-root[data-pos-mode="light"] .bf-scroll-x::-webkit-scrollbar-thumb {
+  background: rgba(71, 85, 105, 0.35);
+}
+
+.bf-pos-root[data-pos-mode="light"] .bf-scroll-y::-webkit-scrollbar-thumb:hover,
+.bf-pos-root[data-pos-mode="light"] .bf-scroll-x::-webkit-scrollbar-thumb:hover {
+  background: rgba(5, 150, 105, 0.65);
+}
+
+/* =========================================================================
+   Breakfast POS: True Container-Query Responsive Panels
+   Adapts cleanly to BOTH real browser widths AND simulated Phone/Tablet/Laptop frames
+   ========================================================================= */
+.bf-pos-root {
+  container-type: inline-size;
+  container-name: bf-pos;
+}
+
+.bf-pos-mobile-fab,
+.bf-pos-mobile-menu-layer,
+.bf-pos-mobile-photo-toggle,
+.bf-pos-mobile-panel-bar,
+.bf-pos-mobile-cards {
+  display: none;
+}
+
+.bf-pos-desktop-header {
+  display: block;
+}
+
+.bf-pos-desktop-nav {
+  display: flex;
+}
+
+.bf-pos-desktop-table {
+  display: block;
+}
+
+.bf-pos-split-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.bf-pos-split-main-8 {
+  grid-column: span 8 / span 8;
+}
+
+.bf-pos-split-side-4 {
+  grid-column: span 4 / span 4;
+}
+
+.bf-pos-split-main-7 {
+  grid-column: span 7 / span 7;
+}
+
+.bf-pos-split-side-5 {
+  grid-column: span 5 / span 5;
+}
+
+.bf-pos-split-half {
+  grid-column: span 6 / span 6;
+}
+
+.bf-pos-menu-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.875rem;
+}
+
+.bf-pos-kds-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.bf-pos-table-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+.bf-pos-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+/* Laptop container (1024px – 1279px): balanced 7/5 split & 2-col menu cards */
+@container bf-pos (max-width: 1279px) and (min-width: 1024px) {
+  .bf-pos-split-main-8 {
+    grid-column: span 7 / span 7;
+  }
+  .bf-pos-split-side-4 {
+    grid-column: span 5 / span 5;
+  }
+  .bf-pos-menu-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bf-pos-table-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+/* Desktop/Laptop (>= 1024px): keep both split panels always visible side-by-side */
+@container bf-pos (min-width: 1024px) {
+  .bf-pos-panel-hidden-compact {
+    display: block !important;
+  }
+}
+
+/* Tablet & Mobile container (< 1024px): single-column fluid panels + quick panel switcher */
+@container bf-pos (max-width: 1023px) {
+  .bf-pos-mobile-panel-bar {
+    display: flex;
+  }
+  .bf-pos-split-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+  .bf-pos-split-main-8,
+  .bf-pos-split-side-4,
+  .bf-pos-split-main-7,
+  .bf-pos-split-side-5,
+  .bf-pos-split-half {
+    grid-column: 1 / -1;
+  }
+  .bf-pos-panel-hidden-compact {
+    display: none;
+  }
+  .bf-pos-kds-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+  }
+  .bf-pos-table-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .bf-pos-kpi-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.75rem;
+  }
+}
+
+/* Mobile & Small Tablet (< 768px): single top floating three-line menu button + full-bleed bottom panel + 1/2-col switchable menu cards */
+@container bf-pos (max-width: 767px) {
+  .bf-pos-desktop-header,
+  .bf-pos-desktop-nav {
+    display: none !important;
+  }
+  .bf-pos-mobile-fab,
+  .bf-pos-mobile-photo-toggle {
+    display: inline-flex !important;
+  }
+  .bf-pos-mobile-menu-layer {
+    display: block !important;
+  }
+  .bf-pos-main {
+    display: flex;
+    flex-direction: column;
+    padding-top: 3.5rem !important;
+    padding-left: 0.625rem !important;
+    padding-right: 0.625rem !important;
+    padding-bottom: 0 !important;
+  }
+  .bf-pos-main > :last-child:not(.bf-pos-order-root) {
+    flex: 1 1 auto;
+    padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+  }
+  .bf-pos-order-root {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .bf-pos-bottom-fill-grid {
+    flex: 1 1 auto;
+    display: flex !important;
+    flex-direction: column;
+    margin-left: -0.625rem;
+    margin-right: -0.625rem;
+  }
+  .bf-pos-bottom-fill-panel:not(.bf-pos-panel-hidden-compact) {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    border-radius: 1rem 1rem 0 0 !important;
+    border-left-width: 0 !important;
+    border-right-width: 0 !important;
+    border-bottom-width: 0 !important;
+    padding-bottom: max(1.25rem, env(safe-area-inset-bottom)) !important;
+  }
+  .bf-pos-bottom-fill-side:not(.bf-pos-panel-hidden-compact) {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    padding-left: 0.625rem;
+    padding-right: 0.625rem;
+  }
+  .bf-pos-bottom-fill-card {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    margin-left: -0.625rem;
+    margin-right: -0.625rem;
+    border-radius: 1rem 1rem 0 0 !important;
+    border-left-width: 0 !important;
+    border-right-width: 0 !important;
+    border-bottom-width: 0 !important;
+    padding-bottom: max(1.25rem, env(safe-area-inset-bottom)) !important;
+  }
+  .bf-pos-root[data-crud-mode="true"] .bf-pos-bottom-fill-panel:not(.bf-pos-panel-hidden-compact),
+  .bf-pos-root[data-crud-mode="true"] .bf-pos-bottom-fill-card {
+    padding-bottom: 4.75rem !important;
+  }
+  .bf-pos-menu-scroll,
+  .bf-pos-mobile-unclamp {
+    max-height: none !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    padding-right: 0 !important;
+  }
+  .bf-pos-menu-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.625rem;
+  }
+  .bf-pos-menu-grid[data-mobile-cols="1"] {
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 0.875rem !important;
+  }
+  .bf-pos-menu-grid[data-mobile-cols="1"] .bf-pos-dish-photo {
+    aspect-ratio: 16 / 10;
+    min-height: 176px;
+  }
+  .bf-pos-menu-grid[data-mobile-cols="2"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 0.625rem !important;
+  }
+  .bf-pos-menu-grid[data-mobile-cols="2"] .bf-pos-dish-photo {
+    aspect-ratio: 4 / 3;
+    min-height: 112px;
+  }
+  .bf-pos-menu-grid[data-mobile-cols="2"] > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+  .bf-pos-menu-grid[data-mobile-cols="2"] > :last-child:nth-child(odd) .bf-pos-dish-photo {
+    aspect-ratio: 16 / 10;
+    min-height: 156px;
+  }
+  .bf-pos-kds-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bf-pos-table-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .bf-pos-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.625rem;
+  }
+}
+
+/* Smartphone (< 640px): swap wide transaction table for crisp mobile touch cards */
+@container bf-pos (max-width: 639px) {
+  .bf-pos-desktop-table {
+    display: none;
+  }
+  .bf-pos-mobile-cards {
+    display: block;
+  }
+  .bf-pos-table-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* Ultra-narrow phone (< 360px): respect explicit mobile photo column toggle while defaulting cleanly */
+@container bf-pos (max-width: 359px) {
+  .bf-pos-menu-grid:not([data-mobile-cols="2"]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Responsive Customer Info Form Grid (姓名 · 手機 · 備註) */
+.bf-pos-customer-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 0.625rem;
+}
+
+.bf-pos-cf-pickup {
+  grid-column: span 3 / span 3;
+}
+
+.bf-pos-cf-name {
+  grid-column: span 3 / span 3;
+}
+
+.bf-pos-cf-phone {
+  grid-column: span 3 / span 3;
+}
+
+.bf-pos-cf-note {
+  grid-column: span 6 / span 6;
+}
+
+.bf-pos-cf-note-pickup {
+  grid-column: span 3 / span 3;
+}
+
+/* Tablet & Phone (< 1024px): clean 2-col form — 姓名 & 手機 side-by-side, 備註 full-width below */
+@container bf-pos (max-width: 1023px) {
+  .bf-pos-customer-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+  .bf-pos-cf-pickup {
+    grid-column: 1 / -1;
+  }
+  .bf-pos-cf-name {
+    grid-column: span 1 / span 1;
+  }
+  .bf-pos-cf-phone {
+    grid-column: span 1 / span 1;
+  }
+  .bf-pos-cf-note,
+  .bf-pos-cf-note-pickup {
+    grid-column: 1 / -1;
+  }
+}
+
+@container bf-pos (max-width: 340px) {
+  .bf-pos-customer-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bf-pos-cf-name,
+  .bf-pos-cf-phone {
+    grid-column: 1 / -1;
+  }
+}
+
+
+
 
 

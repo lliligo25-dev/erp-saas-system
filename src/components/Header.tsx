@@ -58,11 +58,10 @@ export const Header: React.FC<HeaderProps> = ({
             <button
               type="button"
               onClick={onOpenMobileDrawer}
+              title="開啟版面預覽、字體與系統設定"
               aria-label={mobileDrawerOpen ? '關閉功能設定抽屜' : '開啟功能設定抽屜'}
               aria-expanded={mobileDrawerOpen}
-              className={`ais-mobile-drawer-btn ${
-                isMobileMode ? 'flex' : 'flex md:hidden'
-              } min-w-[44px] min-h-[44px] -ml-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700/80 text-slate-100 items-center justify-center transition-colors cursor-pointer shrink-0`}
+              className="ais-mobile-drawer-btn flex min-w-[40px] min-h-[40px] -ml-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 border border-slate-700/80 text-slate-100 items-center justify-center transition-colors cursor-pointer shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>

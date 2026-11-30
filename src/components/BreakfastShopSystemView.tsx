@@ -3,31 +3,72 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   ArrowLeft,
   Calculator,
   Check,
-  ChefHat,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
-  Minus,
-  Plus,
+  Eye,
+  EyeOff,
+  Flame,
+  KeyRound,
+  Lock,
+  Menu,
+  Package,
+  Palette,
+  Pencil,
   Printer,
   QrCode,
   Receipt,
-  ShoppingBag,
+  RotateCcw,
+  Save,
+  SlidersHorizontal,
   Trash2,
   Truck,
+  Unlock,
   UtensilsCrossed,
+  X,
 } from 'lucide-react';
 import {
   OFFICIAL_SHARED_APP_URL,
   buildBreakfastPortalUrl,
 } from '../services/rolePortalUrlService';
+import {
+  BREAKFAST_POS_THEMES,
+  BreakfastIngredient,
+  BreakfastPosCustomTexts,
+  BreakfastPosMenuItem,
+  BreakfastPosThemeId,
+  DEFAULT_BREAKFAST_INGREDIENTS,
+  DEFAULT_CRUD_PASSCODE,
+  DEFAULT_POS_CUSTOM_TEXTS,
+  DEFAULT_POS_MENU_ITEMS,
+  POS_STORAGE_KEYS,
+  PosHeldOrder,
+  PosOrderLine,
+  PosOrderTicket,
+  PosOrderType,
+  PosPaymentMethod,
+  PosShiftClosureRecord,
+  StockMovementRecord,
+  applyOrderBomToInventory,
+  calculateDishFoodCost,
+  loadBreakfastPosCustomTexts,
+  readPosStorage,
+  saveBreakfastPosCustomTexts,
+  writePosStorage,
+} from '../services/breakfastPosEngine';
+import { BreakfastPosOrderTab } from './BreakfastPosOrderTab';
+import { BreakfastPosKitchenTab } from './BreakfastPosKitchenTab';
+import { BreakfastPosCheckoutTab } from './BreakfastPosCheckoutTab';
+import { BreakfastPosInventoryTab } from './BreakfastPosInventoryTab';
 
-export type BreakfastTabKey = 'plans' | 'onboarding' | 'order' | 'kitchen';
+export type BreakfastTabKey = 'pos' | 'kitchen' | 'checkout' | 'inventory' | 'plans';
 export type CommercialPlanKey = 'SELF_TYPE' | 'COMPANY_SETUP' | 'ANNUAL_ALL_IN';
 export type BillingCycle = 'annual' | 'monthly';
 export type OnboardingStage =
@@ -60,41 +101,14 @@ export interface BreakfastMerchantOrder {
   note: string;
 }
 
-export interface BreakfastMenuItem {
-  id: string;
-  category: '蛋餅' | '吐司' | '漢堡' | '鐵板麵' | '飲品';
-  name: string;
-  price: number;
-  available: boolean;
-}
-
-export interface KitchenOrderLine {
-  itemId: string;
-  name: string;
-  unitPrice: number;
-  qty: number;
-  modifiers: string[];
-  extraPrice: number;
-}
-
-export interface KitchenTicket {
-  id: string;
-  createdAt: string;
-  shopName: string;
-  tableLabel: string;
-  paymentMethod: '現金' | 'LINE Pay';
-  lines: KitchenOrderLine[];
-  totalAmount: number;
-  status: 'PENDING' | 'COOKING' | 'DONE';
-  note: string;
-}
-
 interface BreakfastShopSystemViewProps {
   initialShopName?: string | null;
   initialTableLabel?: string | null;
   initialTab?: string | null;
   onExitToMain: () => void;
   exitLabel?: string;
+  onOpenSettingsDrawer?: () => void;
+  settingsDrawerOpen?: boolean;
 }
 
 // =========================================================================
@@ -147,35 +161,6 @@ const ANNUAL_ALL_IN_TIERS = [
   },
 ] as const;
 
-const DEFAULT_BREAKFAST_MENU: BreakfastMenuItem[] = [
-  { id: 'M-01', category: '蛋餅', name: '原味手工蛋餅', price: 35, available: true },
-  { id: 'M-02', category: '蛋餅', name: '雙倍起司蛋餅', price: 50, available: true },
-  { id: 'M-03', category: '蛋餅', name: '培根玉米蛋餅', price: 55, available: true },
-  { id: 'M-04', category: '蛋餅', name: '鮪魚洋蔥蛋餅', price: 55, available: true },
-  { id: 'M-05', category: '吐司', name: '招牌火腿蛋吐司', price: 45, available: true },
-  { id: 'M-06', category: '吐司', name: '嫩煎豬排蛋吐司', price: 65, available: true },
-  { id: 'M-07', category: '吐司', name: '花生厚片吐司', price: 35, available: true },
-  { id: 'M-08', category: '漢堡', name: '香煎卡啦雞腿堡', price: 75, available: true },
-  { id: 'M-09', category: '漢堡', name: '厚牛起司蛋漢堡', price: 85, available: true },
-  { id: 'M-10', category: '鐵板麵', name: '蘑菇鐵板麵加蛋', price: 65, available: true },
-  { id: 'M-11', category: '鐵板麵', name: '黑胡椒鐵板麵加豬排蛋', price: 95, available: true },
-  { id: 'M-12', category: '飲品', name: '招牌大冰奶', price: 30, available: true },
-  { id: 'M-13', category: '飲品', name: '非基改豆漿紅茶', price: 30, available: true },
-  { id: 'M-14', category: '飲品', name: '現磨美式黑咖啡', price: 50, available: true },
-];
-
-const QUICK_MODIFIERS = [
-  { label: '半熟蛋', extra: 0 },
-  { label: '全熟蛋', extra: 0 },
-  { label: '不加蔥', extra: 0 },
-  { label: '吐司去邊', extra: 0 },
-  { label: '加起司 +10', extra: 10 },
-  { label: '加蛋 +15', extra: 15 },
-  { label: '微糖去冰', extra: 0 },
-] as const;
-
-const MENU_CATEGORIES: BreakfastMenuItem['category'][] = ['蛋餅', '吐司', '漢堡', '鐵板麵', '飲品'];
-
 const STAGE_META: Record<OnboardingStage, { label: string; textClass: string }> = {
   PENDING_PAYMENT: { label: '待收款確認', textClass: 'text-amber-400' },
   MENU_TYPING: { label: '已收款 · 代打菜單中', textClass: 'text-sky-400' },
@@ -193,8 +178,6 @@ const STAGE_ORDER: OnboardingStage[] = [
 ];
 
 const ORDERS_STORAGE_KEY = 'breakfast_system_merchant_orders_v1';
-const MENU_STORAGE_KEY = 'breakfast_system_menu_items_v1';
-const KITCHEN_STORAGE_KEY = 'breakfast_system_kitchen_tickets_v1';
 
 function readJsonStorage<T>(key: string, fallback: T): T {
   if (typeof window === 'undefined') return fallback;
@@ -217,10 +200,12 @@ function writeJsonStorage<T>(key: string, value: T): void {
 }
 
 function normalizeInitialTab(tab?: string | null): BreakfastTabKey {
-  if (tab === 'onboarding' || tab === 'order' || tab === 'kitchen' || tab === 'plans') {
-    return tab;
-  }
-  return 'plans';
+  if (tab === 'kitchen') return 'kitchen';
+  if (tab === 'checkout') return 'checkout';
+  if (tab === 'inventory') return 'inventory';
+  if (tab === 'plans' || tab === 'onboarding') return 'plans';
+  if (tab === 'order' || tab === 'pos') return 'pos';
+  return 'pos';
 }
 
 export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = ({
@@ -229,9 +214,14 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
   initialTab,
   onExitToMain,
   exitLabel = '返回統一登入中心',
+  onOpenSettingsDrawer,
+  settingsDrawerOpen = false,
 }) => {
   const [activeTab, setActiveTab] = useState<BreakfastTabKey>(() =>
     normalizeInitialTab(initialTab)
+  );
+  const [plansSubTab, setPlansSubTab] = useState<'plans' | 'onboarding'>(() =>
+    initialTab === 'onboarding' ? 'onboarding' : 'plans'
   );
 
   // Plans & 500 NTD (1x5) Dividend Calculator State
@@ -257,35 +247,106 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
   const [boundStoreId, setBoundStoreId] = useState('S-HQ-01');
   const [orderNote, setOrderNote] = useState('');
 
-  // QR Stand Preview State
-  const [previewShopName, setPreviewShopName] = useState(
-    initialShopName?.trim() || '晨光手作早餐店'
+  // QR Stand Preview State (Shop Name persisted across Business & CRUD Modes)
+  const [previewShopName, setPreviewShopName] = useState(() =>
+    initialShopName?.trim() || readPosStorage<string>(POS_STORAGE_KEYS.SHOP_NAME, '晨光手作早餐店')
   );
   const [previewTableLabel, setPreviewTableLabel] = useState(
     initialTableLabel?.trim() || '1 號桌 · 掃碼免排隊'
   );
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
 
-  // Breakfast Menu & Customer Order State (Self-Typing + Scan-to-Order)
-  const [menuItems, setMenuItems] = useState<BreakfastMenuItem[]>(() =>
-    readJsonStorage<BreakfastMenuItem[]>(MENU_STORAGE_KEY, DEFAULT_BREAKFAST_MENU)
+  // Password-Protected Page CRUD Mode State (Default: false = Clean Business Page / 營業頁面)
+  const [crudMode, setCrudMode] = useState<boolean>(false);
+  const [posTexts, setPosTexts] = useState<BreakfastPosCustomTexts>(() =>
+    loadBreakfastPosCustomTexts()
   );
-  const [activeMenuCategory, setActiveMenuCategory] = useState<'全部' | BreakfastMenuItem['category']>('全部');
-  const [newDishCategory, setNewDishCategory] = useState<BreakfastMenuItem['category']>('蛋餅');
-  const [newDishName, setNewDishName] = useState('');
-  const [newDishPrice, setNewDishPrice] = useState<string>('45');
-  const [orderTableChoice, setOrderTableChoice] = useState<string>(
-    initialTableLabel?.trim() || '1 號桌'
+  const [crudPasscode, setCrudPasscode] = useState<string>(() =>
+    readPosStorage<string>(POS_STORAGE_KEYS.CRUD_PASSCODE, DEFAULT_CRUD_PASSCODE)
   );
-  const [orderPayment, setOrderPayment] = useState<'現金' | 'LINE Pay'>('現金');
-  const [orderCustomerNote, setOrderCustomerNote] = useState('');
-  const [selectedModifiers, setSelectedModifiers] = useState<string[]>([]);
-  const [cartLines, setCartLines] = useState<KitchenOrderLine[]>([]);
+  const [passwordModalOpen, setPasswordModalOpen] = useState<boolean>(false);
+  const [passcodeInput, setPasscodeInput] = useState<string>('');
+  const [passcodeError, setPasscodeError] = useState<string>('');
+  const [showPasscode, setShowPasscode] = useState<boolean>(false);
+  const [changePasscodeOpen, setChangePasscodeOpen] = useState<boolean>(false);
+  const [newPasscodeDraft, setNewPasscodeDraft] = useState<string>('');
 
-  // Kitchen KDS & Daily Settlement State
-  const [kitchenTickets, setKitchenTickets] = useState<KitchenTicket[]>(() =>
-    readJsonStorage<KitchenTicket[]>(KITCHEN_STORAGE_KEY, [])
+  // Complete Breakfast POS System State (Menu + BOM Inventory + Tickets + Held Orders + Shift Closures)
+  const [posMenuItems, setPosMenuItems] = useState<BreakfastPosMenuItem[]>(() =>
+    readPosStorage<BreakfastPosMenuItem[]>(POS_STORAGE_KEYS.MENU, DEFAULT_POS_MENU_ITEMS)
   );
+  const [posIngredients, setPosIngredients] = useState<BreakfastIngredient[]>(() =>
+    readPosStorage<BreakfastIngredient[]>(
+      POS_STORAGE_KEYS.INGREDIENTS,
+      DEFAULT_BREAKFAST_INGREDIENTS
+    )
+  );
+  const [posMovements, setPosMovements] = useState<StockMovementRecord[]>(() =>
+    readPosStorage<StockMovementRecord[]>(POS_STORAGE_KEYS.MOVEMENTS, [])
+  );
+  const [posTickets, setPosTickets] = useState<PosOrderTicket[]>(() =>
+    readPosStorage<PosOrderTicket[]>(POS_STORAGE_KEYS.TICKETS, [])
+  );
+  const [posHeldOrders, setPosHeldOrders] = useState<PosHeldOrder[]>(() =>
+    readPosStorage<PosHeldOrder[]>(POS_STORAGE_KEYS.HELD_ORDERS, [])
+  );
+  const [posShiftClosures, setPosShiftClosures] = useState<PosShiftClosureRecord[]>(() =>
+    readPosStorage<PosShiftClosureRecord[]>(POS_STORAGE_KEYS.SHIFT_CLOSURES, [])
+  );
+  const [queueSeq, setQueueSeq] = useState<number>(() =>
+    readPosStorage<number>(POS_STORAGE_KEYS.QUEUE_SEQ, 1)
+  );
+  const [checkoutFocusTicketId, setCheckoutFocusTicketId] = useState<string | null>(null);
+  const [posBgTheme, setPosBgTheme] = useState<BreakfastPosThemeId>(() => {
+    const saved = readPosStorage<string>(POS_STORAGE_KEYS.BG_THEME, 'midnight');
+    return BREAKFAST_POS_THEMES.some((t) => t.id === saved)
+      ? (saved as BreakfastPosThemeId)
+      : 'midnight';
+  });
+  const [floatingPaletteOpen, setFloatingPaletteOpen] = useState(false);
+  const [paletteToneFilter, setPaletteToneFilter] = useState<'all' | 'dark' | 'light'>('all');
+  const [hidePosTopCards, setHidePosTopCards] = useState(false);
+  const [mobilePosMenuOpen, setMobilePosMenuOpen] = useState(false);
+  const themeScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!mobilePosMenuOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobilePosMenuOpen(false);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [mobilePosMenuOpen]);
+
+  const activeThemeIndex = useMemo(() => {
+    const idx = BREAKFAST_POS_THEMES.findIndex((t) => t.id === posBgTheme);
+    return idx >= 0 ? idx : 0;
+  }, [posBgTheme]);
+
+  const activeThemeMeta = BREAKFAST_POS_THEMES[activeThemeIndex] || BREAKFAST_POS_THEMES[0];
+
+  const filteredThemes = useMemo(() => {
+    if (paletteToneFilter === 'dark') return BREAKFAST_POS_THEMES.filter((t) => !t.isLight);
+    if (paletteToneFilter === 'light') return BREAKFAST_POS_THEMES.filter((t) => t.isLight);
+    return BREAKFAST_POS_THEMES;
+  }, [paletteToneFilter]);
+
+  const handleSelectBgTheme = (themeId: BreakfastPosThemeId) => {
+    setPosBgTheme(themeId);
+    writePosStorage(POS_STORAGE_KEYS.BG_THEME, themeId);
+  };
+
+  const handleStepBgTheme = (delta: -1 | 1) => {
+    const len = BREAKFAST_POS_THEMES.length;
+    const nextIdx = (activeThemeIndex + delta + len) % len;
+    handleSelectBgTheme(BREAKFAST_POS_THEMES[nextIdx].id);
+  };
+
+  const handleFloatingButtonWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (Math.abs(e.deltaY) < 4) return;
+    e.preventDefault();
+    handleStepBgTheme(e.deltaY > 0 ? 1 : -1);
+  };
 
   // Toast / Feedback State
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
@@ -418,41 +479,24 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
     return Math.round((count / merchantOrders.length) * 100);
   }, [merchantOrders]);
 
-  // Daily Kitchen Settlement Metrics
-  const dailySummary = useMemo(() => {
-    const totalRevenue = kitchenTickets.reduce((s, t) => s + t.totalAmount, 0);
-    const totalOrders = kitchenTickets.length;
-    const avgTicket = totalOrders > 0 ? Math.round(totalRevenue / totalOrders) : 0;
-    const pendingCount = kitchenTickets.filter((t) => t.status !== 'DONE').length;
-    const cashRevenue = kitchenTickets
-      .filter((t) => t.paymentMethod === '現金')
-      .reduce((s, t) => s + t.totalAmount, 0);
-    const linePayRevenue = totalRevenue - cashRevenue;
+  // Live POS Top-Bar Counters
+  const pendingKitchenCount = useMemo(
+    () =>
+      posTickets.filter(
+        (t) => t.kitchenStatus === 'PENDING' || t.kitchenStatus === 'COOKING'
+      ).length,
+    [posTickets]
+  );
 
-    const dishStats = new Map<string, { name: string; qty: number; revenue: number }>();
-    kitchenTickets.forEach((t) => {
-      t.lines.forEach((l) => {
-        const cur = dishStats.get(l.name) || { name: l.name, qty: 0, revenue: 0 };
-        cur.qty += l.qty;
-        cur.revenue += (l.unitPrice + l.extraPrice) * l.qty;
-        dishStats.set(l.name, cur);
-      });
-    });
+  const unpaidCheckoutCount = useMemo(
+    () => posTickets.filter((t) => t.paymentStatus === 'UNPAID').length,
+    [posTickets]
+  );
 
-    const topDishes = Array.from(dishStats.values())
-      .sort((a, b) => b.revenue - a.revenue)
-      .slice(0, 8);
-
-    return {
-      totalRevenue,
-      totalOrders,
-      avgTicket,
-      pendingCount,
-      cashRevenue,
-      linePayRevenue,
-      topDishes,
-    };
-  }, [kitchenTickets]);
+  const lowStockCount = useMemo(
+    () => posIngredients.filter((ing) => ing.stock <= ing.safetyStock).length,
+    [posIngredients]
+  );
 
   const handleSelectPlan = (plan: CommercialPlanKey) => {
     setSelectedPlan(plan);
@@ -631,211 +675,864 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
     img.src = qrDataUrl;
   };
 
-  // Menu Self-Typing Handlers
-  const handleAddMenuItem = (e: React.FormEvent) => {
+  // =========================================================================
+  // Complete Breakfast POS Handlers (Menu, Order, KDS, Checkout, Inventory)
+  // =========================================================================
+  const handleOpenCrudPasswordModal = () => {
+    setPasscodeInput('');
+    setPasscodeError('');
+    setShowPasscode(false);
+    setPasswordModalOpen(true);
+  };
+
+  const handleVerifyCrudPasscode = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanName = newDishName.trim();
-    const parsedPrice = Math.max(1, Math.round(Number(newDishPrice) || 0));
-    if (!cleanName || parsedPrice <= 0) {
-      showFeedback(false, '請輸入餐點名稱與正確售價。');
+    if (passcodeInput.trim() === crudPasscode) {
+      setCrudMode(true);
+      setPasswordModalOpen(false);
+      setPasscodeInput('');
+      setPasscodeError('');
+      showFeedback(
+        true,
+        '密碼驗證成功！已解鎖所有頁面修改（CRUD）區塊，完成編輯後請按「存檔」隱藏修改區塊並回到營業頁面。'
+      );
       return;
     }
-    const created: BreakfastMenuItem = {
+    setPasscodeError('密碼錯誤，請重新輸入（預設密碼：8888）。');
+  };
+
+  const handleSaveAndLockCrud = () => {
+    const cleanShopName = previewShopName.trim() || '晨光手作早餐店';
+    setPreviewShopName(cleanShopName);
+    writePosStorage(POS_STORAGE_KEYS.SHOP_NAME, cleanShopName);
+    const savedTexts = saveBreakfastPosCustomTexts(posTexts);
+    setPosTexts(savedTexts);
+    writePosStorage(POS_STORAGE_KEYS.MENU, posMenuItems);
+    writePosStorage(POS_STORAGE_KEYS.INGREDIENTS, posIngredients);
+    writePosStorage(POS_STORAGE_KEYS.BG_THEME, posBgTheme);
+    setFloatingPaletteOpen(false);
+    setChangePasscodeOpen(false);
+    setNewPasscodeDraft('');
+    setCrudMode(false);
+    showFeedback(true, '已存檔！所有修改（CRUD）、自訂文字與介面底色已儲存並隱藏修改區塊，目前呈現正式營業頁面。');
+  };
+
+  const handleResetPosTexts = () => {
+    setPosTexts(DEFAULT_POS_CUSTOM_TEXTS);
+    saveBreakfastPosCustomTexts(DEFAULT_POS_CUSTOM_TEXTS);
+    showFeedback(true, '已還原 POS 系統預設文字。');
+  };
+
+  const handleUpdateCrudPasscode = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newPasscodeDraft.trim();
+    if (clean.length < 4) {
+      showFeedback(false, '新密碼請至少輸入 4 碼字元或數字。');
+      return;
+    }
+    setCrudPasscode(clean);
+    writePosStorage(POS_STORAGE_KEYS.CRUD_PASSCODE, clean);
+    setNewPasscodeDraft('');
+    setChangePasscodeOpen(false);
+    showFeedback(true, '已更新頁面修改（CRUD）解鎖密碼。');
+  };
+
+  const handleAddPosMenuItem = (item: Omit<BreakfastPosMenuItem, 'id' | 'available'>) => {
+    const created: BreakfastPosMenuItem = {
+      ...item,
       id: `M-${Date.now().toString().slice(-4)}`,
-      category: newDishCategory,
-      name: cleanName,
-      price: parsedPrice,
       available: true,
     };
-    const next = [created, ...menuItems];
-    setMenuItems(next);
-    writeJsonStorage(MENU_STORAGE_KEY, next);
-    setNewDishName('');
-    showFeedback(true, `已新增品項「${cleanName}」NT$ ${parsedPrice} 至早餐菜單。`);
+    const next = [created, ...posMenuItems];
+    setPosMenuItems(next);
+    writePosStorage(POS_STORAGE_KEYS.MENU, next);
+    showFeedback(true, `已新增餐點「${created.name}」NT$ ${created.price}（已同步 POS 菜單與 BOM 成本）。`);
   };
 
-  const handleToggleMenuItem = (id: string) => {
-    const next = menuItems.map((m) => (m.id === id ? { ...m, available: !m.available } : m));
-    setMenuItems(next);
-    writeJsonStorage(MENU_STORAGE_KEY, next);
+  const handleUpdatePosMenuItem = (
+    id: string,
+    patch: Partial<Omit<BreakfastPosMenuItem, 'id'>>
+  ) => {
+    const target = posMenuItems.find((m) => m.id === id);
+    if (!target) return;
+    const next = posMenuItems.map((m) => (m.id === id ? { ...m, ...patch } : m));
+    setPosMenuItems(next);
+    writePosStorage(POS_STORAGE_KEYS.MENU, next);
+    showFeedback(true, `已更新餐點「${patch.name || target.name}」設定。`);
   };
 
-  const handleDeleteMenuItem = (id: string) => {
-    const next = menuItems.filter((m) => m.id !== id);
-    setMenuItems(next);
-    writeJsonStorage(MENU_STORAGE_KEY, next);
+  const handleTogglePosMenuItem = (id: string) => {
+    const next = posMenuItems.map((m) => (m.id === id ? { ...m, available: !m.available } : m));
+    setPosMenuItems(next);
+    writePosStorage(POS_STORAGE_KEYS.MENU, next);
   };
 
-  const handleToggleModifier = (label: string) => {
-    setSelectedModifiers((prev) =>
-      prev.includes(label) ? prev.filter((x) => x !== label) : [...prev, label]
+  const handleDeletePosMenuItem = (id: string) => {
+    const target = posMenuItems.find((m) => m.id === id);
+    const next = posMenuItems.filter((m) => m.id !== id);
+    setPosMenuItems(next);
+    writePosStorage(POS_STORAGE_KEYS.MENU, next);
+    if (target) {
+      showFeedback(true, `已從菜單移除「${target.name}」。`);
+    }
+  };
+
+  const handleSubmitPosOrder = (payload: {
+    orderType: PosOrderType;
+    tableLabel: string;
+    customerName?: string;
+    customerPhone?: string;
+    lines: PosOrderLine[];
+    discountAmount: number;
+    discountLabel: string;
+    note: string;
+    payNow: boolean;
+    paymentMethod?: PosPaymentMethod;
+    cashReceived?: number;
+    taxId?: string;
+  }): PosOrderTicket | null => {
+    if (payload.lines.length === 0) {
+      showFeedback(false, '購物車尚未選取任何餐點。');
+      return null;
+    }
+
+    const subtotal = payload.lines.reduce(
+      (sum, l) => sum + (l.unitPrice + l.extraPrice) * l.qty,
+      0
     );
-  };
+    const discountAmount = Math.max(0, Math.min(subtotal, Math.round(payload.discountAmount || 0)));
+    const totalAmount = Math.max(0, subtotal - discountAmount);
 
-  const handleAddToCart = (dish: BreakfastMenuItem) => {
-    const mods = [...selectedModifiers];
-    const extraPrice = mods.reduce((sum, label) => {
-      const found = QUICK_MODIFIERS.find((m) => m.label === label);
-      return sum + (found ? found.extra : 0);
-    }, 0);
-    const modKey = mods.slice().sort().join('|');
+    // Calculate BOM + extra modifier estimated food cost
+    const menuMap = new Map(posMenuItems.map((m) => [m.id, m]));
+    const ingMap = new Map(posIngredients.map((i) => [i.id, i]));
+    const estimatedFoodCost = Math.round(
+      payload.lines.reduce((sum, l) => {
+        const dish = menuMap.get(l.itemId);
+        let unitCost = dish ? calculateDishFoodCost(dish, posIngredients) : Math.round(l.unitPrice * 0.35);
+        for (const mod of l.modifiers) {
+          if (mod.includes('加蛋')) unitCost += ingMap.get('ING-02')?.unitCost || 5;
+          if (mod.includes('加起司')) unitCost += ingMap.get('ING-05')?.unitCost || 6;
+          if (mod.includes('加薯餅')) unitCost += ingMap.get('ING-10')?.unitCost || 9;
+        }
+        return sum + unitCost * l.qty;
+      }, 0)
+    );
 
-    setCartLines((prev) => {
-      const idx = prev.findIndex(
-        (line) => line.itemId === dish.id && line.modifiers.slice().sort().join('|') === modKey
-      );
-      if (idx >= 0) {
-        return prev.map((line, i) => (i === idx ? { ...line, qty: line.qty + 1 } : line));
-      }
-      return [
-        ...prev,
-        {
-          itemId: dish.id,
-          name: dish.name,
-          unitPrice: dish.price,
-          qty: 1,
-          modifiers: mods,
-          extraPrice,
-        },
-      ];
+    const nowIso = new Date().toISOString();
+    const payMethod: PosPaymentMethod | undefined = payload.payNow
+      ? payload.paymentMethod || '現金'
+      : undefined;
+    const cashReceived =
+      payload.payNow && payMethod === '現金'
+        ? Math.max(totalAmount, Number(payload.cashReceived) || totalAmount)
+        : payload.payNow
+        ? totalAmount
+        : 0;
+    const cashChange =
+      payload.payNow && payMethod === '現金' ? Math.max(0, cashReceived - totalAmount) : 0;
+
+    const ticket: PosOrderTicket = {
+      id: `POS-${Date.now().toString().slice(-6)}`,
+      queueNo: queueSeq,
+      createdAt: nowIso,
+      shopName: previewShopName,
+      orderType: payload.orderType,
+      tableLabel: payload.tableLabel,
+      customerName: payload.customerName?.trim() || undefined,
+      customerPhone: payload.customerPhone?.trim() || undefined,
+      lines: payload.lines,
+      subtotal,
+      discountAmount,
+      discountLabel: payload.discountLabel,
+      totalAmount,
+      estimatedFoodCost,
+      paymentStatus: payload.payNow ? 'PAID' : 'UNPAID',
+      paymentMethod: payMethod,
+      cashReceived,
+      cashChange,
+      paidAt: payload.payNow ? nowIso : undefined,
+      kitchenStatus: 'PENDING',
+      note: payload.note,
+      taxId: payload.taxId || undefined,
+      stockDeducted: true,
+    };
+
+    const { nextIngredients, newMovements } = applyOrderBomToInventory({
+      ticketId: ticket.id,
+      lines: payload.lines,
+      menuItems: posMenuItems,
+      ingredients: posIngredients,
+      direction: -1,
     });
-    setSelectedModifiers([]);
+
+    const nextTickets = [ticket, ...posTickets];
+    const nextMovements = [...newMovements, ...posMovements].slice(0, 500);
+    const nextSeq = queueSeq + 1;
+
+    setPosTickets(nextTickets);
+    setPosIngredients(nextIngredients);
+    setPosMovements(nextMovements);
+    setQueueSeq(nextSeq);
+
+    writePosStorage(POS_STORAGE_KEYS.TICKETS, nextTickets);
+    writePosStorage(POS_STORAGE_KEYS.INGREDIENTS, nextIngredients);
+    writePosStorage(POS_STORAGE_KEYS.MOVEMENTS, nextMovements);
+    writePosStorage(POS_STORAGE_KEYS.QUEUE_SEQ, nextSeq);
+
+    const newlyLow = nextIngredients.filter((ing) => {
+      const prev = ingMap.get(ing.id);
+      return prev && prev.stock > prev.safetyStock && ing.stock <= ing.safetyStock;
+    });
+
+    const lowWarningText =
+      newlyLow.length > 0
+        ? ` ⚠️ 庫存預警：${newlyLow.map((i) => `${i.name}(剩${i.stock}${i.unit})`).join('、')}，請至「進銷存」叫貨！`
+        : '';
+
+    const payStatusText = payload.payNow
+      ? `已收款（${payMethod}${cashChange > 0 ? ` · 找零 NT$ ${cashChange}` : ''}）`
+      : '先送單後結帳（已加入收銀待結佇列）';
+
+    showFeedback(
+      true,
+      `已出單 #${String(ticket.queueNo).padStart(3, '0')}（${ticket.tableLabel} · NT$ ${ticket.totalAmount.toLocaleString()}）${payStatusText}，已送廚房 KDS 並自動扣料。${lowWarningText}`
+    );
+
+    return ticket;
   };
 
-  const handleAdjustCartQty = (index: number, delta: number) => {
-    setCartLines((prev) =>
-      prev
-        .map((line, i) => (i === index ? { ...line, qty: line.qty + delta } : line))
-        .filter((line) => line.qty > 0)
+  const handleSaveHeldOrder = (order: Omit<PosHeldOrder, 'id' | 'savedAt'>) => {
+    const held: PosHeldOrder = {
+      ...order,
+      id: `HOLD-${Date.now().toString().slice(-5)}`,
+      savedAt: new Date().toISOString(),
+    };
+    const next = [held, ...posHeldOrders];
+    setPosHeldOrders(next);
+    writePosStorage(POS_STORAGE_KEYS.HELD_ORDERS, next);
+    showFeedback(true, `已暫存掛單（${held.tableLabel} · ${held.lines.reduce((s, l) => s + l.qty, 0)} 份），可隨時一鍵取回。`);
+  };
+
+  const handleRecallHeldOrder = (heldId: string): PosHeldOrder | undefined => {
+    const found = posHeldOrders.find((h) => h.id === heldId);
+    if (!found) return undefined;
+    const next = posHeldOrders.filter((h) => h.id !== heldId);
+    setPosHeldOrders(next);
+    writePosStorage(POS_STORAGE_KEYS.HELD_ORDERS, next);
+    showFeedback(true, `已取回暫存掛單（${found.tableLabel}）。`);
+    return found;
+  };
+
+  const handleDeleteHeldOrder = (heldId: string) => {
+    const next = posHeldOrders.filter((h) => h.id !== heldId);
+    setPosHeldOrders(next);
+    writePosStorage(POS_STORAGE_KEYS.HELD_ORDERS, next);
+  };
+
+  const handleAdvanceKitchenStatus = (ticketId: string) => {
+    const nowIso = new Date().toISOString();
+    const next = posTickets.map((t) => {
+      if (t.id !== ticketId) return t;
+      if (t.kitchenStatus === 'PENDING') {
+        return { ...t, kitchenStatus: 'COOKING' as const };
+      }
+      if (t.kitchenStatus === 'COOKING') {
+        return {
+          ...t,
+          kitchenStatus: 'DONE' as const,
+          completedAt: nowIso,
+          lines: t.lines.map((l) => ({ ...l, cookedDone: true })),
+        };
+      }
+      return t;
+    });
+    setPosTickets(next);
+    writePosStorage(POS_STORAGE_KEYS.TICKETS, next);
+  };
+
+  const handleToggleLineCooked = (ticketId: string, lineId: string) => {
+    const next = posTickets.map((t) => {
+      if (t.id !== ticketId) return t;
+      const updatedLines = t.lines.map((l) =>
+        l.lineId === lineId ? { ...l, cookedDone: !l.cookedDone } : l
+      );
+      const nextStatus =
+        t.kitchenStatus === 'PENDING' && updatedLines.some((l) => l.cookedDone)
+          ? ('COOKING' as const)
+          : t.kitchenStatus;
+      return { ...t, kitchenStatus: nextStatus, lines: updatedLines };
+    });
+    setPosTickets(next);
+    writePosStorage(POS_STORAGE_KEYS.TICKETS, next);
+  };
+
+  const handleSettlePosTicket = (params: {
+    ticketId: string;
+    paymentMethod: PosPaymentMethod;
+    cashReceived: number;
+    discountAmount: number;
+    discountLabel: string;
+    taxId?: string;
+  }) => {
+    const target = posTickets.find((t) => t.id === params.ticketId);
+    if (!target || target.paymentStatus !== 'UNPAID') return;
+
+    const discountAmount = Math.max(0, Math.min(target.subtotal, Math.round(params.discountAmount)));
+    const totalAmount = Math.max(0, target.subtotal - discountAmount);
+    const cashReceived =
+      params.paymentMethod === '現金'
+        ? Math.max(totalAmount, Math.round(params.cashReceived || totalAmount))
+        : totalAmount;
+    const cashChange = params.paymentMethod === '現金' ? Math.max(0, cashReceived - totalAmount) : 0;
+
+    const next = posTickets.map((t) => {
+      if (t.id !== params.ticketId) return t;
+      return {
+        ...t,
+        discountAmount,
+        discountLabel: params.discountLabel,
+        totalAmount,
+        paymentStatus: 'PAID' as const,
+        paymentMethod: params.paymentMethod,
+        cashReceived,
+        cashChange,
+        paidAt: new Date().toISOString(),
+        taxId: params.taxId || t.taxId,
+      };
+    });
+
+    setPosTickets(next);
+    writePosStorage(POS_STORAGE_KEYS.TICKETS, next);
+    setCheckoutFocusTicketId(null);
+    showFeedback(
+      true,
+      `已完成結帳 #${String(target.queueNo).padStart(3, '0')}（${target.tableLabel} · ${params.paymentMethod} NT$ ${totalAmount.toLocaleString()}${cashChange > 0 ? ` · 找零 NT$ ${cashChange}` : ''}）。`
     );
   };
 
-  const cartTotal = useMemo(
-    () => cartLines.reduce((sum, l) => sum + (l.unitPrice + l.extraPrice) * l.qty, 0),
-    [cartLines]
-  );
+  const handleVoidPosTicket = (ticketId: string) => {
+    const target = posTickets.find((t) => t.id === ticketId);
+    if (!target || target.paymentStatus === 'VOIDED') return;
 
-  const handleSubmitKitchenOrder = () => {
-    if (cartLines.length === 0) {
-      showFeedback(false, '購物車尚未選取任何早餐品項。');
+    let nextIngredients = posIngredients;
+    let nextMovements = posMovements;
+
+    if (target.stockDeducted) {
+      const restock = applyOrderBomToInventory({
+        ticketId: target.id,
+        lines: target.lines,
+        menuItems: posMenuItems,
+        ingredients: posIngredients,
+        direction: 1,
+      });
+      nextIngredients = restock.nextIngredients;
+      nextMovements = [...restock.newMovements, ...posMovements].slice(0, 500);
+      setPosIngredients(nextIngredients);
+      setPosMovements(nextMovements);
+      writePosStorage(POS_STORAGE_KEYS.INGREDIENTS, nextIngredients);
+      writePosStorage(POS_STORAGE_KEYS.MOVEMENTS, nextMovements);
+    }
+
+    const nextTickets = posTickets.map((t) =>
+      t.id === ticketId
+        ? {
+            ...t,
+            paymentStatus: 'VOIDED' as const,
+            kitchenStatus: 'VOIDED' as const,
+            stockDeducted: false,
+          }
+        : t
+    );
+    setPosTickets(nextTickets);
+    writePosStorage(POS_STORAGE_KEYS.TICKETS, nextTickets);
+    showFeedback(
+      true,
+      `已作廢退單 #${String(target.queueNo).padStart(3, '0')}（${target.tableLabel}），並已自動回補原物料庫存。`
+    );
+  };
+
+  const handleCloseShift = (payload: Omit<PosShiftClosureRecord, 'id' | 'closedAt'>) => {
+    const record: PosShiftClosureRecord = {
+      ...payload,
+      id: `Z-${Date.now().toString().slice(-6)}`,
+      closedAt: new Date().toISOString(),
+    };
+    const next = [record, ...posShiftClosures];
+    setPosShiftClosures(next);
+    writePosStorage(POS_STORAGE_KEYS.SHIFT_CLOSURES, next);
+    const diffText =
+      record.cashVariance === 0
+        ? '錢箱帳實相符（$0）'
+        : `錢箱差異 ${record.cashVariance > 0 ? '+' : ''}NT$ ${record.cashVariance}`;
+    showFeedback(
+      true,
+      `已完成 Z-Report 交班日結（${record.shiftLabel} · 營收 NT$ ${record.totalRevenue.toLocaleString()} · ${diffText}）。`
+    );
+  };
+
+  const handlePurchaseStockIn = (params: {
+    ingredientId: string;
+    qty: number;
+    unitCost: number;
+    supplier: string;
+    note: string;
+  }) => {
+    const target = posIngredients.find((i) => i.id === params.ingredientId);
+    if (!target || params.qty <= 0) return;
+
+    const ts = new Date().toISOString();
+    const afterStock = Math.round((target.stock + params.qty) * 100) / 100;
+    const weightedUnitCost =
+      target.stock > 0
+        ? Math.round(
+            ((target.stock * target.unitCost + params.qty * params.unitCost) /
+              (target.stock + params.qty)) *
+              10
+          ) / 10
+        : params.unitCost;
+
+    const nextIngredients = posIngredients.map((i) =>
+      i.id === target.id
+        ? {
+            ...i,
+            stock: afterStock,
+            unitCost: weightedUnitCost,
+            supplier: params.supplier || i.supplier,
+            updatedAt: ts,
+          }
+        : i
+    );
+
+    const mv: StockMovementRecord = {
+      id: `IN-${Date.now().toString().slice(-6)}`,
+      createdAt: ts,
+      ingredientId: target.id,
+      ingredientName: target.name,
+      unit: target.unit,
+      type: 'PURCHASE_IN',
+      deltaQty: params.qty,
+      afterStock,
+      unitCost: params.unitCost,
+      totalCost: Math.round(params.qty * params.unitCost),
+      refCode: `PO-${Date.now().toString().slice(-5)}`,
+      note: params.note || `供應商進貨：${params.supplier || target.supplier}`,
+    };
+
+    const nextMovements = [mv, ...posMovements].slice(0, 500);
+    setPosIngredients(nextIngredients);
+    setPosMovements(nextMovements);
+    writePosStorage(POS_STORAGE_KEYS.INGREDIENTS, nextIngredients);
+    writePosStorage(POS_STORAGE_KEYS.MOVEMENTS, nextMovements);
+    showFeedback(
+      true,
+      `已入庫「${target.name}」+${params.qty} ${target.unit}（進價 NT$ ${params.unitCost}，最新庫存 ${afterStock} ${target.unit}）。`
+    );
+  };
+
+  const handleAdjustOrWasteStock = (params: {
+    ingredientId: string;
+    mode: 'WASTE_OUT' | 'AUDIT_ADJUST';
+    qtyOrNewStock: number;
+    note: string;
+  }) => {
+    const target = posIngredients.find((i) => i.id === params.ingredientId);
+    if (!target) return;
+
+    const ts = new Date().toISOString();
+    const afterStock =
+      params.mode === 'WASTE_OUT'
+        ? Math.max(0, Math.round((target.stock - params.qtyOrNewStock) * 100) / 100)
+        : Math.max(0, Math.round(params.qtyOrNewStock * 100) / 100);
+    const deltaQty = Math.round((afterStock - target.stock) * 100) / 100;
+    if (deltaQty === 0) {
+      showFeedback(false, '盤點數量與帳面庫存相同，無需異動。');
       return;
     }
-    const ticket: KitchenTicket = {
-      id: `K-${Date.now().toString().slice(-4)}`,
-      createdAt: new Date().toISOString(),
-      shopName: previewShopName,
-      tableLabel: orderTableChoice,
-      paymentMethod: orderPayment,
-      lines: cartLines,
-      totalAmount: cartTotal,
-      status: 'PENDING',
-      note: orderCustomerNote.trim(),
+
+    const nextIngredients = posIngredients.map((i) =>
+      i.id === target.id ? { ...i, stock: afterStock, updatedAt: ts } : i
+    );
+
+    const mv: StockMovementRecord = {
+      id: `ADJ-${Date.now().toString().slice(-6)}`,
+      createdAt: ts,
+      ingredientId: target.id,
+      ingredientName: target.name,
+      unit: target.unit,
+      type: params.mode,
+      deltaQty,
+      afterStock,
+      unitCost: target.unitCost,
+      totalCost: Math.round(Math.abs(deltaQty) * target.unitCost),
+      refCode: params.mode === 'WASTE_OUT' ? 'WASTE' : 'AUDIT',
+      note:
+        params.note ||
+        (params.mode === 'WASTE_OUT' ? '食材耗損／報廢登記' : '實地盤點庫存校正'),
     };
-    const next = [ticket, ...kitchenTickets];
-    setKitchenTickets(next);
-    writeJsonStorage(KITCHEN_STORAGE_KEY, next);
-    setCartLines([]);
-    setOrderCustomerNote('');
-    showFeedback(true, `已送出點餐單 ${ticket.id}（${ticket.tableLabel} · NT$ ${ticket.totalAmount}），已同步至廚房出餐看板。`);
+
+    const nextMovements = [mv, ...posMovements].slice(0, 500);
+    setPosIngredients(nextIngredients);
+    setPosMovements(nextMovements);
+    writePosStorage(POS_STORAGE_KEYS.INGREDIENTS, nextIngredients);
+    writePosStorage(POS_STORAGE_KEYS.MOVEMENTS, nextMovements);
+    showFeedback(
+      true,
+      `已更新「${target.name}」庫存（${deltaQty > 0 ? '+' : ''}${deltaQty} ${target.unit}，現有 ${afterStock} ${target.unit}）。`
+    );
   };
 
-  const handleAdvanceTicketStatus = (ticketId: string) => {
-    const next = kitchenTickets.map((t) => {
-      if (t.id !== ticketId) return t;
-      const nextStatus: KitchenTicket['status'] =
-        t.status === 'PENDING' ? 'COOKING' : t.status === 'COOKING' ? 'DONE' : 'DONE';
-      return { ...t, status: nextStatus };
-    });
-    setKitchenTickets(next);
-    writeJsonStorage(KITCHEN_STORAGE_KEY, next);
+  const handleAddIngredient = (
+    ing: Omit<BreakfastIngredient, 'id' | 'updatedAt'>
+  ): BreakfastIngredient => {
+    const ts = new Date().toISOString();
+    const created: BreakfastIngredient = {
+      ...ing,
+      id: `ING-${Date.now().toString().slice(-4)}`,
+      updatedAt: ts,
+    };
+    const next = [created, ...posIngredients];
+    setPosIngredients(next);
+    writePosStorage(POS_STORAGE_KEYS.INGREDIENTS, next);
+    showFeedback(true, `已新增原物料「${created.name}」（期初庫存 ${created.stock} ${created.unit}）。`);
+    return created;
   };
 
-  const handleExportDailyCsv = () => {
-    const rows = [
-      ['單號', '時間', '桌號/外帶', '付款方式', '品項明細', '總金額(NTD)', '狀態', '備註'],
-      ...kitchenTickets.map((t) => [
-        t.id,
-        new Date(t.createdAt).toLocaleString(),
-        t.tableLabel,
-        t.paymentMethod,
-        t.lines
-          .map(
-            (l) =>
-              `${l.name}x${l.qty}${l.modifiers.length ? `(${l.modifiers.join('/')})` : ''}`
-          )
-          .join(' ; '),
-        String(t.totalAmount),
-        t.status === 'DONE' ? '已完成' : t.status === 'COOKING' ? '製作中' : '待製作',
-        t.note || '',
-      ]),
-    ];
-    const csv =
-      '\uFEFF' +
-      rows.map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')).join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `早餐店日結報表_${previewShopName}_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-    showFeedback(true, '已匯出當日營業日結 CSV，可直接匯入貴店獨立 Google 試算表。');
+  const handleUpdateIngredient = (
+    id: string,
+    patch: Partial<Omit<BreakfastIngredient, 'id' | 'updatedAt'>>
+  ) => {
+    const target = posIngredients.find((i) => i.id === id);
+    if (!target) return;
+    const ts = new Date().toISOString();
+    const next = posIngredients.map((i) =>
+      i.id === id ? { ...i, ...patch, updatedAt: ts } : i
+    );
+    setPosIngredients(next);
+    writePosStorage(POS_STORAGE_KEYS.INGREDIENTS, next);
+    showFeedback(true, `已更新原物料「${patch.name || target.name}」主檔。`);
   };
 
-  const filteredMenu = useMemo(
-    () =>
-      activeMenuCategory === '全部'
-        ? menuItems
-        : menuItems.filter((item) => item.category === activeMenuCategory),
-    [menuItems, activeMenuCategory]
-  );
+  const handleDeleteIngredient = (id: string) => {
+    const target = posIngredients.find((i) => i.id === id);
+    if (!target) return;
+    const next = posIngredients.filter((i) => i.id !== id);
+    setPosIngredients(next);
+    writePosStorage(POS_STORAGE_KEYS.INGREDIENTS, next);
+    showFeedback(true, `已刪除原物料「${target.name}」。`);
+  };
+
+  const handleRenameMenuCategory = (oldCat: string, newCat: string) => {
+    const clean = newCat.trim();
+    if (!clean || clean === oldCat) return;
+    const nextMenu = posMenuItems.map((m) =>
+      m.category === oldCat ? { ...m, category: clean } : m
+    );
+    setPosMenuItems(nextMenu);
+    writePosStorage(POS_STORAGE_KEYS.MENU, nextMenu);
+    showFeedback(true, `已將餐點分類「${oldCat}」修改為「${clean}」，相關餐點已同步更新。`);
+  };
+
+  const handleRenameIngredient = (ingredientId: string, newName: string) => {
+    const clean = newName.trim();
+    if (!clean) return;
+    const target = posIngredients.find((i) => i.id === ingredientId);
+    if (!target || target.name === clean) return;
+    const ts = new Date().toISOString();
+    const next = posIngredients.map((i) =>
+      i.id === ingredientId ? { ...i, name: clean, updatedAt: ts } : i
+    );
+    setPosIngredients(next);
+    writePosStorage(POS_STORAGE_KEYS.INGREDIENTS, next);
+    showFeedback(true, `已將原物料「${target.name}」修改為「${clean}」。`);
+  };
+
+  const handleRenameIngredientField = (
+    field: 'category' | 'supplier' | 'unit',
+    oldVal: string,
+    newVal: string
+  ) => {
+    const clean = newVal.trim();
+    if (!clean || clean === oldVal) return;
+    const ts = new Date().toISOString();
+    const next = posIngredients.map((i) =>
+      i[field] === oldVal ? { ...i, [field]: clean, updatedAt: ts } : i
+    );
+    setPosIngredients(next);
+    writePosStorage(POS_STORAGE_KEYS.INGREDIENTS, next);
+    const fieldName = field === 'category' ? '原物料分類' : field === 'supplier' ? '供應廠商' : '計量單位';
+    showFeedback(true, `已將${fieldName}「${oldVal}」修改為「${clean}」，相關品項已同步更新。`);
+  };
+
+  const handleGoToCheckoutFromKitchen = (ticketId: string) => {
+    setCheckoutFocusTicketId(ticketId);
+    setActiveTab('checkout');
+  };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
-      {/* Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 bg-slate-950/95 backdrop-blur-md border-b border-slate-800">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-6">
-          <button
-            type="button"
-            onClick={() => setActiveTab('plans')}
-            className="text-base sm:text-lg font-bold tracking-tight text-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            專屬早餐店智慧系統
-          </button>
+    <div
+      data-pos-theme={posBgTheme}
+      data-pos-mode={activeThemeMeta.isLight ? 'light' : 'dark'}
+      data-crud-mode={crudMode ? 'true' : 'false'}
+      className="bf-pos-root min-h-screen min-h-[100dvh] w-full flex-1 bg-slate-950 text-slate-100 flex flex-col"
+    >
+      {/* Single Top Floating Three-Line Button (Mobile Only < 768px) */}
+      <button
+        type="button"
+        onClick={() => setMobilePosMenuOpen((v) => !v)}
+        aria-label={mobilePosMenuOpen ? '關閉功能選單' : '開啟功能選單'}
+        aria-expanded={mobilePosMenuOpen}
+        aria-controls="bf-pos-mobile-menu"
+        className={`bf-pos-mobile-fab fixed top-2.5 right-3 z-40 items-center gap-2 px-3 py-2 rounded-xl backdrop-blur-md shadow-xl border text-xs font-bold transition-colors cursor-pointer ${
+          crudMode
+            ? 'bg-amber-950/95 border-amber-500/80 text-amber-200'
+            : 'bg-slate-900/95 border-slate-700/90 text-slate-100 hover:border-emerald-500/70'
+        }`}
+      >
+        {mobilePosMenuOpen ? (
+          <X className="w-4 h-4 shrink-0" />
+        ) : (
+          <Menu className="w-4 h-4 shrink-0 text-emerald-400" />
+        )}
+        <span className="max-w-[120px] truncate">
+          {activeTab === 'pos'
+            ? posTexts.tabPos
+            : activeTab === 'kitchen'
+              ? posTexts.tabKitchen
+              : activeTab === 'checkout'
+                ? posTexts.tabCheckout
+                : activeTab === 'inventory'
+                  ? posTexts.tabInventory
+                  : posTexts.tabPlans}
+        </span>
+        {(pendingKitchenCount > 0 || unpaidCheckoutCount > 0) && (
+          <span className="px-1.5 py-0.5 rounded-md bg-emerald-600 text-white font-mono tabular-nums text-[10px] leading-none">
+            {pendingKitchenCount + unpaidCheckoutCount}
+          </span>
+        )}
+      </button>
 
-          <nav className="hidden md:flex items-center gap-6 text-xs font-medium text-slate-400">
+      {/* Mobile Floating Three-Line Menu Drawer (點餐 POS / 廚房出餐 / 結帳日結 / 進銷存 / 方案與立牌 / 頁面修改 / 返回統一登入中心) */}
+      {mobilePosMenuOpen && (
+        <div
+          id="bf-pos-mobile-menu"
+          role="dialog"
+          aria-modal="true"
+          aria-label="手機版 POS 功能選單"
+          className="bf-pos-mobile-menu-layer fixed inset-0 z-50"
+        >
+          <div
+            onClick={() => setMobilePosMenuOpen(false)}
+            className="absolute inset-0 bg-black/55 backdrop-blur-[2px]"
+          />
+          <div className="absolute top-14 right-3 w-[280px] max-w-[calc(100%-1.5rem)] max-h-[calc(100%-4.5rem)] overflow-y-auto bf-scroll-y rounded-2xl bg-slate-900/98 border border-slate-700/90 shadow-2xl p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-slate-100 truncate">
+                  {posTexts.systemTitle}
+                </div>
+                <div className="text-[11px] text-slate-400 truncate">
+                  {effectiveShopName}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobilePosMenuOpen(false)}
+                aria-label="關閉選單"
+                className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <nav className="space-y-1">
+              {(
+                [
+                  {
+                    id: 'pos' as const,
+                    label: posTexts.tabPos,
+                    badge: null as string | null,
+                    icon: UtensilsCrossed,
+                  },
+                  {
+                    id: 'kitchen' as const,
+                    label: posTexts.tabKitchen,
+                    badge: String(pendingKitchenCount),
+                    icon: Flame,
+                  },
+                  {
+                    id: 'checkout' as const,
+                    label: posTexts.tabCheckout,
+                    badge: String(unpaidCheckoutCount),
+                    icon: Receipt,
+                  },
+                  {
+                    id: 'inventory' as const,
+                    label: posTexts.tabInventory,
+                    badge: lowStockCount > 0 ? `${lowStockCount} 低庫存` : null,
+                    icon: Package,
+                  },
+                  {
+                    id: 'plans' as const,
+                    label: posTexts.tabPlans,
+                    badge: null as string | null,
+                    icon: QrCode,
+                  },
+                ]
+              ).map((item) => {
+                const Icon = item.icon;
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setMobilePosMenuOpen(false);
+                    }}
+                    className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'bg-slate-950/60 hover:bg-slate-800 text-slate-200 border border-slate-800/80'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon
+                        className={`w-4 h-4 shrink-0 ${
+                          isActive ? 'text-white' : 'text-emerald-400'
+                        }`}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {item.badge !== null && (
+                      <span
+                        className={`px-1.5 py-0.5 rounded-md font-mono tabular-nums text-[11px] shrink-0 ${
+                          isActive
+                            ? 'bg-white/20 text-white'
+                            : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="pt-2 border-t border-slate-800 space-y-1.5">
+              {crudMode ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleSaveAndLockCrud();
+                    setMobilePosMenuOpen(false);
+                  }}
+                  className="w-full flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors cursor-pointer"
+                >
+                  <Save className="w-4 h-4" />
+                  <span>存檔並返回營業頁面</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobilePosMenuOpen(false);
+                    handleOpenCrudPasswordModal();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-slate-950/75 hover:bg-slate-800 border border-amber-500/50 text-amber-300 text-xs font-semibold transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <SlidersHorizontal className="w-4 h-4 shrink-0" />
+                    <span>頁面修改</span>
+                  </span>
+                  <Lock className="w-3.5 h-3.5 opacity-80 shrink-0" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobilePosMenuOpen(false);
+                  onExitToMain();
+                }}
+                className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-slate-950/75 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4 shrink-0 text-slate-400" />
+                <span className="truncate">{exitLabel}</span>
+              </button>
+
+              {onOpenSettingsDrawer && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobilePosMenuOpen(false);
+                    onOpenSettingsDrawer();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl hover:bg-slate-800/80 text-slate-400 hover:text-slate-200 text-[11px] font-medium transition-colors cursor-pointer"
+                >
+                  <Menu className="w-3.5 h-3.5 shrink-0" />
+                  <span>版面預覽與字體設定</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Strict 3-Zone Top Bar Contract (Desktop & Tablet >= 768px) */}
+      {!(activeTab === 'pos' && hidePosTopCards) && (
+      <header className="bf-pos-desktop-header sticky top-0 z-30 bg-slate-950/95 backdrop-blur-md border-b border-slate-800">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5 shrink-0 min-w-0">
+            {onOpenSettingsDrawer && (
+              <button
+                type="button"
+                onClick={onOpenSettingsDrawer}
+                title="開啟版面預覽、字體與系統設定"
+                aria-label={settingsDrawerOpen ? '關閉功能設定抽屜' : '開啟功能設定抽屜'}
+                aria-expanded={settingsDrawerOpen}
+                className="w-10 h-10 -ml-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-100 flex items-center justify-center transition-colors cursor-pointer shrink-0"
+              >
+                <Menu className="w-5 h-5" />
+              </button>
+            )}
+            {crudMode ? (
+              <div className="flex items-center gap-1.5 bg-slate-900 border border-amber-500/80 rounded-lg px-2.5 py-1 min-w-0">
+                <Pencil className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <input
+                  type="text"
+                  value={posTexts.systemTitle}
+                  onChange={(e) =>
+                    setPosTexts((prev) => ({ ...prev, systemTitle: e.target.value }))
+                  }
+                  aria-label="修改 POS 系統標題文字"
+                  placeholder="輸入 POS 系統標題"
+                  className="w-40 sm:w-52 bg-transparent text-sm sm:text-base font-bold tracking-tight text-amber-100 placeholder:text-slate-500 focus:outline-none"
+                />
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setActiveTab('pos')}
+                className="text-base sm:text-lg font-bold tracking-tight text-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {posTexts.systemTitle}
+              </button>
+            )}
+          </div>
+
+          <nav className="bf-pos-desktop-nav items-center gap-5 lg:gap-6 text-xs font-medium text-slate-400">
             <button
               type="button"
-              onClick={() => setActiveTab('plans')}
+              onClick={() => setActiveTab('pos')}
               className={`whitespace-nowrap shrink-0 pb-1 border-b-2 transition-colors cursor-pointer ${
-                activeTab === 'plans'
+                activeTab === 'pos'
                   ? 'text-emerald-400 border-emerald-400 font-semibold'
                   : 'border-transparent hover:text-slate-100'
               }`}
             >
-              多方案與 500 元分紅
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('onboarding')}
-              className={`whitespace-nowrap shrink-0 pb-1 border-b-2 transition-colors cursor-pointer ${
-                activeTab === 'onboarding'
-                  ? 'text-emerald-400 border-emerald-400 font-semibold'
-                  : 'border-transparent hover:text-slate-100'
-              }`}
-            >
-              簽約派工與 QR 立牌
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('order')}
-              className={`whitespace-nowrap shrink-0 pb-1 border-b-2 transition-colors cursor-pointer ${
-                activeTab === 'order'
-                  ? 'text-emerald-400 border-emerald-400 font-semibold'
-                  : 'border-transparent hover:text-slate-100'
-              }`}
-            >
-              菜單自建與掃碼點餐
+              {posTexts.tabPos}
             </button>
             <button
               type="button"
@@ -846,49 +1543,290 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
                   : 'border-transparent hover:text-slate-100'
               }`}
             >
-              廚房看板與日結 ({dailySummary.pendingCount})
+              {posTexts.tabKitchen} ({pendingKitchenCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('checkout')}
+              className={`whitespace-nowrap shrink-0 pb-1 border-b-2 transition-colors cursor-pointer ${
+                activeTab === 'checkout'
+                  ? 'text-emerald-400 border-emerald-400 font-semibold'
+                  : 'border-transparent hover:text-slate-100'
+              }`}
+            >
+              {posTexts.tabCheckout} ({unpaidCheckoutCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('inventory')}
+              className={`whitespace-nowrap shrink-0 pb-1 border-b-2 transition-colors cursor-pointer ${
+                activeTab === 'inventory'
+                  ? 'text-emerald-400 border-emerald-400 font-semibold'
+                  : 'border-transparent hover:text-slate-100'
+              }`}
+            >
+              {posTexts.tabInventory}{lowStockCount > 0 ? ` (${lowStockCount} 低庫存)` : ''}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('plans')}
+              className={`whitespace-nowrap shrink-0 pb-1 border-b-2 transition-colors cursor-pointer ${
+                activeTab === 'plans'
+                  ? 'text-emerald-400 border-emerald-400 font-semibold'
+                  : 'border-transparent hover:text-slate-100'
+              }`}
+            >
+              {posTexts.tabPlans}
             </button>
           </nav>
 
-          <div className="flex items-center shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            {crudMode ? (
+              <button
+                type="button"
+                onClick={handleSaveAndLockCrud}
+                title="存檔並隱藏所有修改（CRUD）區塊，返回正式營業頁面"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-xs font-bold text-white whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>存檔</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleOpenCrudPasswordModal}
+                title="頁面修改（CRUD）管理員解鎖"
+                aria-label="頁面修改（需輸入管理員密碼）"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-amber-500/80 text-xs font-semibold text-amber-300 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <Lock className="w-3 h-3 opacity-80" />
+                <span className="hidden sm:inline">頁面修改</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={onExitToMain}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>{exitLabel}</span>
+              <span className="hidden sm:inline">{exitLabel}</span>
+              <span className="sm:hidden">返回</span>
             </button>
           </div>
         </div>
-
-        {/* Mobile Secondary Tab Bar */}
-        <div className="md:hidden border-t border-slate-800/80 px-3 py-2 flex items-center gap-1.5 overflow-x-auto">
-          {(
-            [
-              { id: 'plans', label: '多方案與 500 元分紅' },
-              { id: 'onboarding', label: '簽約派工與立牌' },
-              { id: 'order', label: '菜單與點餐' },
-              { id: 'kitchen', label: `廚房看板 (${dailySummary.pendingCount})` },
-            ] as const
-          ).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => setActiveTab(item.id)}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === item.id
-                  ? 'bg-emerald-600 text-white font-semibold'
-                  : 'bg-slate-900 text-slate-400'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
       </header>
+      )}
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+      <main
+        className={`bf-pos-main flex-1 flex flex-col max-w-7xl w-full mx-auto px-3 sm:px-5 lg:px-8 space-y-4 sm:space-y-6 ${
+          activeTab === 'pos' && hidePosTopCards
+            ? 'pt-3 pb-20 sm:pt-4 sm:pb-24'
+            : 'pt-4 pb-20 sm:pt-7 sm:pb-24'
+        }`}
+      >
+        {/* Unlocked CRUD Master Control Strip (Hidden in Business Mode) */}
+        {crudMode && !(activeTab === 'pos' && hidePosTopCards) && (
+          <div className="bg-amber-950/35 border border-amber-600/70 rounded-xl p-4 space-y-3.5 max-h-[48vh] overflow-y-auto sm:max-h-none sm:overflow-visible bf-scroll-y">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-8 h-8 rounded-lg bg-amber-500/20 border border-amber-500/50 text-amber-300 flex items-center justify-center shrink-0">
+                  <Unlock className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-amber-200">
+                    頁面修改模式（CRUD 已解鎖 · 可自由修改 POS 文字與資料）
+                  </div>
+                  <div className="text-xs text-slate-300">
+                    可直接修改系統標題、門市名稱、公告提示、分頁名稱、介面 24 色底色、菜單品項、桌號、客製標籤與原物料；按「存檔」即儲存並隱藏所有修改與底色區塊。
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleResetPosTexts}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-300 whitespace-nowrap cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
+                  <span>還原預設文字</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setChangePasscodeOpen((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 whitespace-nowrap cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5 text-amber-400" />
+                  <span>{changePasscodeOpen ? '取消變更密碼' : '變更密碼'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSaveAndLockCrud}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer shadow-lg"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>存檔並返回營業頁面</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Editable POS System & Interface Copy Fields */}
+            <div className="pt-3 border-t border-amber-700/40 space-y-2.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <div>
+                  <label className="block text-[11px] text-amber-200/90 mb-1">
+                    POS 系統標題文字（左上角與入口）
+                  </label>
+                  <input
+                    type="text"
+                    value={posTexts.systemTitle}
+                    onChange={(e) =>
+                      setPosTexts((prev) => ({ ...prev, systemTitle: e.target.value }))
+                    }
+                    placeholder="例：專屬早餐店 POS 系統"
+                    className="w-full bg-slate-950/90 border border-slate-700 focus:border-amber-500 rounded-lg px-2.5 py-1.5 text-slate-100 font-semibold focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-amber-200/90 mb-1">
+                    早餐店門市名稱
+                  </label>
+                  <input
+                    type="text"
+                    value={previewShopName}
+                    onChange={(e) => setPreviewShopName(e.target.value)}
+                    placeholder="輸入早餐店名稱"
+                    className="w-full bg-slate-950/90 border border-slate-700 focus:border-amber-500 rounded-lg px-2.5 py-1.5 text-slate-100 font-semibold focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-amber-200/90 mb-1">
+                    點餐區主標文字
+                  </label>
+                  <input
+                    type="text"
+                    value={posTexts.orderBannerTitle}
+                    onChange={(e) =>
+                      setPosTexts((prev) => ({ ...prev, orderBannerTitle: e.target.value }))
+                    }
+                    placeholder="例：櫃檯點餐與桌況總覽"
+                    className="w-full bg-slate-950/90 border border-slate-700 focus:border-amber-500 rounded-lg px-2.5 py-1.5 text-slate-100 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-amber-200/90 mb-1">
+                    點餐區提示文字 / 公告
+                  </label>
+                  <input
+                    type="text"
+                    value={posTexts.orderBannerHint}
+                    onChange={(e) =>
+                      setPosTexts((prev) => ({ ...prev, orderBannerHint: e.target.value }))
+                    }
+                    placeholder="例：點選桌號立即開單或加點"
+                    className="w-full bg-slate-950/90 border border-slate-700 focus:border-amber-500 rounded-lg px-2.5 py-1.5 text-slate-100 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">分頁 1 名稱</label>
+                  <input
+                    type="text"
+                    value={posTexts.tabPos}
+                    onChange={(e) =>
+                      setPosTexts((prev) => ({ ...prev, tabPos: e.target.value }))
+                    }
+                    className="w-full bg-slate-950/90 border border-slate-800 focus:border-amber-500 rounded-lg px-2.5 py-1.5 text-slate-100 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">分頁 2 名稱</label>
+                  <input
+                    type="text"
+                    value={posTexts.tabKitchen}
+                    onChange={(e) =>
+                      setPosTexts((prev) => ({ ...prev, tabKitchen: e.target.value }))
+                    }
+                    className="w-full bg-slate-950/90 border border-slate-800 focus:border-amber-500 rounded-lg px-2.5 py-1.5 text-slate-100 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">分頁 3 名稱</label>
+                  <input
+                    type="text"
+                    value={posTexts.tabCheckout}
+                    onChange={(e) =>
+                      setPosTexts((prev) => ({ ...prev, tabCheckout: e.target.value }))
+                    }
+                    className="w-full bg-slate-950/90 border border-slate-800 focus:border-amber-500 rounded-lg px-2.5 py-1.5 text-slate-100 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">分頁 4 名稱</label>
+                  <input
+                    type="text"
+                    value={posTexts.tabInventory}
+                    onChange={(e) =>
+                      setPosTexts((prev) => ({ ...prev, tabInventory: e.target.value }))
+                    }
+                    className="w-full bg-slate-950/90 border border-slate-800 focus:border-amber-500 rounded-lg px-2.5 py-1.5 text-slate-100 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">分頁 5 名稱</label>
+                  <input
+                    type="text"
+                    value={posTexts.tabPlans}
+                    onChange={(e) =>
+                      setPosTexts((prev) => ({ ...prev, tabPlans: e.target.value }))
+                    }
+                    className="w-full bg-slate-950/90 border border-slate-800 focus:border-amber-500 rounded-lg px-2.5 py-1.5 text-slate-100 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-400 mb-1">收據副標文字</label>
+                  <input
+                    type="text"
+                    value={posTexts.receiptSubtitle}
+                    onChange={(e) =>
+                      setPosTexts((prev) => ({ ...prev, receiptSubtitle: e.target.value }))
+                    }
+                    className="w-full bg-slate-950/90 border border-slate-800 focus:border-amber-500 rounded-lg px-2.5 py-1.5 text-slate-100 focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {changePasscodeOpen && (
+              <form
+                onSubmit={handleUpdateCrudPasscode}
+                className="pt-3 border-t border-amber-700/40 flex flex-wrap items-center gap-2 text-xs"
+              >
+                <span className="text-amber-200 font-medium">設定新解鎖密碼：</span>
+                <input
+                  type="password"
+                  value={newPasscodeDraft}
+                  onChange={(e) => setNewPasscodeDraft(e.target.value)}
+                  placeholder="輸入 4 碼以上新密碼"
+                  className="w-52 bg-slate-950 border border-amber-500/70 rounded-lg px-3 py-1.5 text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer"
+                >
+                  更新密碼
+                </button>
+              </form>
+            )}
+          </div>
+        )}
+
         {feedback && (
           <div
             className={`px-4 py-3 rounded-lg border text-xs font-medium ${
@@ -901,9 +1839,114 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
           </div>
         )}
 
-        {/* ==================== TAB 1: MULTI-PLAN & 500 NTD (1x5) DIVIDEND ==================== */}
+        {/* ==================== TAB 1: POS ORDERING & TABLE STATUS ==================== */}
+        {activeTab === 'pos' && (
+          <BreakfastPosOrderTab
+            shopName={previewShopName}
+            orderBannerTitle={posTexts.orderBannerTitle}
+            orderBannerHint={posTexts.orderBannerHint}
+            initialTableLabel={initialTableLabel || undefined}
+            crudMode={crudMode}
+            hideTopCards={hidePosTopCards}
+            onToggleTopCards={() => setHidePosTopCards((v) => !v)}
+            menuItems={posMenuItems}
+            ingredients={posIngredients}
+            tickets={posTickets}
+            heldOrders={posHeldOrders}
+            onAddMenuItem={handleAddPosMenuItem}
+            onUpdateMenuItem={handleUpdatePosMenuItem}
+            onToggleMenuItem={handleTogglePosMenuItem}
+            onDeleteMenuItem={handleDeletePosMenuItem}
+            onAddIngredient={handleAddIngredient}
+            onRenameMenuCategory={handleRenameMenuCategory}
+            onRenameIngredient={handleRenameIngredient}
+            onSubmitOrder={handleSubmitPosOrder}
+            onSaveHeldOrder={handleSaveHeldOrder}
+            onRecallHeldOrder={handleRecallHeldOrder}
+            onDeleteHeldOrder={handleDeleteHeldOrder}
+          />
+        )}
+
+        {/* ==================== TAB 2: KITCHEN KDS (GRILL / DRINK STATIONS) ==================== */}
+        {activeTab === 'kitchen' && (
+          <BreakfastPosKitchenTab
+            tickets={posTickets}
+            onAdvanceKitchenStatus={handleAdvanceKitchenStatus}
+            onToggleLineCooked={handleToggleLineCooked}
+            onVoidTicket={handleVoidPosTicket}
+            onGoToCheckout={handleGoToCheckoutFromKitchen}
+          />
+        )}
+
+        {/* ==================== TAB 3: CASHIER CHECKOUT & Z-REPORT ==================== */}
+        {activeTab === 'checkout' && (
+          <BreakfastPosCheckoutTab
+            shopName={previewShopName}
+            receiptSubtitle={posTexts.receiptSubtitle}
+            tickets={posTickets}
+            shiftClosures={posShiftClosures}
+            focusTicketId={checkoutFocusTicketId}
+            onSettleTicket={handleSettlePosTicket}
+            onVoidTicket={handleVoidPosTicket}
+            onCloseShift={handleCloseShift}
+          />
+        )}
+
+        {/* ==================== TAB 4: BOM INVENTORY & RESTOCK ==================== */}
+        {activeTab === 'inventory' && (
+          <BreakfastPosInventoryTab
+            shopName={previewShopName}
+            crudMode={crudMode}
+            ingredients={posIngredients}
+            movements={posMovements}
+            onPurchaseStockIn={handlePurchaseStockIn}
+            onAdjustOrWasteStock={handleAdjustOrWasteStock}
+            onAddIngredient={handleAddIngredient}
+            onUpdateIngredient={handleUpdateIngredient}
+            onDeleteIngredient={handleDeleteIngredient}
+            onRenameIngredient={handleRenameIngredient}
+            onRenameIngredientField={handleRenameIngredientField}
+          />
+        )}
+
+        {/* ==================== TAB 5: COMMERCIAL PLANS (500 NTD 1x5) & QR STANDS ==================== */}
         {activeTab === 'plans' && (
-          <div className="space-y-8">
+          <div className="space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900 border border-slate-800 rounded-xl px-5 py-3.5">
+              <div className="text-xs text-slate-400">
+                <span className="font-semibold text-slate-200">商業方案與加盟派工中心</span>
+                <span className="mx-2 text-slate-600">·</span>
+                <span>月租 500 元閉環分紅（每代 1×5 = 5 點）</span>
+              </div>
+              <div className="inline-flex items-center gap-1 p-1 bg-slate-950 border border-slate-800 rounded-lg text-xs">
+                <button
+                  type="button"
+                  onClick={() => setPlansSubTab('plans')}
+                  className={`px-3 py-1.5 rounded-md font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                    plansSubTab === 'plans'
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  三階方案與 500 元分紅
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPlansSubTab('onboarding')}
+                  className={`px-3 py-1.5 rounded-md font-semibold whitespace-nowrap cursor-pointer transition-colors ${
+                    plansSubTab === 'onboarding'
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  簽約派工與 QR 立牌 ({merchantOrders.length})
+                </button>
+              </div>
+            </div>
+
+            {/* SUB-TAB 1: MULTI-PLAN & 500 NTD (1x5) DIVIDEND */}
+            {plansSubTab === 'plans' && (
+              <div className="space-y-8">
             {/* Hero Summary & Billing Cadence */}
             <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-5">
               <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
@@ -1056,7 +2099,7 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
                     type="button"
                     onClick={() => {
                       handleSelectPlan('SELF_TYPE');
-                      setActiveTab('onboarding');
+                      setPlansSubTab('onboarding');
                     }}
                     className={`w-full py-2.5 px-4 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                       selectedPlan === 'SELF_TYPE'
@@ -1155,7 +2198,7 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
                     type="button"
                     onClick={() => {
                       handleSelectPlan('COMPANY_SETUP');
-                      setActiveTab('onboarding');
+                      setPlansSubTab('onboarding');
                     }}
                     className={`w-full py-2.5 px-4 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                       selectedPlan === 'COMPANY_SETUP'
@@ -1260,7 +2303,7 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
                     type="button"
                     onClick={() => {
                       handleSelectPlan('ANNUAL_ALL_IN');
-                      setActiveTab('onboarding');
+                      setPlansSubTab('onboarding');
                     }}
                     className={`w-full py-2.5 px-4 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                       selectedPlan === 'ANNUAL_ALL_IN'
@@ -1328,9 +2371,9 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
                 </div>
               </div>
 
-              <div className="overflow-x-auto border border-slate-800 rounded-lg">
+              <div className="max-h-[400px] overflow-y-auto overflow-x-auto bf-scroll-y bf-scroll-x border border-slate-800 rounded-lg">
                 <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-950 text-slate-400 border-b border-slate-800">
+                  <thead className="sticky top-0 z-10 bg-slate-950 text-slate-400 border-b border-slate-800">
                     <tr>
                       <th className="py-3 px-4 font-semibold">閉環分紅項目</th>
                       <th className="py-3 px-4 font-semibold">原 100 元制</th>
@@ -1439,12 +2482,12 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
                 </table>
               </div>
             </div>
-          </div>
-        )}
+              </div>
+            )}
 
-        {/* ==================== TAB 2: ONBOARDING DISPATCH & PRINTABLE QR STAND ==================== */}
-        {activeTab === 'onboarding' && (
-          <div className="space-y-6">
+            {/* SUB-TAB 2: ONBOARDING DISPATCH & PRINTABLE QR STAND */}
+            {plansSubTab === 'onboarding' && (
+              <div className="space-y-6">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
               {/* Left: Sign-up & Setup Dispatch Form */}
               <div className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-5">
@@ -1724,9 +2767,9 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
                   </p>
                 </div>
               ) : (
-                <div className="overflow-x-auto border border-slate-800 rounded-lg">
+                <div className="max-h-[400px] overflow-y-auto overflow-x-auto bf-scroll-y bf-scroll-x border border-slate-800 rounded-lg">
                   <table className="w-full text-xs text-left">
-                    <thead className="bg-slate-950 text-slate-400 border-b border-slate-800">
+                    <thead className="sticky top-0 z-10 bg-slate-950 text-slate-400 border-b border-slate-800">
                       <tr>
                         <th className="py-3 px-4 font-semibold">單號 / 日期</th>
                         <th className="py-3 px-4 font-semibold">早餐店 / 老闆</th>
@@ -1801,14 +2844,16 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
                                   <Printer className="w-3.5 h-3.5 text-emerald-400" />
                                   <span>輸出立牌</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteMerchantOrder(order.id)}
-                                  className="p-1.5 text-slate-500 hover:text-rose-400 rounded-md cursor-pointer"
-                                  title="刪除此派工單"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                {crudMode && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeleteMerchantOrder(order.id)}
+                                    className="p-1.5 text-slate-500 hover:text-rose-400 rounded-md cursor-pointer"
+                                    title="刪除此派工單"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -1820,460 +2865,249 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
               )}
             </div>
           </div>
-        )}
-
-        {/* ==================== TAB 3: SELF-TYPING MENU EDITOR & CUSTOMER SCAN-TO-ORDER ==================== */}
-        {activeTab === 'order' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left: Menu Catalog & Owner Self-Typing Bar */}
-            <div className="lg:col-span-8 space-y-5">
-              {/* Self-Typing Quick Add Dish Bar */}
-              <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-sm font-bold text-slate-100">
-                      {previewShopName} · 早餐店菜單管理（支援老闆自己打字新增／改價）
-                    </h2>
-                    <p className="text-xs text-slate-400 mt-0.5">
-                      方案 1 客戶可在此直接自行鍵入餐點與售價；方案 2／3 則由公司專人代打上架完成。
-                    </p>
-                  </div>
-                </div>
-
-                <form onSubmit={handleAddMenuItem} className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 text-xs">
-                  <select
-                    value={newDishCategory}
-                    onChange={(e) =>
-                      setNewDishCategory(e.target.value as BreakfastMenuItem['category'])
-                    }
-                    className="sm:col-span-3 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-emerald-500"
-                  >
-                    {MENU_CATEGORIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="text"
-                    value={newDishName}
-                    onChange={(e) => setNewDishName(e.target.value)}
-                    placeholder="輸入餐點名稱（例：薯餅起司蛋餅）"
-                    className="sm:col-span-5 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-emerald-500"
-                  />
-                  <input
-                    type="number"
-                    min={1}
-                    value={newDishPrice}
-                    onChange={(e) => setNewDishPrice(e.target.value)}
-                    placeholder="售價"
-                    className="sm:col-span-2 bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-slate-100 font-mono tabular-nums focus:outline-none focus:border-emerald-500"
-                  />
-                  <button
-                    type="submit"
-                    className="sm:col-span-2 px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-lg whitespace-nowrap cursor-pointer"
-                  >
-                    新增品項
-                  </button>
-                </form>
-              </div>
-
-              {/* Category Filter & Modifiers */}
-              <div className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {(['全部', ...MENU_CATEGORIES] as const).map((cat) => (
-                      <button
-                        key={cat}
-                        type="button"
-                        onClick={() => setActiveMenuCategory(cat)}
-                        className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                          activeMenuCategory === cat
-                            ? 'bg-emerald-600 text-white font-semibold'
-                            : 'bg-slate-950 border border-slate-800 text-slate-400 hover:text-slate-200'
-                        }`}
-                      >
-                        {cat}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="text-xs font-mono tabular-nums text-slate-400">
-                    共 {filteredMenu.length} 項餐點
-                  </div>
-                </div>
-
-                {/* Quick Breakfast Customization Toggles */}
-                <div className="pt-3 border-t border-slate-800 space-y-2">
-                  <div className="text-[11px] text-slate-400">
-                    點餐前可先勾選常用客製標籤（加入購物車後自動套用）：
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {QUICK_MODIFIERS.map((mod) => {
-                      const active = selectedModifiers.includes(mod.label);
-                      return (
-                        <button
-                          key={mod.label}
-                          type="button"
-                          onClick={() => handleToggleModifier(mod.label)}
-                          className={`px-2.5 py-1.5 rounded-md text-xs border whitespace-nowrap cursor-pointer transition-colors ${
-                            active
-                              ? 'bg-amber-600/20 border-amber-500 text-amber-200 font-semibold'
-                              : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
-                          }`}
-                        >
-                          {mod.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Menu Grid */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
-                  {filteredMenu.map((dish) => (
-                    <div
-                      key={dish.id}
-                      className={`p-3.5 rounded-lg border flex items-center justify-between gap-3 ${
-                        dish.available
-                          ? 'bg-slate-950 border-slate-800'
-                          : 'bg-slate-950/40 border-slate-800/60 opacity-60'
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="text-[11px] text-slate-500">{dish.category}</div>
-                        <div className="text-sm font-semibold text-slate-100 truncate">
-                          {dish.name}
-                        </div>
-                        <div className="text-sm font-mono tabular-nums font-bold text-emerald-400 mt-0.5">
-                          NT$ {dish.price}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleMenuItem(dish.id)}
-                          className="px-2 py-1.5 text-[11px] bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 rounded-md cursor-pointer"
-                        >
-                          {dish.available ? '售完' : '上架'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={!dish.available}
-                          onClick={() => handleAddToCart(dish)}
-                          className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold rounded-md whitespace-nowrap cursor-pointer"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>點餐</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteMenuItem(dish.id)}
-                          className="p-1.5 text-slate-600 hover:text-rose-400 cursor-pointer"
-                          title="刪除品項"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Right: Customer Scan-to-Order Cart */}
-            <div className="lg:col-span-4 bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-4 lg:sticky lg:top-20">
-              <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-                <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
-                  <ShoppingBag className="w-4 h-4 text-emerald-400" />
-                  <span>掃碼點餐清單</span>
-                </h3>
-                <span className="text-xs font-mono tabular-nums text-slate-400">
-                  {cartLines.reduce((s, l) => s + l.qty, 0)} 份
-                </span>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
-                <div>
-                  <label className="block text-slate-400 mb-1">內用桌號 / 外帶</label>
-                  <select
-                    value={orderTableChoice}
-                    onChange={(e) => setOrderTableChoice(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-2 text-slate-100 focus:outline-none focus:border-emerald-500"
-                  >
-                    <option value="外帶自取">外帶自取</option>
-                    <option value="預約外帶 07:30">預約外帶 07:30</option>
-                    <option value="預約外帶 08:00">預約外帶 08:00</option>
-                    {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => (
-                      <option key={n} value={`${n} 號桌`}>
-                        {n} 號桌
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-slate-400 mb-1">付款方式</label>
-                  <select
-                    value={orderPayment}
-                    onChange={(e) => setOrderPayment(e.target.value as '現金' | 'LINE Pay')}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-2 text-slate-100 focus:outline-none focus:border-emerald-500"
-                  >
-                    <option value="現金">現金結帳</option>
-                    <option value="LINE Pay">LINE Pay</option>
-                  </select>
-                </div>
-              </div>
-
-              {cartLines.length === 0 ? (
-                <div className="py-8 text-center text-xs text-slate-500 border border-dashed border-slate-800 rounded-lg">
-                  請從左側點選餐點加入購物車
-                </div>
-              ) : (
-                <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
-                  {cartLines.map((line, idx) => (
-                    <div
-                      key={`${line.itemId}-${idx}`}
-                      className="p-3 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between gap-2 text-xs"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-semibold text-slate-100 truncate">{line.name}</div>
-                        {line.modifiers.length > 0 && (
-                          <div className="text-[11px] text-amber-300 mt-0.5">
-                            {line.modifiers.join(' · ')}
-                          </div>
-                        )}
-                        <div className="font-mono tabular-nums text-emerald-400 mt-0.5">
-                          NT$ {(line.unitPrice + line.extraPrice) * line.qty}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => handleAdjustCartQty(idx, -1)}
-                          className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
-                        >
-                          <Minus className="w-3 h-3" />
-                        </button>
-                        <span className="w-5 text-center font-mono tabular-nums font-bold">
-                          {line.qty}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleAdjustCartQty(idx, 1)}
-                          className="p-1.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
-                        >
-                          <Plus className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <input
-                type="text"
-                value={orderCustomerNote}
-                onChange={(e) => setOrderCustomerNote(e.target.value)}
-                placeholder="訂單備註（例：醬油膏分開包、不要胡椒）"
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-emerald-500"
-              />
-
-              <div className="pt-3 border-t border-slate-800 space-y-3">
-                <div className="flex items-center justify-between text-sm">
-                  <span className="text-slate-400">應付總金額</span>
-                  <span className="text-xl font-bold font-mono tabular-nums text-emerald-400">
-                    NT$ {cartTotal.toLocaleString()}
-                  </span>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleSubmitKitchenOrder}
-                  disabled={cartLines.length === 0}
-                  className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-semibold text-xs rounded-lg whitespace-nowrap cursor-pointer"
-                >
-                  送出訂單直達廚房出餐看板
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ==================== TAB 4: KITCHEN KDS & DAILY SETTLEMENT ==================== */}
-        {activeTab === 'kitchen' && (
-          <div className="space-y-6">
-            {/* Daily Settlement KPI Bar */}
-            <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-base font-bold text-slate-100 flex items-center gap-2">
-                    <ChefHat className="w-4 h-4 text-emerald-400" />
-                    <span>廚房即時出餐看板（KDS）＆ 每日營收日結</span>
-                  </h2>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    煎台與飲料吧即時點按推單，打烊一鍵匯出當日明細 CSV 同步至老闆獨立 Google 試算表。
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleExportDailyCsv}
-                  disabled={kitchenTickets.length === 0}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-100 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>匯出當日營業日結 CSV</span>
-                </button>
-              </div>
-
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 pt-4 border-t border-slate-800">
-                <div>
-                  <div className="text-xs text-slate-400">今日累計營業額</div>
-                  <div className="text-2xl font-bold font-mono tabular-nums text-emerald-400 mt-1">
-                    NT$ {dailySummary.totalRevenue.toLocaleString()}
-                  </div>
-                  <div className="text-[11px] text-slate-500 font-mono tabular-nums mt-0.5">
-                    現金 ${dailySummary.cashRevenue} · LINE Pay ${dailySummary.linePayRevenue}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-xs text-slate-400">今日總訂單數</div>
-                  <div className="text-2xl font-bold font-mono tabular-nums text-slate-100 mt-1">
-                    {dailySummary.totalOrders} <span className="text-xs font-normal text-slate-500">筆</span>
-                  </div>
-                </div>
-                <div>
-                  <div className="text-xs text-slate-400">平均客單價</div>
-                  <div className="text-2xl font-bold font-mono tabular-nums text-slate-100 mt-1">
-                    NT$ {dailySummary.avgTicket}
-                  </div>
-                </div>
-                <div>
-                  <div className="text-xs text-slate-400">待製作 / 製作中</div>
-                  <div className="text-2xl font-bold font-mono tabular-nums text-amber-300 mt-1">
-                    {dailySummary.pendingCount} <span className="text-xs font-normal text-slate-500">單</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* 3-Column KDS Queue */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-              {(
-                [
-                  { status: 'PENDING', title: '待製作新單', actionLabel: '開始製作', accent: 'text-amber-400' },
-                  { status: 'COOKING', title: '煎台製作中', actionLabel: '完成出餐', accent: 'text-sky-400' },
-                  { status: 'DONE', title: '已出餐 / 已結帳', actionLabel: '', accent: 'text-emerald-400' },
-                ] as const
-              ).map((col) => {
-                const list = kitchenTickets.filter((t) => t.status === col.status);
-                return (
-                  <div
-                    key={col.status}
-                    className="bg-slate-900 border border-slate-800 rounded-xl p-5 space-y-3"
-                  >
-                    <div className="flex items-center justify-between pb-3 border-b border-slate-800">
-                      <h3 className={`text-sm font-bold ${col.accent}`}>{col.title}</h3>
-                      <span className="text-xs font-mono tabular-nums text-slate-400">
-                        {list.length} 單
-                      </span>
-                    </div>
-
-                    {list.length === 0 ? (
-                      <div className="py-8 text-center text-xs text-slate-500">目前無此狀態訂單</div>
-                    ) : (
-                      <div className="space-y-3">
-                        {list.map((ticket) => (
-                          <div
-                            key={ticket.id}
-                            className="p-4 rounded-lg bg-slate-950 border border-slate-800 space-y-2.5 text-xs"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-bold text-slate-100">
-                                {ticket.tableLabel} · <span className="font-mono">{ticket.id}</span>
-                              </span>
-                              <span className="font-mono tabular-nums text-emerald-400 font-bold">
-                                NT$ {ticket.totalAmount}
-                              </span>
-                            </div>
-
-                            <div className="space-y-1 text-slate-300">
-                              {ticket.lines.map((l, i) => (
-                                <div key={i} className="flex items-start justify-between gap-2">
-                                  <span>
-                                    {l.name} × {l.qty}
-                                    {l.modifiers.length > 0 && (
-                                      <span className="text-amber-300 ml-1">
-                                        ({l.modifiers.join(' / ')})
-                                      </span>
-                                    )}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-
-                            {ticket.note && (
-                              <div className="text-[11px] text-amber-300">備註：{ticket.note}</div>
-                            )}
-
-                            <div className="pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                              <span>
-                                {ticket.paymentMethod} ·{' '}
-                                {new Date(ticket.createdAt).toLocaleTimeString([], {
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                })}
-                              </span>
-                              {col.actionLabel && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleAdvanceTicketStatus(ticket.id)}
-                                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-md cursor-pointer"
-                                >
-                                  {col.actionLabel}
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Top Selling Dishes Table */}
-            {dailySummary.topDishes.length > 0 && (
-              <div className="bg-slate-900 border border-slate-800 rounded-xl p-6 space-y-4">
-                <h3 className="text-sm font-bold text-slate-100">當日熱銷品項統計</h3>
-                <div className="overflow-x-auto border border-slate-800 rounded-lg">
-                  <table className="w-full text-xs text-left">
-                    <thead className="bg-slate-950 text-slate-400 border-b border-slate-800">
-                      <tr>
-                        <th className="py-2.5 px-4 font-semibold">品項名稱</th>
-                        <th className="py-2.5 px-4 font-semibold text-right">售出份數</th>
-                        <th className="py-2.5 px-4 font-semibold text-right">銷售金額 (NTD)</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-800/80 text-slate-300 font-mono tabular-nums">
-                      {dailySummary.topDishes.map((d) => (
-                        <tr key={d.name}>
-                          <td className="py-2.5 px-4 font-sans text-slate-100">{d.name}</td>
-                          <td className="py-2.5 px-4 text-right">{d.qty} 份</td>
-                          <td className="py-2.5 px-4 text-right text-emerald-400 font-semibold">
-                            NT$ {d.revenue.toLocaleString()}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
             )}
           </div>
         )}
       </main>
+
+      {/* Floating Scrollable 24-Color Background Theme Dock & Palette (Synced with 頁面修改 crudMode) */}
+      {crudMode && (
+      <aside
+        aria-label="浮動介面底色切換（24 色滾動）"
+        className="fixed bottom-3 right-3 sm:bottom-4 sm:right-4 z-40 flex flex-col items-end gap-2"
+      >
+        {floatingPaletteOpen && (
+          <div className="w-[292px] sm:w-[344px] max-w-[calc(100vw-1.5rem)] bg-slate-900/95 backdrop-blur-md border border-slate-700/90 rounded-xl shadow-2xl overflow-hidden">
+            <div className="px-3.5 py-2.5 border-b border-slate-800 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-slate-100">
+                <Palette className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span>介面底色（24 色滾動）</span>
+                <span className="font-mono tabular-nums text-[11px] font-medium text-emerald-400">
+                  {activeThemeIndex + 1}/24
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFloatingPaletteOpen(false)}
+                aria-label="收合底色面板"
+                className="p-1 rounded-md bg-slate-800/80 hover:bg-slate-700 text-slate-300 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="px-3 pt-2.5 pb-1.5 flex items-center gap-1 text-[11px]">
+              {(
+                [
+                  { id: 'all', label: '全部 24 色' },
+                  { id: 'dark', label: '深色護眼 12' },
+                  { id: 'light', label: '淺色明亮 12' },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setPaletteToneFilter(tab.id)}
+                  className={`flex-1 py-1 rounded-md font-semibold cursor-pointer transition-colors ${
+                    paletteToneFilter === tab.id
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-950/70 border border-slate-800 text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <div
+              ref={themeScrollRef}
+              className="max-h-[290px] overflow-y-auto bf-scroll-y scroll-smooth p-2.5 grid grid-cols-2 gap-1.5"
+            >
+              {filteredThemes.map((theme) => {
+                const active = posBgTheme === theme.id;
+                return (
+                  <button
+                    key={theme.id}
+                    type="button"
+                    onClick={() => handleSelectBgTheme(theme.id)}
+                    aria-pressed={active}
+                    className={`flex items-center justify-between gap-1.5 px-2.5 py-2 rounded-lg text-xs border text-left cursor-pointer transition-colors ${
+                      active
+                        ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300 font-semibold'
+                        : 'bg-slate-950/75 border-slate-800 text-slate-200 hover:border-slate-700'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      <span
+                        aria-hidden="true"
+                        className="w-4 h-4 rounded border border-slate-500/50 shrink-0 inline-block"
+                        style={{
+                          background: `linear-gradient(135deg, ${theme.canvasHex} 50%, ${theme.cardHex} 50%)`,
+                        }}
+                      />
+                      <span className="truncate">{theme.label}</span>
+                    </span>
+                    {active ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    ) : (
+                      <span className="text-[10px] text-slate-500 shrink-0">
+                        {theme.isLight ? '淺' : '深'}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="px-3 py-1.5 border-t border-slate-800 bg-slate-950/60 text-[10px] text-slate-400 text-center">
+              可上下滾動選色，或在下方浮動按鈕直接滾動滑鼠滾輪換色
+            </div>
+          </div>
+        )}
+
+        {/* Compact Floating Roll-and-Toggle Bottom-Right Dock */}
+        <div
+          onWheel={handleFloatingButtonWheel}
+          title="點擊展開 24 色底色面板，或直接滾動滾輪／點擊左右鍵切換底色"
+          className="flex items-center gap-1 p-1 rounded-xl bg-slate-900/95 border border-slate-700/90 shadow-2xl backdrop-blur-md"
+        >
+          <button
+            type="button"
+            onClick={() => handleStepBgTheme(-1)}
+            aria-label="切換上一個底色"
+            className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-300 hover:text-slate-100 cursor-pointer transition-colors"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFloatingPaletteOpen((v) => !v)}
+            aria-expanded={floatingPaletteOpen}
+            className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-slate-800/80 text-xs font-semibold text-slate-100 whitespace-nowrap cursor-pointer transition-colors"
+          >
+            <span
+              aria-hidden="true"
+              className="w-4 h-4 rounded border border-slate-500/60 shrink-0 inline-block"
+              style={{
+                background: `linear-gradient(135deg, ${activeThemeMeta.canvasHex} 50%, ${activeThemeMeta.cardHex} 50%)`,
+              }}
+            />
+            <Palette className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            <span>底色 · {activeThemeMeta.label}</span>
+            <span className="font-mono tabular-nums text-[11px] text-slate-400">
+              {activeThemeIndex + 1}/24
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleStepBgTheme(1)}
+            aria-label="切換下一個底色"
+            className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-300 hover:text-slate-100 cursor-pointer transition-colors"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+      </aside>
+      )}
+
+      {/* Password Verification Modal for Unlocking CRUD Page Edit Mode */}
+      {passwordModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="crud-passcode-title"
+          className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setPasswordModalOpen(false);
+          }}
+        >
+          <form
+            onSubmit={handleVerifyCrudPasscode}
+            className="w-full max-w-sm bg-slate-900 border border-slate-700 rounded-2xl p-6 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-800">
+              <div className="flex items-center gap-2.5">
+                <span className="w-9 h-9 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 flex items-center justify-center shrink-0">
+                  <Lock className="w-4 h-4" />
+                </span>
+                <div>
+                  <h3 id="crud-passcode-title" className="text-sm font-bold text-slate-100">
+                    頁面修改（CRUD）密碼驗證
+                  </h3>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    輸入正確密碼後即顯示全部新增／修改／刪除區塊
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPasswordModalOpen(false)}
+                aria-label="關閉密碼視窗"
+                className="p-1 text-slate-400 hover:text-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-xs font-medium text-slate-300">
+                店長管理密碼
+              </label>
+              <div className="relative">
+                <input
+                  type={showPasscode ? 'text' : 'password'}
+                  autoFocus
+                  value={passcodeInput}
+                  onChange={(e) => {
+                    setPasscodeInput(e.target.value);
+                    if (passcodeError) setPasscodeError('');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setPasswordModalOpen(false);
+                  }}
+                  placeholder="請輸入密碼（預設 8888）"
+                  className="w-full bg-slate-950 border border-slate-700 focus:border-amber-500 rounded-xl pl-3.5 pr-10 py-2.5 text-sm font-mono tracking-widest text-slate-100 placeholder:text-slate-500 placeholder:tracking-normal focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPasscode((v) => !v)}
+                  aria-label={showPasscode ? '隱藏密碼' : '顯示密碼'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-200 cursor-pointer"
+                >
+                  {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+
+              {passcodeError ? (
+                <div className="text-xs text-rose-400 font-medium">{passcodeError}</div>
+              ) : (
+                <div className="text-[11px] text-slate-400">
+                  預設密碼：<span className="font-mono font-semibold text-amber-300">8888</span>（解鎖後可於上方工具列自行變更密碼）
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setPasswordModalOpen(false)}
+                className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-xs font-bold text-white cursor-pointer"
+              >
+                <Unlock className="w-3.5 h-3.5" />
+                <span>驗證並解鎖修改</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

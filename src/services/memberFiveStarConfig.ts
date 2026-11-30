@@ -688,15 +688,25 @@ function isLegacyVirtualDemoRecord(rec: DynamicRecord): boolean {
 }
 
 export function getMemberUnlockedPacks(memberMid: string): string[] {
+  const normMid = String(memberMid || '').trim().toUpperCase();
   const key = `${STORAGE_PREFIX}UNLOCKED_V2_${memberMid}`;
   try {
     const raw = localStorage.getItem(key);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        if (normMid === 'A-00064' && !parsed.includes('TCM')) {
+          return [...parsed, 'TCM'];
+        }
+        return parsed;
+      }
     }
   } catch {
     // ignore
+  }
+  // 李永吉 A-00064 預設已綁定傳統理療師系統 (TCM) + 1+1 標配
+  if (normMid === 'A-00064') {
+    return ['CONTACT', 'EVENT', 'TCM'];
   }
   // 新會員 1+1 AI 軟體預設標配：通訊錄 CRM (CONTACT) + 活動行銷 (EVENT)
   return ['CONTACT', 'EVENT'];
@@ -1279,13 +1289,17 @@ let applyingRemoteWorkspaceSyncDepth = 0;
 const pendingMetaPushTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 export function getMemberProfessionRaw(memberMid: string): string | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const val = window.localStorage.getItem(`${PROFESSION_KEY_PREFIX}${memberMid.trim().toUpperCase()}`);
-    return val && val.trim() ? val.trim().toUpperCase() : null;
-  } catch {
-    return null;
+  const normMid = memberMid.trim().toUpperCase();
+  if (typeof window === 'undefined') {
+    return normMid === 'A-00064' ? 'TCM_THERAPIST' : null;
   }
+  try {
+    const val = window.localStorage.getItem(`${PROFESSION_KEY_PREFIX}${normMid}`);
+    if (val && val.trim()) return val.trim().toUpperCase();
+  } catch {
+    // ignore
+  }
+  return normMid === 'A-00064' ? 'TCM_THERAPIST' : null;
 }
 
 export function setMemberProfessionRaw(memberMid: string, key: string | null) {
@@ -1490,7 +1504,7 @@ export function applyRemoteMemberWorkspaceMeta(
     }
   }
 
-  // 3. Reconcile profession
+  // 3. Reconcile profession (李永吉 A-00064 若尚未自選他業，永保預設綁定 TCM_THERAPIST)
   let finalProfession: string | null = localProf;
   if (serverIsNewer && remote.profession !== undefined) {
     finalProfession = remote.profession ? String(remote.profession).trim().toUpperCase() : null;
@@ -1498,6 +1512,12 @@ export function applyRemoteMemberWorkspaceMeta(
     finalProfession = String(remote.profession).trim().toUpperCase();
   } else if (localProf && !remote.profession) {
     needsUploadLocal = true;
+  }
+  if (normMid === 'A-00064' && !finalProfession) {
+    finalProfession = 'TCM_THERAPIST';
+  }
+  if (normMid === 'A-00064' && !finalPacks.includes('TCM')) {
+    finalPacks = [...finalPacks, 'TCM'];
   }
 
   // 4. Reconcile customModules

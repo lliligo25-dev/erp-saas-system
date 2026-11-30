@@ -19,6 +19,7 @@ import {
   LogOut,
   ChevronRight,
   Network,
+  UtensilsCrossed,
 } from 'lucide-react';
 import type { AuthSession } from '../types/erp';
 import type { NavItem } from './Header';
@@ -29,6 +30,7 @@ import {
   FontFamilyKey,
   FontPreferences,
 } from '../services/fontPreferences';
+import { loadBreakfastPosCustomTexts } from '../services/breakfastPosEngine';
 
 interface SubNavItem {
   id: string;
@@ -52,6 +54,7 @@ interface MobileSettingsDrawerProps {
   onChangeFontPrefs: (next: FontPreferences) => void;
   onOpenShareModal?: () => void;
   onOpenDeployModal?: () => void;
+  onOpenBreakfastSystem?: () => void;
 }
 
 const ROLE_TITLES: Record<AuthSession['role'], string> = {
@@ -90,6 +93,7 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
   onChangeFontPrefs,
   onOpenShareModal,
   onOpenDeployModal,
+  onOpenBreakfastSystem,
 }) => {
   useEffect(() => {
     if (!isOpen) return;
@@ -339,12 +343,25 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
             </label>
           </div>
 
-          {/* Section 4: Share & Deploy Quick Actions */}
-          {(onOpenShareModal || onOpenDeployModal) && (
+          {/* Section 4: Industry System & Share/Deploy Quick Actions */}
+          {(onOpenBreakfastSystem || onOpenShareModal || onOpenDeployModal) && (
             <div className="space-y-2 pt-2 border-t border-slate-800/80">
               <div className="text-[11px] font-semibold text-slate-400 px-1">
-                對外分享與部署工具
+                專屬行業系統與工具
               </div>
+              {onOpenBreakfastSystem && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenBreakfastSystem();
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-200 border border-amber-500/50 transition-colors cursor-pointer"
+                >
+                  <UtensilsCrossed className="w-4 h-4 shrink-0 text-amber-400" />
+                  <span>{loadBreakfastPosCustomTexts().systemTitle}</span>
+                </button>
+              )}
               {onOpenShareModal && (
                 <button
                   type="button"

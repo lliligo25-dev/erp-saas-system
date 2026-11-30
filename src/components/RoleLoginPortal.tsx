@@ -15,6 +15,7 @@ import {
 } from '../services/LineInAppBrowserHandler';
 import { CameraQrScannerModal } from './CameraQrScannerModal';
 import { DesktopShortcutGuideCard } from './DesktopShortcutGuideCard';
+import { loadBreakfastPosCustomTexts } from '../services/breakfastPosEngine';
 import { AuthSession, UserRole } from '../types/erp';
 import {
   ShieldCheck,
@@ -291,7 +292,11 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
 
         {/* Public Portal Role Selector Cards (HQ_STAFF is completely hidden on public gateway) */}
         {!lockedRole && (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div
+            className={`grid grid-cols-1 sm:grid-cols-2 ${
+              onOpenBreakfastSystem ? 'lg:grid-cols-4' : 'lg:grid-cols-3'
+            } gap-3`}
+          >
             {PUBLIC_ROLE_CONFIGS.map((cfg) => {
               const isActive = selectedRole === cfg.role;
               return (
@@ -320,6 +325,32 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                 </button>
               );
             })}
+
+            {onOpenBreakfastSystem && (
+              <button
+                type="button"
+                onClick={onOpenBreakfastSystem}
+                className="text-left p-4 rounded-xl border border-amber-500/50 bg-amber-950/25 hover:bg-amber-950/45 hover:border-amber-400 transition-all cursor-pointer flex flex-col justify-between gap-3"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-amber-400">
+                    <UtensilsCrossed className="w-5 h-5" />
+                  </span>
+                  <span className="text-[11px] font-semibold text-amber-300 inline-flex items-center gap-0.5">
+                    <span>直接進入</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </span>
+                </div>
+                <div>
+                  <div className="text-sm font-bold text-amber-100">
+                    {loadBreakfastPosCustomTexts().systemTitle}
+                  </div>
+                  <div className="text-xs text-amber-200/80 mt-1 line-clamp-2">
+                    點餐 POS · 廚房出餐 · 結帳日結 · 進銷存（月租 500）
+                  </div>
+                </div>
+              </button>
+            )}
           </div>
         )}
 
@@ -456,7 +487,9 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                       className="w-full py-2.5 px-4 bg-amber-950/35 hover:bg-amber-900/45 border border-amber-500/40 text-amber-200 font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <UtensilsCrossed className="w-4 h-4 text-amber-400" />
-                      <span>進入獨立「專屬早餐店系統」（月租 500 元 · 每代 1×5 分紅）</span>
+                      <span>
+                        進入「{loadBreakfastPosCustomTexts().systemTitle}」（點餐 · 出餐 · 結帳 · 進銷存）
+                      </span>
                     </button>
                   )}
                 </div>

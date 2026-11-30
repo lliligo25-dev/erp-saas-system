@@ -676,7 +676,11 @@ export const MemberPersonalProHome: React.FC<MemberPersonalProHomeProps> = ({
                 <div>
                   <div className="text-xs text-amber-700 font-semibold">
                     {selectedProfession
-                      ? `${selectedProfession.title} · ${selectedProfession.industryTag}`
+                      ? `${
+                          memberMid.trim().toUpperCase() === 'A-00064' && selectedProfession.key === 'TCM_THERAPIST'
+                            ? '預設已綁定 · '
+                            : ''
+                        }${selectedProfession.title} · ${selectedProfession.industryTag}`
                       : '尚未選定職業 · 支援 8 大行業專屬系統'}
                   </div>
                   <h2 className="text-xl font-bold text-slate-900 mt-0.5">專業</h2>
