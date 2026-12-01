@@ -307,7 +307,9 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
   const [paletteToneFilter, setPaletteToneFilter] = useState<'all' | 'dark' | 'light'>('all');
   const [hidePosTopCards, setHidePosTopCards] = useState(false);
   const [mobilePosMenuOpen, setMobilePosMenuOpen] = useState(false);
-  const [posMobileView, setPosMobileView] = useState<'menu' | 'cart' | 'settled' | 'held'>('menu');
+  const [posMobileView, setPosMobileView] = useState<
+    'dining' | 'menu' | 'cart' | 'settled' | 'held'
+  >('menu');
   const [posCartItemCount, setPosCartItemCount] = useState(0);
   const themeScrollRef = useRef<HTMLDivElement | null>(null);
   const settledTicketsCount = useMemo(
@@ -1322,178 +1324,174 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
       data-crud-mode={crudMode ? 'true' : 'false'}
       className="bf-pos-root min-h-screen min-h-[100dvh] w-full flex-1 bg-slate-950 text-slate-100 flex flex-col"
     >
-      {/* Fixed Single-Row Top Bar (Mobile Only < 768px): [☰ 菜單明細 點餐明細 結帳明細 掛單 ☰] */}
+      {/* Unified Fixed Single-Row Top Bar (All Devices: Desktop / Laptop / Tablet / Mobile): [☰ 內/外 點餐 餐/明 結/明 掛單 ☰] */}
       <header
-        aria-label="手機版頂部固定快速切換列"
-        className="bf-pos-mobile-topbar fixed top-0 inset-x-0 z-40 h-12 px-1.5 items-center gap-1 bg-slate-950/95 backdrop-blur-md border-b border-slate-800 shadow-lg"
+        aria-label="頂部固定快速切換列"
+        className="bf-pos-mobile-topbar fixed top-0 inset-x-0 z-40 h-12 bg-slate-950/95 backdrop-blur-md border-b border-slate-800 shadow-lg"
       >
-        {/* Left Three-Line Button (App Layout / Font / Settings Drawer) */}
-        <button
-          type="button"
-          onClick={() => {
-            if (onOpenSettingsDrawer) {
-              setMobilePosMenuOpen(false);
-              onOpenSettingsDrawer();
-            } else {
-              setMobilePosMenuOpen((v) => !v);
-            }
-          }}
-          aria-label={settingsDrawerOpen ? '關閉左側功能設定抽屜' : '開啟左側功能設定抽屜'}
-          aria-expanded={Boolean(settingsDrawerOpen)}
-          title="開啟版面預覽、字體與系統設定"
-          className="w-9 h-9 shrink-0 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/90 text-slate-100 flex items-center justify-center transition-colors cursor-pointer"
-        >
-          <Menu className="w-4 h-4" />
-        </button>
-
-        {/* Center 4 Fixed Quick Tabs: 菜單明細 / 點餐明細 / 結帳明細 / 掛單 */}
-        <nav
-          aria-label="點餐快速切換"
-          className="flex-1 min-w-0 flex items-center gap-1 overflow-x-auto bf-scroll-x"
-        >
+        <div className="bf-pos-topbar-inner w-full max-w-7xl mx-auto h-full px-0.5 flex items-center gap-0">
+          {/* Left Three-Line Button (App Layout / Font / Settings Drawer) */}
           <button
             type="button"
             onClick={() => {
-              setActiveTab('pos');
-              setPosMobileView('menu');
-              setMobilePosMenuOpen(false);
+              if (onOpenSettingsDrawer) {
+                setMobilePosMenuOpen(false);
+                onOpenSettingsDrawer();
+              } else {
+                setMobilePosMenuOpen((v) => !v);
+              }
             }}
-            className={`flex-1 min-w-fit h-9 px-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap inline-flex items-center justify-center gap-0.5 transition-colors cursor-pointer ${
-              activeTab === 'pos' && posMobileView === 'menu'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'bg-slate-900/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-800/80'
-            }`}
+            aria-label={settingsDrawerOpen ? '關閉左側功能設定抽屜' : '開啟左側功能設定抽屜'}
+            aria-expanded={Boolean(settingsDrawerOpen)}
+            title="開啟版面預覽、字體與系統設定"
+            className="bf-pos-topbar-icon-btn w-8 h-9 shrink-0 rounded-lg bg-slate-900/90 hover:bg-slate-800 border border-slate-700 hover:border-slate-500 text-slate-100 hover:text-white active:bg-slate-800 flex items-center justify-center shadow-sm transition-colors cursor-pointer"
           >
-            <span>菜單明細</span>
+            <Menu className="w-[18px] h-[18px]" />
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('pos');
-              setPosMobileView('cart');
-              setMobilePosMenuOpen(false);
-            }}
-            className={`flex-1 min-w-fit h-9 px-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap inline-flex items-center justify-center gap-0.5 transition-colors cursor-pointer ${
-              activeTab === 'pos' && posMobileView === 'cart'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'bg-slate-900/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-800/80'
-            }`}
+          {/* Center 5 Borderless Larger Scrollable Quick Tabs: 內/外 · 點餐 · 餐/明 · 結/明 · 掛單 */}
+          <nav
+            aria-label="點餐快速切換"
+            className="bf-pos-mobile-topbar-scroll flex-1 min-w-0 flex items-center justify-between gap-0.5 overflow-x-auto px-0.5"
           >
-            <span>點餐明細</span>
-            {posCartItemCount > 0 && (
-              <span
-                className={`px-1 py-0.5 rounded font-mono tabular-nums text-[10px] leading-none ${
-                  activeTab === 'pos' && posMobileView === 'cart'
-                    ? 'bg-white/25 text-white'
-                    : 'bg-emerald-600 text-white'
-                }`}
-              >
-                {posCartItemCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('pos');
-              setPosMobileView('settled');
-              setMobilePosMenuOpen(false);
-            }}
-            className={`flex-1 min-w-fit h-9 px-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap inline-flex items-center justify-center gap-0.5 transition-colors cursor-pointer ${
-              activeTab === 'pos' && posMobileView === 'settled'
-                ? 'bg-emerald-600 text-white shadow-sm'
-                : 'bg-slate-900/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-800/80'
-            }`}
-          >
-            <span>結帳明細</span>
-            {settledTicketsCount > 0 && (
-              <span
-                className={`px-1 py-0.5 rounded font-mono tabular-nums text-[10px] leading-none ${
-                  activeTab === 'pos' && posMobileView === 'settled'
-                    ? 'bg-white/25 text-white'
-                    : 'bg-slate-800 text-slate-200'
-                }`}
-              >
-                {settledTicketsCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('pos');
-              setPosMobileView('held');
-              setMobilePosMenuOpen(false);
-            }}
-            className={`flex-1 min-w-fit h-9 px-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap inline-flex items-center justify-center gap-0.5 transition-colors cursor-pointer ${
-              activeTab === 'pos' && posMobileView === 'held'
-                ? 'bg-amber-600 text-white shadow-sm'
-                : 'bg-slate-900/80 text-slate-300 hover:bg-slate-800 hover:text-white border border-slate-800/80'
-            }`}
-          >
-            <span>掛單</span>
-            {posHeldOrders.length > 0 && (
-              <span
-                className={`px-1 py-0.5 rounded font-mono tabular-nums text-[10px] leading-none ${
-                  activeTab === 'pos' && posMobileView === 'held'
-                    ? 'bg-white/25 text-white'
-                    : 'bg-amber-600/90 text-white'
-                }`}
-              >
-                {posHeldOrders.length}
-              </span>
-            )}
-          </button>
-        </nav>
-
-        {/* Right Three-Line Button (POS Full System Menu / 頁面修改 / 廚房 / 結帳 / 進銷存 / 返回) */}
-        <button
-          type="button"
-          onClick={() => setMobilePosMenuOpen((v) => !v)}
-          aria-label={mobilePosMenuOpen ? '關閉 POS 功能選單' : '開啟 POS 功能選單'}
-          aria-expanded={mobilePosMenuOpen}
-          aria-controls="bf-pos-mobile-menu"
-          title="開啟 POS 功能選單與頁面修改"
-          className={`relative w-9 h-9 shrink-0 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
-            crudMode
-              ? 'bg-amber-950/95 border-amber-500/80 text-amber-200'
-              : 'bg-slate-900 hover:bg-slate-800 border-slate-700/90 text-slate-100 hover:border-emerald-500/70'
-          }`}
-        >
-          {mobilePosMenuOpen ? (
-            <X className="w-4 h-4 shrink-0" />
-          ) : (
-            <Menu
-              className={`w-4 h-4 shrink-0 ${
-                crudMode ? 'text-amber-300' : 'text-emerald-400'
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('pos');
+                setPosMobileView('dining');
+                setMobilePosMenuOpen(false);
+              }}
+              className={`bf-pos-topbar-tab flex-1 min-w-fit h-11 px-1 text-[13px] font-bold tracking-tight whitespace-nowrap inline-flex items-center justify-center gap-0.5 border-b-2 transition-colors cursor-pointer ${
+                activeTab === 'pos' && posMobileView === 'dining'
+                  ? 'text-emerald-400 border-emerald-400'
+                  : 'text-slate-300 border-transparent hover:text-white'
               }`}
-            />
-          )}
-          {(pendingKitchenCount > 0 || unpaidCheckoutCount > 0) && !mobilePosMenuOpen && (
-            <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-emerald-600 text-white font-mono tabular-nums text-[9px] font-bold flex items-center justify-center leading-none shadow">
-              {pendingKitchenCount + unpaidCheckoutCount}
-            </span>
-          )}
-        </button>
+            >
+              <span>內/外</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('pos');
+                setPosMobileView('menu');
+                setMobilePosMenuOpen(false);
+              }}
+              className={`bf-pos-topbar-tab flex-1 min-w-fit h-11 px-1 text-[13px] font-bold tracking-tight whitespace-nowrap inline-flex items-center justify-center gap-0.5 border-b-2 transition-colors cursor-pointer ${
+                activeTab === 'pos' && posMobileView === 'menu'
+                  ? 'text-emerald-400 border-emerald-400'
+                  : 'text-slate-300 border-transparent hover:text-white'
+              }`}
+            >
+              <span>點餐</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('pos');
+                setPosMobileView('cart');
+                setMobilePosMenuOpen(false);
+              }}
+              className={`bf-pos-topbar-tab flex-1 min-w-fit h-11 px-1 text-[13px] font-bold tracking-tight whitespace-nowrap inline-flex items-center justify-center gap-0.5 border-b-2 transition-colors cursor-pointer ${
+                activeTab === 'pos' && posMobileView === 'cart'
+                  ? 'text-emerald-400 border-emerald-400'
+                  : 'text-slate-300 border-transparent hover:text-white'
+              }`}
+            >
+              <span>餐/明</span>
+              {posCartItemCount > 0 && (
+                <span className="bf-pos-topbar-badge px-1 py-0.5 rounded-full bg-emerald-600 text-white font-mono tabular-nums text-[9px] leading-none">
+                  {posCartItemCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('pos');
+                setPosMobileView('settled');
+                setMobilePosMenuOpen(false);
+              }}
+              className={`bf-pos-topbar-tab flex-1 min-w-fit h-11 px-1 text-[13px] font-bold tracking-tight whitespace-nowrap inline-flex items-center justify-center gap-0.5 border-b-2 transition-colors cursor-pointer ${
+                activeTab === 'pos' && posMobileView === 'settled'
+                  ? 'text-emerald-400 border-emerald-400'
+                  : 'text-slate-300 border-transparent hover:text-white'
+              }`}
+            >
+              <span>結/明</span>
+              {settledTicketsCount > 0 && (
+                <span className="bf-pos-topbar-badge px-1 py-0.5 rounded-full bg-slate-700 text-slate-100 font-mono tabular-nums text-[9px] leading-none">
+                  {settledTicketsCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('pos');
+                setPosMobileView('held');
+                setMobilePosMenuOpen(false);
+              }}
+              className={`bf-pos-topbar-tab flex-1 min-w-fit h-11 px-1 text-[13px] font-bold tracking-tight whitespace-nowrap inline-flex items-center justify-center gap-0.5 border-b-2 transition-colors cursor-pointer ${
+                activeTab === 'pos' && posMobileView === 'held'
+                  ? 'text-amber-400 border-amber-400'
+                  : 'text-slate-300 border-transparent hover:text-white'
+              }`}
+            >
+              <span>掛單</span>
+              {posHeldOrders.length > 0 && (
+                <span className="bf-pos-topbar-badge px-1 py-0.5 rounded-full bg-amber-600 text-white font-mono tabular-nums text-[9px] leading-none">
+                  {posHeldOrders.length}
+                </span>
+              )}
+            </button>
+          </nav>
+
+          {/* Right Three-Line Button (POS Full System Menu / 頁面修改 / 廚房 / 結帳 / 進銷存 / 返回) */}
+          <button
+            type="button"
+            onClick={() => setMobilePosMenuOpen((v) => !v)}
+            aria-label={mobilePosMenuOpen ? '關閉 POS 功能選單' : '開啟 POS 功能選單'}
+            aria-expanded={mobilePosMenuOpen}
+            aria-controls="bf-pos-mobile-menu"
+            title="開啟 POS 功能選單與頁面修改"
+            className={`bf-pos-topbar-icon-btn relative w-8 h-9 shrink-0 rounded-lg border shadow-sm flex items-center justify-center transition-colors cursor-pointer ${
+              crudMode
+                ? 'bg-amber-950/70 hover:bg-amber-900/70 border-amber-500/70 text-amber-300 active:bg-amber-900/80'
+                : 'bg-slate-900/90 hover:bg-slate-800 border-emerald-500/60 hover:border-emerald-400 text-emerald-400 hover:text-emerald-300 active:bg-slate-800'
+            }`}
+          >
+            {mobilePosMenuOpen ? (
+              <X className="w-[18px] h-[18px] shrink-0" />
+            ) : (
+              <Menu className="w-[18px] h-[18px] shrink-0" />
+            )}
+            {(pendingKitchenCount > 0 || unpaidCheckoutCount > 0) && !mobilePosMenuOpen && (
+              <span className="absolute -top-1 -right-1 min-w-[15px] h-3.5 px-1 rounded-full bg-emerald-600 text-white font-mono tabular-nums text-[9px] font-bold flex items-center justify-center leading-none shadow">
+                {pendingKitchenCount + unpaidCheckoutCount}
+              </span>
+            )}
+          </button>
+        </div>
       </header>
 
-      {/* Mobile Floating Three-Line Menu Drawer (點餐 POS / 廚房出餐 / 結帳日結 / 進銷存 / 方案與立牌 / 頁面修改 / 返回統一登入中心) */}
+      {/* Unified Floating Three-Line POS Menu Drawer (點餐 POS / 廚房出餐 / 結帳日結 / 進銷存 / 方案與立牌 / 頁面修改 / 返回統一登入中心) */}
       {mobilePosMenuOpen && (
         <div
           id="bf-pos-mobile-menu"
           role="dialog"
           aria-modal="true"
-          aria-label="手機版 POS 功能選單"
+          aria-label="POS 功能選單"
           className="bf-pos-mobile-menu-layer fixed inset-0 z-50"
         >
           <div
             onClick={() => setMobilePosMenuOpen(false)}
             className="absolute inset-0 bg-black/55 backdrop-blur-[2px]"
           />
-          <div className="absolute top-14 right-2 w-[280px] max-w-[calc(100%-1rem)] max-h-[calc(100%-4.5rem)] overflow-y-auto bf-scroll-y rounded-2xl bg-slate-900/98 border border-slate-700/90 shadow-2xl p-3 space-y-2.5">
+          <div className="bf-pos-menu-panel absolute top-14 right-2 w-[280px] max-w-[calc(100%-1rem)] max-h-[calc(100%-4.5rem)] overflow-y-auto bf-scroll-y rounded-2xl bg-slate-900/98 border border-slate-700/90 shadow-2xl p-3 space-y-2.5">
             <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
               <div className="min-w-0">
                 <div className="text-xs font-bold text-slate-100 truncate">

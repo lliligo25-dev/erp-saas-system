@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
@@ -64,8 +64,8 @@ interface BreakfastPosOrderTabProps {
   crudMode?: boolean;
   hideTopCards?: boolean;
   onToggleTopCards?: () => void;
-  mobileView?: 'menu' | 'cart' | 'settled' | 'held';
-  onChangeMobileView?: (view: 'menu' | 'cart' | 'settled' | 'held') => void;
+  mobileView?: 'dining' | 'menu' | 'cart' | 'settled' | 'held';
+  onChangeMobileView?: (view: 'dining' | 'menu' | 'cart' | 'settled' | 'held') => void;
   onCartCountChange?: (count: number) => void;
   menuItems: BreakfastPosMenuItem[];
   ingredients: BreakfastIngredient[];
@@ -162,15 +162,8 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
   onRecallHeldOrder,
   onDeleteHeldOrder,
 }) => {
-  const [localHideTopCards, setLocalHideTopCards] = useState(false);
-  const isTopCardsHidden = hideTopCards !== undefined ? hideTopCards : localHideTopCards;
-  const handleToggleTopCards = () => {
-    if (onToggleTopCards) {
-      onToggleTopCards();
-    } else {
-      setLocalHideTopCards((v) => !v);
-    }
-  };
+  const isTopCardsHidden = Boolean(hideTopCards);
+  void onToggleTopCards;
   const [activeCategory, setActiveCategory] = useState<'全部' | BreakfastMenuCategory>('全部');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedModifiers, setSelectedModifiers] = useState<string[]>([]);
@@ -261,10 +254,23 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
   // Responsive Panel Switcher (compact < 1024px) & Right Operations Panel Tab (desktop/tablet/mobile)
   const [localCompactPanel, setLocalCompactPanel] = useState<'menu' | 'right'>('menu');
   const [localRightPanelTab, setLocalRightPanelTab] = useState<'cart' | 'settled' | 'held'>('cart');
+  const activeMobileView: 'dining' | 'menu' | 'cart' | 'settled' | 'held' =
+    mobileView !== undefined
+      ? mobileView
+      : localCompactPanel === 'menu'
+        ? 'menu'
+        : localRightPanelTab;
   const compactPanel: 'menu' | 'right' =
-    mobileView !== undefined ? (mobileView === 'menu' ? 'menu' : 'right') : localCompactPanel;
+    mobileView !== undefined
+      ? mobileView === 'menu' || mobileView === 'dining'
+        ? 'menu'
+        : 'right'
+      : localCompactPanel;
   const rightPanelTab: 'cart' | 'settled' | 'held' =
-    mobileView !== undefined && mobileView !== 'menu' ? mobileView : localRightPanelTab;
+    mobileView !== undefined &&
+    (mobileView === 'cart' || mobileView === 'settled' || mobileView === 'held')
+      ? mobileView
+      : localRightPanelTab;
 
   const setCompactPanel = (panel: 'menu' | 'right') => {
     setLocalCompactPanel(panel);
@@ -277,13 +283,15 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
 
   const setRightPanelTab = (tab: 'cart' | 'settled' | 'held') => {
     setLocalRightPanelTab(tab);
-    if (compactPanel === 'right' || mobileView !== 'menu') {
+    if (compactPanel === 'right' || (mobileView !== 'menu' && mobileView !== 'dining')) {
       onChangeMobileView?.(tab);
     }
   };
 
-  const handleSelectCompactView = (view: 'menu' | 'cart' | 'settled' | 'held') => {
-    if (view === 'menu') {
+  const handleSelectCompactView = (
+    view: 'dining' | 'menu' | 'cart' | 'settled' | 'held'
+  ) => {
+    if (view === 'menu' || view === 'dining') {
       setLocalCompactPanel('menu');
     } else {
       setLocalCompactPanel('right');
@@ -301,7 +309,7 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
     onCartCountChange?.(totalCartItemCount);
   }, [totalCartItemCount, onCartCountChange]);
 
-  const [hideRightTabBar, setHideRightTabBar] = useState(false);
+  const hideRightTabBar = false;
   const [mobilePhotoCols, setMobilePhotoCols] = useState<1 | 2>(() => {
     const saved = readPosStorage<number>('breakfast_pos_mobile_photo_cols_v1', 2);
     return saved === 1 ? 1 : 2;
@@ -343,6 +351,21 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
   const [pendingDishQty, setPendingDishQty] = useState<number>(1);
   const [showCrudModifierManager, setShowCrudModifierManager] = useState<boolean>(false);
   const [editingDishModifiersInPopup, setEditingDishModifiersInPopup] = useState<boolean>(false);
+  const dishPopupScrollRef = useRef<HTMLDivElement | null>(null);
+  const dishPopupScrollRafRef = useRef<number | null>(null);
+  const dishPopupScrollTargetRef = useRef<'top' | 'bottom' | null>(null);
+  const dishPopupPointerStartRef = useRef<{ x: number; y: number } | null>(null);
+  const [dishPopupAtBottom, setDishPopupAtBottom] = useState<boolean>(false);
+
+  const cancelDishPopupScrollAnim = () => {
+    if (dishPopupScrollRafRef.current !== null) {
+      cancelAnimationFrame(dishPopupScrollRafRef.current);
+      dishPopupScrollRafRef.current = null;
+    }
+    dishPopupScrollTargetRef.current = null;
+  };
+
+  useEffect(() => () => cancelDishPopupScrollAnim(), []);
 
   // Keep shared modifier manager collapsed by default (focus on per-product 副產品/編輯 buttons), and auto-hide all CRUD panels & popups when returning to Business Mode (營業頁面)
   useEffect(() => {
@@ -597,6 +620,7 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
     dish: BreakfastPosMenuItem,
     startInSubProductConfig?: boolean
   ) => {
+    cancelDishPopupScrollAnim();
     setPendingDishForModifiers(dish);
     setPendingDishQty(1);
     setSelectedModifiers([]);
@@ -604,6 +628,7 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
     setEditingModIdx(null);
     setQuickSubProductLabel('');
     setQuickSubProductExtra('15');
+    setDishPopupAtBottom(false);
     // In 頁面修改 (crudMode), clicking 副產品 opens per-product check-V config directly;
     // in 營業頁面 (!crudMode), hide config & show only this product's checked sub-products with 4:3 photo.
     setEditingDishModifiersInPopup(
@@ -611,7 +636,90 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
     );
   };
 
+  const animateDishPopupScrollTo = (targetTop: number, direction: 'top' | 'bottom') => {
+    const el = dishPopupScrollRef.current;
+    if (!el) return;
+    cancelDishPopupScrollAnim();
+
+    const startTop = el.scrollTop;
+    const distance = targetTop - startTop;
+    if (Math.abs(distance) <= 1) {
+      el.scrollTop = targetTop;
+      setDishPopupAtBottom(direction === 'bottom');
+      return;
+    }
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) {
+      el.scrollTop = targetTop;
+      setDishPopupAtBottom(direction === 'bottom');
+      return;
+    }
+
+    // Silky distance-scaled cubic ease-in-out curve (340ms–520ms) for buttery-smooth mobile scrolling
+    const duration = Math.min(520, Math.max(340, Math.abs(distance) * 1.15));
+    const startTime = performance.now();
+    dishPopupScrollTargetRef.current = direction;
+    setDishPopupAtBottom(direction === 'bottom');
+
+    const step = (now: number) => {
+      const node = dishPopupScrollRef.current;
+      if (!node) {
+        cancelDishPopupScrollAnim();
+        return;
+      }
+      const t = Math.min(1, (now - startTime) / duration);
+      // Smooth cubic ease-in-out
+      const eased = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+      node.scrollTop = startTop + distance * eased;
+      if (t < 1) {
+        dishPopupScrollRafRef.current = requestAnimationFrame(step);
+      } else {
+        node.scrollTop = targetTop;
+        dishPopupScrollRafRef.current = null;
+        dishPopupScrollTargetRef.current = null;
+      }
+    };
+
+    dishPopupScrollRafRef.current = requestAnimationFrame(step);
+  };
+
+  const handleToggleDishPopupScroll = (e: React.MouseEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, input, select, textarea, a, label')) return;
+
+    // Ignore drag gestures so manual finger-swiping never triggers an unintended bounce-back
+    const startPt = dishPopupPointerStartRef.current;
+    dishPopupPointerStartRef.current = null;
+    if (startPt) {
+      const moved = Math.hypot(e.clientX - startPt.x, e.clientY - startPt.y);
+      if (moved > 10) return;
+    }
+
+    const el = dishPopupScrollRef.current;
+    if (!el) return;
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (maxScroll <= 8) return;
+
+    // If already animating toward bottom/top, reverse direction immediately for responsive feel
+    if (dishPopupScrollTargetRef.current === 'bottom') {
+      animateDishPopupScrollTo(0, 'top');
+      return;
+    }
+    if (dishPopupScrollTargetRef.current === 'top') {
+      animateDishPopupScrollTo(maxScroll, 'bottom');
+      return;
+    }
+
+    const isNearBottom = el.scrollTop >= maxScroll - 24;
+    animateDishPopupScrollTo(isNearBottom ? 0 : maxScroll, isNearBottom ? 'top' : 'bottom');
+  };
+
   const handleCloseDishModifiers = () => {
+    cancelDishPopupScrollAnim();
     setPendingDishForModifiers(null);
     setPendingDishQty(1);
     setSelectedModifiers([]);
@@ -620,6 +728,7 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
     setQuickSubProductLabel('');
     setQuickSubProductExtra('15');
     setEditingDishModifiersInPopup(false);
+    setDishPopupAtBottom(false);
   };
 
   const handleConfirmAddDishToCart = (
@@ -857,9 +966,17 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
 
   return (
     <div className="bf-pos-order-root flex-1 flex flex-col gap-4 sm:gap-5">
-      {/* Dining Table Status & Held Orders Bar */}
-      {!isTopCardsHidden && (
-      <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3">
+      {/* Dining Table Status & Customer Form (On Mobile < 768px: shown ONLY when 內/外 is active; hidden on all other tabs) */}
+      {(!isTopCardsHidden || activeMobileView === 'dining') && (
+      <div
+        className={`bg-slate-900 border border-slate-800 rounded-xl p-4 space-y-3 ${
+          activeMobileView !== 'dining'
+            ? 'bf-pos-mobile-hidden'
+            : isTopCardsHidden
+              ? 'bf-pos-mobile-only-block'
+              : ''
+        }`}
+      >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs text-slate-300">
             <UtensilsCrossed className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -1309,6 +1426,20 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
             </div>
           </form>
         )}
+
+        {/* Mobile-Only Quick Action inside 內/外 View to jump straight into 點餐 */}
+        <div className="bf-pos-mobile-only-flex pt-2 border-t border-slate-800 items-center justify-between gap-2">
+          <span className="text-xs text-slate-400 truncate">
+            目前：{orderType === '外帶' ? '外用' : orderType} · {tableLabel}
+          </span>
+          <button
+            type="button"
+            onClick={() => handleSelectCompactView('menu')}
+            className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer shrink-0"
+          >
+            前往點餐 →
+          </button>
+        </div>
       </div>
       )}
 
@@ -1361,13 +1492,17 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
         </button>
       </div>
 
-      {/* Main Responsive Split: Left Touch Menu Panel + Right Operations Panel */}
-      <div className="bf-pos-split-grid bf-pos-bottom-fill-grid">
+      {/* Main Responsive Split: Left Touch Menu Panel + Right Operations Panel (Hidden on Mobile < 768px when 內/外 is active) */}
+      <div
+        className={`bf-pos-split-grid bf-pos-bottom-fill-grid ${
+          activeMobileView === 'dining' ? 'bf-pos-mobile-hidden' : ''
+        }`}
+      >
         {/* Left: Categories + Modifiers + Touch Menu Tiles */}
         <div
           className={`bf-pos-split-main-8 bf-pos-bottom-fill-panel bg-slate-900 border border-slate-800 rounded-xl p-3.5 sm:p-5 space-y-3.5 sm:space-y-4 ${
             compactPanel !== 'menu' ? 'bf-pos-panel-hidden-compact' : ''
-          }`}
+          } ${activeMobileView !== 'menu' ? 'bf-pos-mobile-hidden' : ''}`}
         >
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto bf-scroll-x pb-1 min-w-0 flex-1">
@@ -1434,29 +1569,6 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
                   <span>雙圖</span>
                 </button>
               </div>
-
-              <button
-                type="button"
-                onClick={handleToggleTopCards}
-                title={
-                  isTopCardsHidden
-                    ? '展開上方二個卡片（導覽列與桌況表單）'
-                    : '隱藏上方二個卡片，擴大點餐作業畫面'
-                }
-                aria-label={isTopCardsHidden ? '展開上方二個卡片' : '隱藏上方二個卡片'}
-                aria-expanded={!isTopCardsHidden}
-                className={`h-[34px] w-[34px] shrink-0 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
-                  isTopCardsHidden
-                    ? 'bg-emerald-600 border-emerald-500 text-white'
-                    : 'bg-slate-950 border-slate-700 hover:border-emerald-500 text-slate-300 hover:text-emerald-300'
-                }`}
-              >
-                <ChevronDown
-                  className={`w-4 h-4 transition-transform duration-200 ${
-                    isTopCardsHidden ? 'rotate-180' : ''
-                  }`}
-                />
-              </button>
             </div>
           </div>
 
@@ -1864,9 +1976,9 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
             </div>
           )}
 
-          {/* Compact Mobile/Tablet Quick Jump Bar when Cart has items */}
+          {/* Quick Jump Bar when Cart has items (All Viewports) */}
           {cartLines.length > 0 && (
-            <div className="bf-pos-mobile-panel-bar items-center justify-between gap-2 pt-3 border-t border-slate-800">
+            <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-800">
               <div className="text-xs min-w-0">
                 <div className="text-slate-400">
                   已點 <span className="font-mono font-bold text-slate-100">{cartLines.reduce((s, l) => s + l.qty, 0)}</span> 份 · {tableLabel}
@@ -1880,17 +1992,21 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
                 onClick={() => handleSelectCompactView('cart')}
                 className="px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer"
               >
-                前往結帳明細 →
+                前往點餐明細 →
               </button>
             </div>
           )}
         </div>
 
-        {/* Right: Responsive Tabbed Operations Panel (點餐明細 / 結帳訂單明細 / 暫存掛單) */}
+        {/* Right: Exclusive Operations Panel (點餐明細 / 結帳訂單明細 / 暫存掛單) */}
         <div
-          className={`bf-pos-split-side-4 bf-pos-bottom-fill-side space-y-3 lg:sticky ${
-            isTopCardsHidden ? 'lg:top-4' : 'lg:top-20'
-          } ${compactPanel !== 'right' ? 'bf-pos-panel-hidden-compact' : ''}`}
+          className={`bf-pos-split-side-4 bf-pos-bottom-fill-side space-y-3 ${
+            compactPanel !== 'right' ? 'bf-pos-panel-hidden-compact' : ''
+          } ${
+            activeMobileView === 'menu' || activeMobileView === 'dining'
+              ? 'bf-pos-mobile-hidden'
+              : ''
+          }`}
         >
           {/* Unified Responsive Right-Panel Tab Switcher (collapsible via V button; hidden on Mobile < 768px because fixed top bar already switches these tabs) */}
           {!hideRightTabBar && (
@@ -1944,32 +2060,6 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
                 <span className="text-xs font-mono tabular-nums text-slate-400">
                   {cartLines.reduce((s, l) => s + l.qty, 0)} 份
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setHideRightTabBar((v) => !v)}
-                  title={
-                    hideRightTabBar
-                      ? '展開上方「點餐明細 / 結帳明細 / 掛單」切換區塊'
-                      : '隱藏上方「點餐明細 / 結帳明細 / 掛單」切換區塊'
-                  }
-                  aria-label={
-                    hideRightTabBar
-                      ? '展開點餐明細、結帳明細、掛單區塊'
-                      : '隱藏點餐明細、結帳明細、掛單區塊'
-                  }
-                  aria-expanded={!hideRightTabBar}
-                  className={`h-7 w-7 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
-                    hideRightTabBar
-                      ? 'bg-emerald-600 border-emerald-500 text-white'
-                      : 'bg-slate-950 border-slate-700 hover:border-emerald-500 text-slate-300 hover:text-emerald-300'
-                  }`}
-                >
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform duration-200 ${
-                      hideRightTabBar ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
               </div>
             </div>
 
@@ -2176,32 +2266,6 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
                   <Clock className="w-3.5 h-3.5" />
                   <span>暫存掛單（{heldOrders.length} 筆待取回）</span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setHideRightTabBar((v) => !v)}
-                  title={
-                    hideRightTabBar
-                      ? '展開上方「點餐明細 / 結帳明細 / 掛單」切換區塊'
-                      : '隱藏上方「點餐明細 / 結帳明細 / 掛單」切換區塊'
-                  }
-                  aria-label={
-                    hideRightTabBar
-                      ? '展開點餐明細、結帳明細、掛單區塊'
-                      : '隱藏點餐明細、結帳明細、掛單區塊'
-                  }
-                  aria-expanded={!hideRightTabBar}
-                  className={`h-7 w-7 rounded-lg border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-                    hideRightTabBar
-                      ? 'bg-emerald-600 border-emerald-500 text-white'
-                      : 'bg-slate-950 border-slate-700 hover:border-emerald-500 text-slate-300 hover:text-emerald-300'
-                  }`}
-                >
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform duration-200 ${
-                      hideRightTabBar ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
               </div>
               {heldOrders.length === 0 ? (
                 <div className="py-8 text-center text-[11px] text-slate-500 border border-dashed border-slate-800 rounded-lg">
@@ -2265,32 +2329,6 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
                 <span className="text-[11px] font-mono tabular-nums font-semibold text-slate-300">
                   累計 NT$ {settledRevenueTotal.toLocaleString()}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setHideRightTabBar((v) => !v)}
-                  title={
-                    hideRightTabBar
-                      ? '展開上方「點餐明細 / 結帳明細 / 掛單」切換區塊'
-                      : '隱藏上方「點餐明細 / 結帳明細 / 掛單」切換區塊'
-                  }
-                  aria-label={
-                    hideRightTabBar
-                      ? '展開點餐明細、結帳明細、掛單區塊'
-                      : '隱藏點餐明細、結帳明細、掛單區塊'
-                  }
-                  aria-expanded={!hideRightTabBar}
-                  className={`h-7 w-7 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
-                    hideRightTabBar
-                      ? 'bg-emerald-600 border-emerald-500 text-white'
-                      : 'bg-slate-950 border-slate-700 hover:border-emerald-500 text-slate-300 hover:text-emerald-300'
-                  }`}
-                >
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 transition-transform duration-200 ${
-                      hideRightTabBar ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
               </div>
             </div>
 
@@ -3054,10 +3092,25 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
             }}
           >
             <div className="w-full sm:max-w-lg bg-slate-900 border-t sm:border border-slate-700 rounded-t-2xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]">
-              {/* Scrollable Body: Large 4:3 Product Photo + Dish Info + Sub-Products/Modifiers + Quantity */}
-              <div className="overflow-y-auto bf-scroll-y flex-1">
+              {/* Scrollable Body: Large 4:3 Product Photo + Dish Info + Sub-Products/Modifiers + Quantity (Tap photo or blank area to toggle smooth eased scroll bottom <-> top) */}
+              <div
+                ref={dishPopupScrollRef}
+                onPointerDown={(e) => {
+                  dishPopupPointerStartRef.current = { x: e.clientX, y: e.clientY };
+                }}
+                onTouchMove={cancelDishPopupScrollAnim}
+                onWheel={cancelDishPopupScrollAnim}
+                onClick={handleToggleDishPopupScroll}
+                onScroll={(e) => {
+                  if (dishPopupScrollRafRef.current !== null) return;
+                  const el = e.currentTarget;
+                  const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+                  setDishPopupAtBottom(maxScroll > 8 && el.scrollTop >= maxScroll - 24);
+                }}
+                className="overflow-y-auto bf-scroll-y flex-1 cursor-pointer overscroll-contain"
+              >
                 {/* Enlarged Full-Width 4:3 Product Photo */}
-                <div className="relative w-full aspect-[4/3] bg-slate-950 overflow-hidden">
+                <div className="relative w-full aspect-[4/3] bg-slate-950 overflow-hidden select-none">
                   <img
                     src={dishPhoto}
                     alt={dish.name}
@@ -3070,6 +3123,9 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
                     className="w-full h-full block object-cover"
                   />
                   <div className="bf-photo-scrim absolute inset-x-0 bottom-0 h-20 pointer-events-none" />
+                  <div className="absolute top-3 left-3 z-10 px-2.5 py-1 rounded-full bg-slate-950/65 backdrop-blur-xs border border-white/15 text-[10px] font-medium text-white/90 pointer-events-none">
+                    {dishPopupAtBottom ? '再點空白處回最上面 ↑' : '點圖片／空白處直達下方 ↓'}
+                  </div>
                   <button
                     type="button"
                     onClick={handleCloseDishModifiers}

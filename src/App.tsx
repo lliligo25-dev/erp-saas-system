@@ -547,8 +547,23 @@ export default function App() {
           />
         ) : (
           <div className="flex-1 bg-slate-950 overflow-x-auto">
-            <div data-viewport={viewportMode} className={getViewportWrapperClass()}>
-              {breakfastContent}
+            <div
+              data-viewport={viewportMode}
+              className={
+                viewportMode === 'tablet'
+                  ? 'ais-viewport-frame relative w-full max-w-[768px] mx-auto my-3 rounded-2xl border-2 border-slate-700 shadow-2xl overflow-hidden h-[calc(100vh-1.5rem)] flex flex-col bg-slate-950'
+                  : viewportMode === 'laptop'
+                    ? 'ais-viewport-frame relative w-full max-w-[1024px] mx-auto my-2 rounded-xl border border-slate-800 shadow-2xl overflow-hidden h-[calc(100vh-1rem)] flex flex-col bg-slate-950'
+                    : getViewportWrapperClass()
+              }
+            >
+              {viewportMode === 'tablet' || viewportMode === 'laptop' ? (
+                <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col">
+                  {breakfastContent}
+                </div>
+              ) : (
+                breakfastContent
+              )}
               {breakfastDrawerOverlay}
             </div>
           </div>

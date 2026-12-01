@@ -453,30 +453,130 @@
    Breakfast POS: True Container-Query Responsive Panels
    Adapts cleanly to BOTH real browser widths AND simulated Phone/Tablet/Laptop frames
    ========================================================================= */
+.ais-viewport-frame[data-viewport="tablet"] .bf-pos-root,
+.ais-viewport-frame[data-viewport="laptop"] .bf-pos-root {
+  min-height: 100%;
+}
+
 .bf-pos-root {
   container-type: inline-size;
   container-name: bf-pos;
 }
 
-.bf-pos-mobile-fab,
+/* Unified Fixed Single-Row Top Bar + Exclusive Single-Section Layout across ALL viewports (Desktop / Laptop / Tablet / Mobile) */
+.bf-pos-desktop-header,
+.bf-pos-desktop-nav,
+.bf-pos-order-panel-bar,
+.bf-pos-right-tab-bar,
+.bf-pos-mobile-hidden {
+  display: none !important;
+}
+
 .bf-pos-mobile-topbar,
-.bf-pos-mobile-menu-layer,
+.bf-pos-mobile-only-flex {
+  display: flex !important;
+}
+
+.bf-pos-mobile-only-block,
+.bf-pos-mobile-menu-layer {
+  display: block !important;
+}
+
+.bf-pos-mobile-fab,
 .bf-pos-mobile-photo-toggle,
 .bf-pos-mobile-panel-bar,
 .bf-pos-mobile-cards {
   display: none;
 }
 
-.bf-pos-desktop-header {
-  display: block;
+.bf-pos-mobile-topbar-scroll {
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 
-.bf-pos-desktop-nav {
-  display: flex;
+.bf-pos-mobile-topbar-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+/* Tablet / Laptop / Desktop container (>= 768px): same unified fixed top bar with comfortable spacing */
+@container bf-pos (min-width: 768px) {
+  .bf-pos-mobile-topbar {
+    height: 3.25rem;
+  }
+  .bf-pos-topbar-inner {
+    padding-left: 1rem;
+    padding-right: 1rem;
+    gap: 0.5rem;
+  }
+  .bf-pos-topbar-icon-btn {
+    width: 2.5rem;
+    height: 2.5rem;
+  }
+  .bf-pos-mobile-topbar-scroll {
+    gap: 0.5rem;
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
+  }
+  .bf-pos-topbar-tab {
+    height: 3.125rem;
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+    font-size: 0.9375rem;
+    gap: 0.375rem;
+  }
+  .bf-pos-topbar-badge {
+    padding-left: 0.375rem;
+    padding-right: 0.375rem;
+    font-size: 0.6875rem;
+  }
+  .bf-pos-menu-panel {
+    right: 1rem;
+    width: 300px;
+  }
 }
 
 .bf-pos-desktop-table {
   display: block;
+}
+
+.bf-pos-main {
+  padding-top: 3.75rem !important;
+}
+
+.bf-pos-order-root {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.bf-pos-bottom-fill-grid {
+  flex: 1 1 auto;
+  display: flex !important;
+  flex-direction: column;
+}
+
+.bf-pos-bottom-fill-panel:not(.bf-pos-mobile-hidden),
+.bf-pos-bottom-fill-side:not(.bf-pos-mobile-hidden) {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+}
+
+.bf-pos-bottom-fill-card {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.bf-pos-menu-scroll,
+.bf-pos-mobile-unclamp {
+  max-height: none !important;
+  min-height: 0 !important;
+  overflow: visible !important;
+  padding-right: 0 !important;
 }
 
 .bf-pos-split-grid {
@@ -508,8 +608,8 @@
 
 .bf-pos-menu-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.875rem;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1rem;
 }
 
 .bf-pos-kds-grid {
@@ -531,7 +631,7 @@
   gap: 1rem;
 }
 
-/* Laptop container (1024px – 1279px): balanced 7/5 split & 2-col menu cards */
+/* Laptop container (1024px – 1279px): balanced 3-col full-width menu cards & 7/5 secondary splits */
 @container bf-pos (max-width: 1279px) and (min-width: 1024px) {
   .bf-pos-split-main-8 {
     grid-column: span 7 / span 7;
@@ -540,21 +640,21 @@
     grid-column: span 5 / span 5;
   }
   .bf-pos-menu-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .bf-pos-table-grid {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(8, minmax(0, 1fr));
   }
 }
 
-/* Desktop/Laptop (>= 1024px): keep both split panels always visible side-by-side */
+/* Desktop/Laptop (>= 1024px): keep KDS split columns visible while honoring exclusive POS view hiding */
 @container bf-pos (min-width: 1024px) {
-  .bf-pos-panel-hidden-compact {
+  .bf-pos-panel-hidden-compact:not(.bf-pos-mobile-hidden) {
     display: block !important;
   }
 }
 
-/* Tablet & Mobile container (< 1024px): single-column fluid panels + quick panel switcher */
+/* Tablet & Mobile container (< 1024px): single-column fluid panels + KDS quick switcher */
 @container bf-pos (max-width: 1023px) {
   .bf-pos-mobile-panel-bar {
     display: flex;
@@ -573,6 +673,10 @@
   .bf-pos-panel-hidden-compact {
     display: none;
   }
+  .bf-pos-menu-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.75rem;
+  }
   .bf-pos-kds-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 1rem;
@@ -586,23 +690,11 @@
   }
 }
 
-/* Mobile & Small Tablet (< 768px): fixed single-row top bar [☰ 菜單明細 點餐明細 結帳明細 掛單 ☰] + full-bleed bottom panel + 1/2-col switchable menu cards */
+/* Mobile & Small Tablet (< 768px): compact edge-to-edge fill + 1/2-col switchable menu cards */
 @container bf-pos (max-width: 767px) {
-  .bf-pos-desktop-header,
-  .bf-pos-desktop-nav,
-  .bf-pos-order-panel-bar,
-  .bf-pos-right-tab-bar {
-    display: none !important;
-  }
-  .bf-pos-mobile-topbar {
-    display: flex !important;
-  }
   .bf-pos-mobile-fab,
   .bf-pos-mobile-photo-toggle {
     display: inline-flex !important;
-  }
-  .bf-pos-mobile-menu-layer {
-    display: block !important;
   }
   .bf-pos-main {
     display: flex;
@@ -616,41 +708,22 @@
     flex: 1 1 auto;
     padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
   }
-  .bf-pos-order-root {
-    flex: 1 1 auto;
-    display: flex;
-    flex-direction: column;
-  }
   .bf-pos-bottom-fill-grid {
-    flex: 1 1 auto;
-    display: flex !important;
-    flex-direction: column;
     margin-left: -0.625rem;
     margin-right: -0.625rem;
   }
-  .bf-pos-bottom-fill-panel:not(.bf-pos-panel-hidden-compact) {
-    flex: 1 1 auto;
-    display: flex;
-    flex-direction: column;
-    width: 100%;
+  .bf-pos-bottom-fill-panel:not(.bf-pos-mobile-hidden) {
     border-radius: 1rem 1rem 0 0 !important;
     border-left-width: 0 !important;
     border-right-width: 0 !important;
     border-bottom-width: 0 !important;
     padding-bottom: max(1.25rem, env(safe-area-inset-bottom)) !important;
   }
-  .bf-pos-bottom-fill-side:not(.bf-pos-panel-hidden-compact) {
-    flex: 1 1 auto;
-    display: flex;
-    flex-direction: column;
-    width: 100%;
+  .bf-pos-bottom-fill-side:not(.bf-pos-mobile-hidden) {
     padding-left: 0.625rem;
     padding-right: 0.625rem;
   }
   .bf-pos-bottom-fill-card {
-    flex: 1 1 auto;
-    display: flex;
-    flex-direction: column;
     margin-left: -0.625rem;
     margin-right: -0.625rem;
     border-radius: 1rem 1rem 0 0 !important;
@@ -659,16 +732,9 @@
     border-bottom-width: 0 !important;
     padding-bottom: max(1.25rem, env(safe-area-inset-bottom)) !important;
   }
-  .bf-pos-root[data-crud-mode="true"] .bf-pos-bottom-fill-panel:not(.bf-pos-panel-hidden-compact),
+  .bf-pos-root[data-crud-mode="true"] .bf-pos-bottom-fill-panel:not(.bf-pos-mobile-hidden),
   .bf-pos-root[data-crud-mode="true"] .bf-pos-bottom-fill-card {
     padding-bottom: 4.75rem !important;
-  }
-  .bf-pos-menu-scroll,
-  .bf-pos-mobile-unclamp {
-    max-height: none !important;
-    min-height: 0 !important;
-    overflow: visible !important;
-    padding-right: 0 !important;
   }
   .bf-pos-menu-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
