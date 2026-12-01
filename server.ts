@@ -810,6 +810,123 @@ async function startServer() {
     }
   });
 
+  // 4c-2. Member Breakfast Shop System Approval Status & Application (Strictly scoped to authenticated MEMBER self)
+  app.get('/api/member/breakfast-system/status', requireAuth, async (req: AuthedRequest, res) => {
+    const session = req.erpSession!;
+    await ensureHydratedBeforeRead();
+    if (session.role === 'HQ_STAFF') {
+      res.json({
+        ok: true,
+        status: 'APPROVED',
+        shopName: '',
+        bootstrap: serverErpEngine.getScopedBootstrap(session),
+      });
+      return;
+    }
+    if (session.role !== 'MEMBER') {
+      res.status(403).json({ ok: false, error: '僅限會員與總部帳號查詢早餐店系統核定狀態' });
+      return;
+    }
+    const member = serverErpEngine.getMemberById(session.userId);
+    if (!member) {
+      res.status(404).json({ ok: false, error: '找不到會員資料' });
+      return;
+    }
+    res.json({
+      ok: true,
+      status: member.breakfastSystemStatus || 'NONE',
+      shopName: member.breakfastShopName || '',
+      planCode: member.breakfastPlanCode || null,
+      planAmountNtd: member.breakfastPlanAmountNtd ?? null,
+      paymentMethod: member.breakfastPaymentMethod || null,
+      paymentRef: member.breakfastPaymentRef || '',
+      orderId: member.breakfastOrderId || null,
+      expiresAt: member.breakfastExpiresAt || null,
+      renewalPending: Boolean(member.breakfastRenewalPending),
+      appliedAt: member.breakfastAppliedAt || null,
+      approvedAt: member.breakfastApprovedAt || null,
+      approvedBy: member.breakfastApprovedBy || null,
+      note: member.breakfastApprovalNote || '',
+      bootstrap: serverErpEngine.getScopedBootstrap(session),
+    });
+  });
+
+  app.post('/api/member/breakfast-system/apply', requireAuth, verifyHqMutationOrigin, async (req: AuthedRequest, res) => {
+    const session = req.erpSession!;
+    if (session.role !== 'MEMBER') {
+      res.status(403).json({ ok: false, error: '此申請端點僅限已登入會員本人送出' });
+      return;
+    }
+    await ensureHydratedBeforeRead();
+    try {
+      const body = (req.body || {}) as {
+        shopName?: unknown;
+        planCode?: unknown;
+        paymentMethod?: unknown;
+        paymentRef?: unknown;
+        note?: unknown;
+        isRenewal?: unknown;
+      };
+      const { member, alreadyApproved, renewalSubmitted } =
+        serverErpEngine.memberApplyBreakfastSystem(session.userId, {
+          shopName: body.shopName,
+          planCode: body.planCode,
+          paymentMethod: body.paymentMethod,
+          paymentRef: body.paymentRef,
+          note: body.note,
+          isRenewal: body.isRenewal,
+        });
+      const bootstrap = serverErpEngine.getScopedBootstrap(session);
+      res.json({
+        ok: true,
+        alreadyApproved,
+        renewalSubmitted,
+        status: member.breakfastSystemStatus || 'PENDING',
+        member,
+        bootstrap,
+      });
+    } catch (err: any) {
+      res.status(400).json({ ok: false, error: err?.message || '送出早餐店系統核定申請失敗' });
+    }
+  });
+
+  // 4c-3. HQ-Only Member Breakfast Shop System Approval / Revocation Endpoint
+  app.post('/api/hq/breakfast-approvals/:mid', requireHqRole, verifyHqMutationOrigin, async (req: AuthedRequest, res) => {
+    const session = req.erpSession!;
+    const targetMid = String(req.params.mid || '').trim().toUpperCase();
+    await ensureHydratedBeforeRead();
+    try {
+      const body = (req.body || {}) as {
+        status?: unknown;
+        shopName?: unknown;
+        planCode?: unknown;
+        paymentRef?: unknown;
+        note?: unknown;
+      };
+      const { member } = serverErpEngine.hqSetMemberBreakfastApproval(
+        targetMid,
+        {
+          status: body.status,
+          shopName: body.shopName,
+          planCode: body.planCode,
+          paymentRef: body.paymentRef,
+          note: body.note,
+        },
+        { userId: session.userId, displayName: session.displayName }
+      );
+      const overview = serverErpEngine.getHqDbOverview();
+      const bootstrap = serverErpEngine.getScopedBootstrap(session);
+      res.json({
+        ok: true,
+        member,
+        overview,
+        bootstrap,
+      });
+    } catch (err: any) {
+      res.status(400).json({ ok: false, error: err?.message || '更新會員早餐店系統核定狀態失敗' });
+    }
+  });
+
   app.delete('/api/hq/db/member/:mid', requireHqRole, verifyHqMutationOrigin, async (req: AuthedRequest, res) => {
     const session = req.erpSession!;
     const targetMid = String(req.params.mid || '').trim().toUpperCase();

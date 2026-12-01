@@ -27,6 +27,8 @@ export interface BreakfastPosMenuItem {
   available: boolean;
   /** 餐點照片（未指定時自動依分類／品名套用內建免費實拍圖庫） */
   imageUrl?: string;
+  /** 此品項允許顯示的客製加料快選標籤（未設定時顯示全部已啟用快選） */
+  allowedModifiers?: string[];
   /** 餐點標準配方（BOM）：點餐／出餐時自動依此扣減進銷存庫存 */
   bom: BomIngredientUsage[];
 }

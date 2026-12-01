@@ -3,7 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { AuthSession, UserRole } from '../types/erp';
+import type {
+  AuthSession,
+  BreakfastPaymentMethod,
+  BreakfastPlanCode,
+  BreakfastSystemApprovalStatus,
+  Member,
+  UserRole,
+} from '../types/erp';
 
 export interface ScopedBootstrapPayload {
   role: UserRole;
@@ -685,6 +692,91 @@ export async function apiProvisionMemberCloudWorkspace(
     return (await res.json()) as ProvisionCloudWorkspaceResponse;
   } catch {
     return { ok: false, message: '無法連線至雲端試算表建置伺服器，請稍後再試' };
+  }
+}
+
+export interface MemberBreakfastApprovalResponse {
+  ok: boolean;
+  alreadyApproved?: boolean;
+  renewalSubmitted?: boolean;
+  status?: BreakfastSystemApprovalStatus;
+  shopName?: string;
+  planCode?: BreakfastPlanCode | null;
+  planAmountNtd?: number | null;
+  paymentMethod?: BreakfastPaymentMethod | null;
+  paymentRef?: string;
+  orderId?: string | null;
+  expiresAt?: string | null;
+  renewalPending?: boolean;
+  appliedAt?: string | null;
+  approvedAt?: string | null;
+  approvedBy?: string | null;
+  note?: string;
+  member?: Member;
+  bootstrap?: ScopedBootstrapPayload;
+  error?: string;
+}
+
+export async function apiMemberRefreshBreakfastStatus(): Promise<MemberBreakfastApprovalResponse> {
+  try {
+    const res = await fetch('/api/member/breakfast-system/status', {
+      method: 'GET',
+      headers: buildAuthHeaders(),
+      credentials: 'include',
+    });
+    return (await res.json()) as MemberBreakfastApprovalResponse;
+  } catch {
+    return { ok: false, error: '無法查詢核定狀態，請稍後再試' };
+  }
+}
+
+export async function apiMemberApplyBreakfastSystem(payload: {
+  shopName?: string;
+  planCode?: BreakfastPlanCode;
+  paymentMethod?: BreakfastPaymentMethod;
+  paymentRef?: string;
+  note?: string;
+  isRenewal?: boolean;
+}): Promise<MemberBreakfastApprovalResponse> {
+  try {
+    const res = await fetch('/api/member/breakfast-system/apply', {
+      method: 'POST',
+      headers: buildAuthHeaders({
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      }),
+      credentials: 'include',
+      body: JSON.stringify(payload),
+    });
+    return (await res.json()) as MemberBreakfastApprovalResponse;
+  } catch {
+    return { ok: false, error: '送出早餐店系統購買／核定申請連線異常' };
+  }
+}
+
+export async function apiHqSetMemberBreakfastApproval(
+  mid: string,
+  payload: {
+    status: BreakfastSystemApprovalStatus;
+    shopName?: string;
+    planCode?: BreakfastPlanCode;
+    paymentRef?: string;
+    note?: string;
+  }
+): Promise<HqDbMutationResponse> {
+  try {
+    const res = await fetch(`/api/hq/breakfast-approvals/${encodeURIComponent(mid)}`, {
+      method: 'POST',
+      headers: buildAuthHeaders({
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      }),
+      credentials: 'include',
+      body: JSON.stringify(payload),
+    });
+    return (await res.json()) as HqDbMutationResponse;
+  } catch {
+    return { ok: false, error: '更新會員早餐店系統核定狀態連線異常' };
   }
 }
 

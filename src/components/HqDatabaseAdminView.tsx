@@ -14,8 +14,17 @@ import {
   AlertTriangle,
   Shield,
   FileCode2,
+  UtensilsCrossed,
+  CheckCircle2,
+  Clock,
+  Ban,
 } from 'lucide-react';
-import type { Member, NodeRecord, NodeStatus } from '../types/erp';
+import type {
+  BreakfastSystemApprovalStatus,
+  Member,
+  NodeRecord,
+  NodeStatus,
+} from '../types/erp';
 import { erpEngine, GLOBAL_BOUNDARIES } from '../services/erpEngine';
 import {
   apiHqDbDeleteMember,
@@ -23,17 +32,32 @@ import {
   apiHqDbGetOverview,
   apiHqDbUpdateMember,
   apiHqDbUpdateNode,
+  apiHqSetMemberBreakfastApproval,
   apiSaveAndTestHqGasBridge,
   type HqDbAuditEntry,
   type HqDbOverviewData,
 } from '../services/confidentialApiClient';
+import {
+  getBreakfastPaymentMethodLabel,
+  getBreakfastPlanOption,
+} from './BreakfastPlanOrderCard';
 
 interface HqDatabaseAdminViewProps {
   onDatabaseChanged: () => void;
   onNavigateToGasCode: () => void;
 }
 
-type DbTab = 'members' | 'monoline' | 'binary' | 'audit';
+type DbTab = 'members' | 'breakfast_approvals' | 'monoline' | 'binary' | 'audit';
+
+const BREAKFAST_APPROVAL_META: Record<
+  BreakfastSystemApprovalStatus,
+  { label: string; colorClass: string; order: number }
+> = {
+  PENDING: { label: '待核定申請', colorClass: 'text-amber-300 bg-amber-500/15 border-amber-500/40', order: 0 },
+  APPROVED: { label: '已核定開通', colorClass: 'text-emerald-300 bg-emerald-500/15 border-emerald-500/40', order: 1 },
+  REJECTED: { label: '已退回申請', colorClass: 'text-rose-300 bg-rose-500/15 border-rose-500/40', order: 2 },
+  NONE: { label: '尚未核定', colorClass: 'text-slate-400 bg-slate-800/70 border-slate-700', order: 3 },
+};
 
 const NODE_STATUS_LABELS: Record<NodeStatus, { label: string; colorClass: string }> = {
   TRIAL_ACTIVE: { label: '體驗啟用中', colorClass: 'text-emerald-400' },
@@ -90,6 +114,8 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
   const [syncingSheet, setSyncingSheet] = useState(false);
   const [saving, setSaving] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [breakfastFilter, setBreakfastFilter] = useState<'ALL' | BreakfastSystemApprovalStatus>('ALL');
+  const [approvingMid, setApprovingMid] = useState<string | null>(null);
   const [overview, setOverview] = useState<HqDbOverviewData | null>(null);
   const [feedback, setFeedback] = useState<{
     type: 'ok' | 'warn' | 'err';
@@ -113,6 +139,9 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
     line: '',
     email: '',
     address: '',
+    breakfastSystemStatus: 'NONE' as BreakfastSystemApprovalStatus,
+    breakfastShopName: '',
+    breakfastApprovalNote: '',
   });
 
   // Edit Node Modal State
@@ -195,6 +224,61 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
       line: m.line || '',
       email: m.email || '',
       address: m.address || '',
+      breakfastSystemStatus: m.breakfastSystemStatus || 'NONE',
+      breakfastShopName: m.breakfastShopName || '',
+      breakfastApprovalNote: m.breakfastApprovalNote || '',
+    });
+  };
+
+  const handleQuickBreakfastApproval = async (
+    m: Member,
+    status: BreakfastSystemApprovalStatus
+  ) => {
+    const isRenewalConfirm =
+      status === 'APPROVED' &&
+      m.breakfastSystemStatus === 'APPROVED' &&
+      Boolean(m.breakfastRenewalPending);
+
+    setApprovingMid(m.mid);
+    setFeedback(null);
+    const res = await apiHqSetMemberBreakfastApproval(m.mid, {
+      status,
+      shopName: m.breakfastShopName,
+      planCode: m.breakfastPlanCode,
+    });
+    setApprovingMid(null);
+
+    if (!res.ok) {
+      setFeedback({
+        type: 'err',
+        title: res.error || `更新會員 ${m.mid} 早餐店系統核定狀態失敗`,
+      });
+      return;
+    }
+
+    if (res.bootstrap) {
+      erpEngine.hydrateFromServer(res.bootstrap);
+      onDatabaseChanged();
+    }
+    if (res.overview) {
+      setOverview(res.overview);
+    }
+
+    const planMeta = getBreakfastPlanOption(m.breakfastPlanCode);
+    const actionText = isRenewalConfirm
+      ? `已確認續約收款（${planMeta.shortTitle} · 延長 +${planMeta.days} 天）`
+      : status === 'APPROVED'
+        ? `已確認收款並核定開通專屬早餐店 POS 系統（${planMeta.shortTitle} · +${planMeta.days} 天）`
+        : status === 'REJECTED'
+          ? '已退回早餐店系統核定申請'
+          : status === 'PENDING'
+            ? '已設為待總部核定'
+            : '已撤銷專屬早餐店系統核定資格';
+
+    setFeedback({
+      type: 'ok',
+      title: `會員 ${m.mid} (${m.name}) ${actionText}`,
+      detail: '伺服器已立即生效並記錄於總部異動稽核紀錄，該會員重新整理或點擊更新狀態即可同步。',
     });
   };
 
@@ -216,6 +300,9 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
       line: memberForm.line,
       email: memberForm.email,
       address: memberForm.address,
+      breakfastSystemStatus: memberForm.breakfastSystemStatus,
+      breakfastShopName: memberForm.breakfastShopName,
+      breakfastApprovalNote: memberForm.breakfastApprovalNote,
     });
     setSaving(false);
 
@@ -358,6 +445,55 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
     );
   }, [overview, normalizedQuery]);
 
+  const breakfastStats = useMemo(() => {
+    const list: Member[] = overview?.members || [];
+    let pending = 0;
+    let approved = 0;
+    let rejected = 0;
+    for (const m of list) {
+      const st = m.breakfastSystemStatus || 'NONE';
+      if (st === 'PENDING' || Boolean(m.breakfastRenewalPending)) pending += 1;
+      if (st === 'APPROVED') approved += 1;
+      else if (st === 'REJECTED') rejected += 1;
+    }
+    return { pending, approved, rejected, total: list.length };
+  }, [overview]);
+
+  const filteredBreakfastMembers = useMemo(() => {
+    const list: Member[] = overview?.members || [];
+    const matched = list.filter((m) => {
+      const st: BreakfastSystemApprovalStatus = m.breakfastSystemStatus || 'NONE';
+      if (breakfastFilter === 'PENDING') {
+        if (st !== 'PENDING' && !m.breakfastRenewalPending) return false;
+      } else if (breakfastFilter !== 'ALL' && st !== breakfastFilter) {
+        return false;
+      }
+      if (!normalizedQuery) return true;
+      return [
+        m.mid,
+        m.name,
+        m.phone,
+        m.breakfastShopName,
+        m.breakfastOrderId,
+        m.breakfastPaymentRef,
+        m.breakfastApprovalNote,
+        m.sponsorMid,
+      ]
+        .filter(Boolean)
+        .some((v) => String(v).toLowerCase().includes(normalizedQuery));
+    });
+    return [...matched].sort((a, b) => {
+      const orderA = a.breakfastRenewalPending
+        ? 0
+        : BREAKFAST_APPROVAL_META[a.breakfastSystemStatus || 'NONE'].order;
+      const orderB = b.breakfastRenewalPending
+        ? 0
+        : BREAKFAST_APPROVAL_META[b.breakfastSystemStatus || 'NONE'].order;
+      if (orderA !== orderB) return orderA - orderB;
+      return a.mid.localeCompare(b.mid);
+    });
+  }, [overview, breakfastFilter, normalizedQuery]);
+
   const auditLogs: HqDbAuditEntry[] = overview?.auditLogs || [];
 
   return (
@@ -475,6 +611,7 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
           {(
             [
               { id: 'members', label: '會員主檔 (A-碼)' },
+              { id: 'breakfast_approvals', label: '早餐店核定' },
               { id: 'monoline', label: '單軌節點表 (C-00001+)' },
               { id: 'binary', label: '雙軌節點表 (C-25000001+)' },
               { id: 'audit', label: '修改稽核紀錄' },
@@ -484,13 +621,21 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id)}
-              className={`px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 activeTab === tab.id
                   ? 'bg-indigo-600 text-white font-semibold'
                   : 'text-slate-400 hover:text-slate-200'
               }`}
             >
-              {tab.label}
+              {tab.id === 'breakfast_approvals' && (
+                <UtensilsCrossed className="w-3.5 h-3.5" />
+              )}
+              <span>{tab.label}</span>
+              {tab.id === 'breakfast_approvals' && breakfastStats.pending > 0 && (
+                <span className="px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 font-mono text-[10px] font-bold leading-none">
+                  {breakfastStats.pending}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -502,7 +647,7 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜尋編號、姓名、手機或推薦人..."
+              placeholder="搜尋編號、姓名、手機、店名或推薦人..."
               className="w-full pl-9 pr-3 py-2 text-xs bg-slate-900 border border-slate-800 focus:border-indigo-500 focus:outline-none rounded-lg text-slate-100 placeholder:text-slate-500"
             />
           </div>
@@ -528,6 +673,7 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
                   <th className="py-3 px-4 font-semibold whitespace-nowrap">推薦人</th>
                   <th className="py-3 px-4 font-semibold whitespace-nowrap">單軌 / 雙軌節點</th>
                   <th className="py-3 px-4 font-semibold whitespace-nowrap">到期日 (台灣時間)</th>
+                  <th className="py-3 px-4 font-semibold whitespace-nowrap">早餐店核定</th>
                   <th className="py-3 px-4 font-semibold text-right whitespace-nowrap">零錢池</th>
                   <th className="py-3 px-4 font-semibold text-right whitespace-nowrap">總部操作</th>
                 </tr>
@@ -535,13 +681,16 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
               <tbody className="divide-y divide-slate-800/80">
                 {filteredMembers.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-10 text-center text-slate-500">
+                    <td colSpan={9} className="py-10 text-center text-slate-500">
                       查無符合條件的會員紀錄
                     </td>
                   </tr>
                 ) : (
                   filteredMembers.map((m) => {
                     const isProtected = m.mid === GLOBAL_BOUNDARIES.FLAGSHIP_SPONSOR_MID;
+                    const bfStatus: BreakfastSystemApprovalStatus = m.breakfastSystemStatus || 'NONE';
+                    const bfMeta = BREAKFAST_APPROVAL_META[bfStatus];
+                    const isBusy = approvingMid === m.mid;
                     return (
                       <tr key={m.mid} className="hover:bg-slate-800/40 transition-colors">
                         <td className="py-3 px-4 font-mono tabular-nums font-semibold text-indigo-300 whitespace-nowrap">
@@ -563,6 +712,34 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
                         </td>
                         <td className="py-3 px-4 font-mono tabular-nums text-slate-300 whitespace-nowrap">
                           {formatTwDate(m.trialExpiresAt)}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap">
+                          <div className="inline-flex items-center gap-1.5">
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded border text-[11px] font-semibold ${bfMeta.colorClass}`}
+                            >
+                              {bfMeta.label}
+                            </span>
+                            {bfStatus !== 'APPROVED' ? (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleQuickBreakfastApproval(m, 'APPROVED')}
+                                className="px-2 py-0.5 rounded bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/40 text-[11px] font-semibold disabled:opacity-50 transition-colors cursor-pointer"
+                              >
+                                {isBusy ? '...' : '核定'}
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handleQuickBreakfastApproval(m, 'NONE')}
+                                className="px-2 py-0.5 rounded bg-slate-800 hover:bg-rose-600 text-slate-300 hover:text-white border border-slate-700 hover:border-rose-500 text-[11px] font-medium disabled:opacity-50 transition-colors cursor-pointer"
+                              >
+                                {isBusy ? '...' : '撤銷'}
+                              </button>
+                            )}
+                          </div>
                         </td>
                         <td className="py-3 px-4 font-mono tabular-nums text-right text-slate-200 whitespace-nowrap">
                           {Number(m.accumulatedRentAmount || 0).toLocaleString()}
@@ -600,6 +777,218 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
                 )}
               </tbody>
             </table>
+          </div>
+        ) : activeTab === 'breakfast_approvals' ? (
+          <div className="divide-y divide-slate-800">
+            <div className="px-4 py-3 bg-slate-900/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {(
+                  [
+                    { id: 'ALL', label: `全部會員 (${breakfastStats.total})` },
+                    { id: 'PENDING', label: `待核定申請 (${breakfastStats.pending})` },
+                    { id: 'APPROVED', label: `已核定開通 (${breakfastStats.approved})` },
+                    { id: 'REJECTED', label: `已退回 (${breakfastStats.rejected})` },
+                    { id: 'NONE', label: '尚未申請' },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setBreakfastFilter(f.id)}
+                    className={`px-2.5 py-1 rounded-md border font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                      breakfastFilter === f.id
+                        ? 'bg-amber-500/20 border-amber-500/60 text-amber-200 font-semibold'
+                        : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+              <div className="text-[11px] text-slate-400">
+                會員須經總部核定後，方可開啟專屬早餐店 POS 系統
+              </div>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-800 bg-slate-900 text-slate-400">
+                    <th className="py-3 px-4 font-semibold whitespace-nowrap">會員編號</th>
+                    <th className="py-3 px-4 font-semibold whitespace-nowrap">姓名 / 手機</th>
+                    <th className="py-3 px-4 font-semibold whitespace-nowrap">門市、方案與付款對帳</th>
+                    <th className="py-3 px-4 font-semibold whitespace-nowrap">核定狀態</th>
+                    <th className="py-3 px-4 font-semibold whitespace-nowrap">申請 / 效期紀錄</th>
+                    <th className="py-3 px-4 font-semibold text-right whitespace-nowrap">總部核定操作</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/80">
+                  {filteredBreakfastMembers.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-10 text-center text-slate-500">
+                        查無符合篩選條件的早餐店核定紀錄
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredBreakfastMembers.map((m) => {
+                      const st: BreakfastSystemApprovalStatus = m.breakfastSystemStatus || 'NONE';
+                      const meta = BREAKFAST_APPROVAL_META[st];
+                      const isBusy = approvingMid === m.mid;
+                      const planMeta = getBreakfastPlanOption(m.breakfastPlanCode);
+                      const hasOrderMeta = Boolean(
+                        m.breakfastPlanCode || m.breakfastOrderId || m.breakfastPaymentRef
+                      );
+                      return (
+                        <tr key={m.mid} className="hover:bg-slate-800/40 transition-colors">
+                          <td className="py-3 px-4 font-mono tabular-nums font-semibold text-indigo-300 whitespace-nowrap">
+                            <div>{m.mid}</div>
+                            {m.breakfastOrderId && (
+                              <div className="text-[10px] text-amber-300/90 mt-0.5">
+                                {m.breakfastOrderId}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <div className="font-medium text-slate-100">{m.name}</div>
+                            <div className="text-[11px] font-mono text-slate-400">
+                              {m.phone || '未填手機'}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 max-w-xs">
+                            <div className="font-medium text-slate-200 truncate">
+                              {m.breakfastShopName || '未填寫店名'}
+                            </div>
+                            {hasOrderMeta && (
+                              <div className="text-[11px] text-amber-300 mt-0.5 truncate">
+                                {planMeta.shortTitle}（NT${' '}
+                                {(m.breakfastPlanAmountNtd ?? planMeta.priceNtd).toLocaleString()}）
+                                {' · '}
+                                {getBreakfastPaymentMethodLabel(m.breakfastPaymentMethod)}
+                                {m.breakfastPaymentRef ? ` · 對帳碼:${m.breakfastPaymentRef}` : ''}
+                              </div>
+                            )}
+                            {m.breakfastApprovalNote ? (
+                              <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                                {m.breakfastApprovalNote}
+                              </div>
+                            ) : !hasOrderMeta ? (
+                              <div className="text-[11px] text-slate-500 mt-0.5">—</div>
+                            ) : null}
+                          </td>
+                          <td className="py-3 px-4 whitespace-nowrap">
+                            <div className="flex flex-col items-start gap-1">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-semibold ${meta.colorClass}`}
+                              >
+                                {st === 'APPROVED' ? (
+                                  <CheckCircle2 className="w-3 h-3" />
+                                ) : st === 'PENDING' ? (
+                                  <Clock className="w-3 h-3" />
+                                ) : st === 'REJECTED' ? (
+                                  <Ban className="w-3 h-3" />
+                                ) : null}
+                                <span>{meta.label}</span>
+                              </span>
+                              {m.breakfastRenewalPending && (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-amber-500/50 bg-amber-500/15 text-amber-300 text-[10px] font-semibold">
+                                  <Clock className="w-2.5 h-2.5" />
+                                  <span>續約付款待確認</span>
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-3 px-4 font-mono tabular-nums text-[11px] text-slate-400 whitespace-nowrap">
+                            {m.breakfastExpiresAt ? (
+                              <div>
+                                <div className="text-emerald-300">
+                                  到期：{formatTwDate(m.breakfastExpiresAt)}
+                                </div>
+                                {m.breakfastApprovedBy && (
+                                  <div className="text-slate-500">
+                                    經辦：{m.breakfastApprovedBy}
+                                  </div>
+                                )}
+                              </div>
+                            ) : m.breakfastApprovedAt ? (
+                              <div>
+                                <div className="text-emerald-300">
+                                  核定：{formatTwDate(m.breakfastApprovedAt)}
+                                </div>
+                                {m.breakfastApprovedBy && (
+                                  <div className="text-slate-500">
+                                    經辦：{m.breakfastApprovedBy}
+                                  </div>
+                                )}
+                              </div>
+                            ) : m.breakfastAppliedAt ? (
+                              <div>下單：{formatTwDate(m.breakfastAppliedAt)}</div>
+                            ) : (
+                              <span>尚未申請</span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <div className="inline-flex items-center gap-1.5">
+                              {st !== 'APPROVED' && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleQuickBreakfastApproval(m, 'APPROVED')}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50 transition-colors cursor-pointer"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>{isBusy ? '處理中...' : '確認收款核定'}</span>
+                                </button>
+                              )}
+                              {st === 'APPROVED' && m.breakfastRenewalPending && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleQuickBreakfastApproval(m, 'APPROVED')}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold disabled:opacity-50 transition-colors cursor-pointer"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  <span>{isBusy ? '處理中...' : `確認續約 (+${planMeta.days}天)`}</span>
+                                </button>
+                              )}
+                              {st === 'PENDING' && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleQuickBreakfastApproval(m, 'REJECTED')}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-rose-500/15 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/40 text-xs font-medium disabled:opacity-50 transition-colors cursor-pointer"
+                                >
+                                  <Ban className="w-3 h-3" />
+                                  <span>退回</span>
+                                </button>
+                              )}
+                              {st === 'APPROVED' && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleQuickBreakfastApproval(m, 'NONE')}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-slate-800 hover:bg-rose-600 text-slate-200 hover:text-white border border-slate-700 hover:border-rose-500 text-xs font-medium disabled:opacity-50 transition-colors cursor-pointer"
+                                >
+                                  <Ban className="w-3 h-3" />
+                                  <span>撤銷核定</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openEditMember(m)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-indigo-500/10 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/30 text-xs font-medium transition-colors cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3" />
+                                <span>編輯</span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         ) : activeTab === 'monoline' ? (
           <div className="overflow-x-auto">
@@ -964,6 +1353,60 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
                     onChange={(e) => setMemberForm({ ...memberForm, address: e.target.value })}
                     className="w-full px-3 py-2 bg-slate-950 border border-slate-700 focus:border-indigo-500 focus:outline-none rounded-lg text-slate-100"
                   />
+                </div>
+              </div>
+
+              {/* Breakfast Shop System Approval Section */}
+              <div className="pt-3 border-t border-slate-800 space-y-3">
+                <div className="flex items-center gap-2 text-amber-300 font-semibold">
+                  <UtensilsCrossed className="w-3.5 h-3.5" />
+                  <span>專屬早餐店系統核定資格</span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-slate-400 mb-1">系統核定狀態</label>
+                    <select
+                      value={memberForm.breakfastSystemStatus}
+                      onChange={(e) =>
+                        setMemberForm({
+                          ...memberForm,
+                          breakfastSystemStatus: e.target.value as BreakfastSystemApprovalStatus,
+                        })
+                      }
+                      className="w-full px-3 py-2 bg-slate-950 border border-slate-700 focus:border-amber-500 focus:outline-none rounded-lg text-slate-100"
+                    >
+                      <option value="NONE">尚未核定（無法進入）</option>
+                      <option value="PENDING">待總部審核（申請中）</option>
+                      <option value="APPROVED">已核定開通（允許進入 POS）</option>
+                      <option value="REJECTED">已退回申請（可重新提交）</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-400 mb-1">早餐店門市名稱</label>
+                    <input
+                      type="text"
+                      maxLength={80}
+                      value={memberForm.breakfastShopName}
+                      onChange={(e) =>
+                        setMemberForm({ ...memberForm, breakfastShopName: e.target.value })
+                      }
+                      placeholder="例如：晨曦手作早午餐"
+                      className="w-full px-3 py-2 bg-slate-950 border border-slate-700 focus:border-amber-500 focus:outline-none rounded-lg text-slate-100"
+                    />
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-slate-400 mb-1">申請說明 / 總部核定備註</label>
+                    <input
+                      type="text"
+                      maxLength={240}
+                      value={memberForm.breakfastApprovalNote}
+                      onChange={(e) =>
+                        setMemberForm({ ...memberForm, breakfastApprovalNote: e.target.value })
+                      }
+                      placeholder="可填寫核定依據、聯絡備註或退回補件說明"
+                      className="w-full px-3 py-2 bg-slate-950 border border-slate-700 focus:border-amber-500 focus:outline-none rounded-lg text-slate-100"
+                    />
+                  </div>
                 </div>
               </div>
 

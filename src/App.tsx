@@ -25,6 +25,7 @@ import { BookingSystemView } from './components/BookingSystemView';
 import { MemberFiveStarWorkspace } from './components/MemberFiveStarWorkspace';
 import { SoftwareOrderSystemView } from './components/SoftwareOrderSystemView';
 import { BreakfastShopSystemView } from './components/BreakfastShopSystemView';
+import { BreakfastMemberApprovalGate } from './components/BreakfastMemberApprovalGate';
 import { ViewportToolbar, ViewportMode } from './components/ViewportToolbar';
 import {
   PublicShareDeployModal,
@@ -483,11 +484,31 @@ export default function App() {
   // Standalone Independent Breakfast Shop System (?portal=breakfast) — completely separated from StorePortalView
   if (showBreakfastPortal) {
     const isMobilePreview = viewportMode === 'mobile';
-    const breakfastContent = (
+    const currentMemberRecord =
+      session?.role === 'MEMBER' ? erpEngine.getMemberById(session.userId) : undefined;
+    const isMemberNeedingApproval =
+      session?.role === 'MEMBER' &&
+      currentMemberRecord?.breakfastSystemStatus !== 'APPROVED';
+
+    const breakfastContent = isMemberNeedingApproval ? (
+      <>
+        <LineInAppBanner />
+        <BreakfastMemberApprovalGate
+          memberMid={session.userId}
+          memberName={currentMemberRecord?.name || session.displayName}
+          onApprovedUnlocked={() => {
+            refreshStats();
+          }}
+          onExitToMain={() => setShowBreakfastPortal(false)}
+        />
+      </>
+    ) : (
       <>
         <LineInAppBanner />
         <BreakfastShopSystemView
-          initialShopName={initialPortalInfo.breakfastShop}
+          initialShopName={
+            initialPortalInfo.breakfastShop || currentMemberRecord?.breakfastShopName || null
+          }
           initialTableLabel={initialPortalInfo.breakfastTable}
           initialTab={initialPortalInfo.breakfastTab}
           onExitToMain={() => setShowBreakfastPortal(false)}
@@ -937,6 +958,7 @@ export default function App() {
                 }}
                 onInspectBinaryNode={navigateToTreeWithNode}
                 onOrderCompleted={refreshStats}
+                onOpenBreakfastSystem={() => setShowBreakfastPortal(true)}
               />
             )}
 
@@ -1053,6 +1075,7 @@ export default function App() {
                   setCurrentTab('member_fivestar');
                 }}
                 onOrderCompleted={refreshStats}
+                onOpenBreakfastSystem={() => setShowBreakfastPortal(true)}
               />
             )}
 

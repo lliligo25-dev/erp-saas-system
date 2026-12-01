@@ -4,7 +4,11 @@
  */
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { apiFetchHqGasCode, SheetSchemaDoc } from '../services/confidentialApiClient';
+import {
+  apiDownloadHqProjectZip,
+  apiFetchHqGasCode,
+  SheetSchemaDoc,
+} from '../services/confidentialApiClient';
 import { erpEngine } from '../services/erpEngine';
 import { getGasWebAppUrl, getMemberTodos, setGasWebAppUrl } from '../services/gasTodoSyncService';
 import {
@@ -88,6 +92,8 @@ export const GasCodeAndApiView: React.FC = () => {
   const [schemaDocs, setSchemaDocs] = useState<SheetSchemaDoc[]>([]);
   const [gasCodeLoading, setGasCodeLoading] = useState<boolean>(false);
   const [gasCodeError, setGasCodeError] = useState<string | null>(null);
+  const [zipDownloading, setZipDownloading] = useState<boolean>(false);
+  const [zipStatusMsg, setZipStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   // GAS + MySQL Bridge State
   const [mysqlConfig, setMysqlConfig] = useState<GasMysqlBridgeConfig>(() => loadGasMysqlConfig());
@@ -197,9 +203,21 @@ export const GasCodeAndApiView: React.FC = () => {
     };
   }, []);
 
-  const handleCopyCode = () => {
+  const handleCopyCode = async () => {
     if (!gasCode) return;
-    navigator.clipboard.writeText(gasCode);
+    try {
+      await navigator.clipboard.writeText(gasCode);
+    } catch {
+      const ta = document.createElement('textarea');
+      ta.value = gasCode;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+    }
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -213,6 +231,22 @@ export const GasCodeAndApiView: React.FC = () => {
     link.download = 'Code.gs';
     link.click();
     URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadProjectZip = async () => {
+    if (zipDownloading) return;
+    setZipDownloading(true);
+    setZipStatusMsg(null);
+    const res = await apiDownloadHqProjectZip();
+    setZipDownloading(false);
+    if (!res.ok) {
+      setZipStatusMsg({ ok: false, text: res.error || '下載最新版專案壓縮檔失敗' });
+      return;
+    }
+    setZipStatusMsg({
+      ok: true,
+      text: `已下載最新版完整專案壓縮檔 (erp-saas-system.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，已內含最新 Code.gs)！`,
+    });
   };
 
   const handleCopySql = () => {
@@ -2209,20 +2243,33 @@ export const GasCodeAndApiView: React.FC = () => {
       {/* Subtab 1: Code.gs */}
       {activeSubTab === 'code' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs text-slate-400">
               檔案位置：<code className="text-indigo-300 font-mono">Google Apps Script / Code.gs</code>{' '}
               （已內含 MySQL JDBC 預置橋接與自動雙寫掛勾）
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
+                type="button"
+                onClick={handleDownloadProjectZip}
+                disabled={zipDownloading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-lg transition-colors cursor-pointer shadow-sm disabled:opacity-60"
+              >
+                <Download className={`w-3.5 h-3.5 ${zipDownloading ? 'animate-bounce' : ''}`} />
+                <span>
+                  {zipDownloading ? '正在打包壓縮...' : '下載最新版專案壓縮檔 (.zip)'}
+                </span>
+              </button>
+              <button
+                type="button"
                 onClick={handleCopyCode}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors cursor-pointer"
               >
                 {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copied ? '已複製代碼' : '複製完整代碼'}</span>
+                <span>{copied ? '已複製最新 Code.gs' : '複製完整 Code.gs'}</span>
               </button>
               <button
+                type="button"
                 onClick={handleDownloadCode}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 rounded-lg transition-colors cursor-pointer shadow-sm"
               >
@@ -2231,6 +2278,23 @@ export const GasCodeAndApiView: React.FC = () => {
               </button>
             </div>
           </div>
+
+          {zipStatusMsg && (
+            <div
+              className={`px-3 py-2 rounded-lg border text-xs flex items-center gap-2 ${
+                zipStatusMsg.ok
+                  ? 'bg-emerald-950/50 border-emerald-700/70 text-emerald-200'
+                  : 'bg-amber-950/50 border-amber-700/70 text-amber-200'
+              }`}
+            >
+              {zipStatusMsg.ok ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              )}
+              <span>{zipStatusMsg.text}</span>
+            </div>
+          )}
 
           <div className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden font-mono text-xs">
             <div className="bg-slate-900/80 px-4 py-2 border-b border-slate-800 flex items-center justify-between text-slate-400 text-[11px]">

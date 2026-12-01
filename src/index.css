@@ -459,6 +459,7 @@
 }
 
 .bf-pos-mobile-fab,
+.bf-pos-mobile-topbar,
 .bf-pos-mobile-menu-layer,
 .bf-pos-mobile-photo-toggle,
 .bf-pos-mobile-panel-bar,
@@ -585,11 +586,16 @@
   }
 }
 
-/* Mobile & Small Tablet (< 768px): single top floating three-line menu button + full-bleed bottom panel + 1/2-col switchable menu cards */
+/* Mobile & Small Tablet (< 768px): fixed single-row top bar [☰ 菜單明細 點餐明細 結帳明細 掛單 ☰] + full-bleed bottom panel + 1/2-col switchable menu cards */
 @container bf-pos (max-width: 767px) {
   .bf-pos-desktop-header,
-  .bf-pos-desktop-nav {
+  .bf-pos-desktop-nav,
+  .bf-pos-order-panel-bar,
+  .bf-pos-right-tab-bar {
     display: none !important;
+  }
+  .bf-pos-mobile-topbar {
+    display: flex !important;
   }
   .bf-pos-mobile-fab,
   .bf-pos-mobile-photo-toggle {
@@ -601,7 +607,7 @@
   .bf-pos-main {
     display: flex;
     flex-direction: column;
-    padding-top: 3.5rem !important;
+    padding-top: 3.45rem !important;
     padding-left: 0.625rem !important;
     padding-right: 0.625rem !important;
     padding-bottom: 0 !important;
@@ -673,8 +679,8 @@
     gap: 0.875rem !important;
   }
   .bf-pos-menu-grid[data-mobile-cols="1"] .bf-pos-dish-photo {
-    aspect-ratio: 16 / 10;
-    min-height: 176px;
+    aspect-ratio: 4 / 3;
+    min-height: 210px;
   }
   .bf-pos-menu-grid[data-mobile-cols="2"] {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
@@ -682,14 +688,14 @@
   }
   .bf-pos-menu-grid[data-mobile-cols="2"] .bf-pos-dish-photo {
     aspect-ratio: 4 / 3;
-    min-height: 112px;
+    min-height: 124px;
   }
   .bf-pos-menu-grid[data-mobile-cols="2"] > :last-child:nth-child(odd) {
     grid-column: 1 / -1;
   }
   .bf-pos-menu-grid[data-mobile-cols="2"] > :last-child:nth-child(odd) .bf-pos-dish-photo {
-    aspect-ratio: 16 / 10;
-    min-height: 156px;
+    aspect-ratio: 4 / 3;
+    min-height: 196px;
   }
   .bf-pos-kds-grid {
     grid-template-columns: minmax(0, 1fr);

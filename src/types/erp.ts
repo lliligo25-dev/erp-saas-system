@@ -7,6 +7,16 @@ export type NodeStatus = 'HQ_LOCKED' | 'TRIAL_ACTIVE' | 'ACTIVE_RENEWED' | 'EXPI
 
 export type NodeType = 'MONOLINE' | 'BINARY_ROOT' | 'BINARY_HQ_POOL' | 'BINARY_MEMBER_SLOT';
 
+export type BreakfastSystemApprovalStatus = 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
+
+export type BreakfastPlanCode = 'MONTHLY_500' | 'SETUP_PLUS_MONTHLY' | 'ANNUAL_6000';
+
+export type BreakfastPaymentMethod =
+  | 'BANK_TRANSFER'
+  | 'LINE_PAY'
+  | 'CASH_AT_STORE'
+  | 'ONLINE_LEDGER';
+
 export interface Member {
   mid: string; // e.g. A-00000001 ~ A-25000000, A-25000001+
   name: string;
@@ -32,6 +42,19 @@ export interface Member {
   cloudSpreadsheetId?: string;   // 會員專屬 Google 試算表 ID
   cloudSpreadsheetName?: string; // 會員專屬 Google 試算表名稱
   cloudSpreadsheetUrl?: string;  // Google 試算表專屬連結
+  breakfastSystemStatus?: BreakfastSystemApprovalStatus; // 早餐店系統核定狀態
+  breakfastShopName?: string;        // 會員申請／核定之早餐店名稱
+  breakfastPlanCode?: BreakfastPlanCode;           // 訂購方案代碼 (月租500/代打+首月/年繳6000)
+  breakfastPlanAmountNtd?: number;                 // 伺服器核定方案金額 (NTD)
+  breakfastPaymentMethod?: BreakfastPaymentMethod; // 付款方式
+  breakfastPaymentRef?: string;                    // 匯款帳號後五碼或對帳編號
+  breakfastOrderId?: string;                       // 早餐店系統訂單編號
+  breakfastExpiresAt?: string;                     // 核定開通／續約授權到期日
+  breakfastRenewalPending?: boolean;               // 已開通會員是否送出續約付款待總部確認
+  breakfastAppliedAt?: string;       // 會員送出核定申請／下單時間
+  breakfastApprovedAt?: string;      // 總部核定／審核時間
+  breakfastApprovedBy?: string;      // 核定總部人員
+  breakfastApprovalNote?: string;    // 申請備註或總部核定說明
 }
 
 export interface NodeRecord {

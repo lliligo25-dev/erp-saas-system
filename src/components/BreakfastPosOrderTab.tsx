@@ -8,9 +8,10 @@ import {
   Check,
   ChevronDown,
   Clock,
+  Copy,
   CreditCard,
   FileText,
-  ImagePlus,
+  GripVertical,
   LayoutGrid,
   Minus,
   PauseCircle,
@@ -49,11 +50,11 @@ import {
   writePosStorage,
 } from '../services/breakfastPosEngine';
 import {
-  BREAKFAST_FREE_PHOTO_GALLERY,
   getDefaultBreakfastDishImage,
   resolveBreakfastDishImage,
 } from '../services/breakfastPosPhotos';
 import { EditableSelect } from './EditableSelect';
+import { FreeImageSearchPicker } from './FreeImageSearchPicker';
 
 interface BreakfastPosOrderTabProps {
   shopName: string;
@@ -63,12 +64,17 @@ interface BreakfastPosOrderTabProps {
   crudMode?: boolean;
   hideTopCards?: boolean;
   onToggleTopCards?: () => void;
+  mobileView?: 'menu' | 'cart' | 'settled' | 'held';
+  onChangeMobileView?: (view: 'menu' | 'cart' | 'settled' | 'held') => void;
+  onCartCountChange?: (count: number) => void;
   menuItems: BreakfastPosMenuItem[];
   ingredients: BreakfastIngredient[];
   tickets: PosOrderTicket[];
   heldOrders: PosHeldOrder[];
   onAddMenuItem: (item: Omit<BreakfastPosMenuItem, 'id' | 'available'>) => void;
   onUpdateMenuItem?: (id: string, patch: Partial<Omit<BreakfastPosMenuItem, 'id'>>) => void;
+  onDuplicateMenuItem?: (id: string) => void;
+  onReorderMenuItems?: (sourceId: string, targetId: string) => void;
   onToggleMenuItem: (id: string) => void;
   onDeleteMenuItem: (id: string) => void;
   onAddIngredient?: (
@@ -121,6 +127,12 @@ function isValidTaiwanMobile(formatted: string): boolean {
   return /^09\d{8}$/.test(digits);
 }
 
+function getEffectiveDishSubProducts(
+  dish: Pick<BreakfastPosMenuItem, 'allowedModifiers'>
+): string[] {
+  return dish.allowedModifiers ?? [];
+}
+
 export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
   shopName,
   orderBannerTitle = '櫃檯點餐與桌況總覽',
@@ -129,12 +141,17 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
   crudMode = false,
   hideTopCards,
   onToggleTopCards,
+  mobileView,
+  onChangeMobileView,
+  onCartCountChange,
   menuItems,
   ingredients,
   tickets,
   heldOrders,
   onAddMenuItem,
   onUpdateMenuItem,
+  onDuplicateMenuItem,
+  onReorderMenuItems,
   onToggleMenuItem,
   onDeleteMenuItem,
   onAddIngredient,
@@ -166,21 +183,26 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
       POS_MENU_CATEGORIES
     )
   );
-  const [modifiersList, setModifiersList] = useState<Array<{ label: string; extra: number }>>(() => {
-    const savedV2 = readPosStorage<Array<{ label: string; extra: number }> | null>(
-      POS_STORAGE_KEYS.MODIFIERS_LIST,
-      null
-    );
-    if (savedV2 && savedV2.length > 0) return savedV2;
+  const [modifiersList, setModifiersList] = useState<
+    Array<{ label: string; extra: number; enabled?: boolean }>
+  >(() => {
+    const savedV2 = readPosStorage<
+      Array<{ label: string; extra: number; enabled?: boolean }> | null
+    >(POS_STORAGE_KEYS.MODIFIERS_LIST, null);
+    if (savedV2 && savedV2.length > 0) {
+      return savedV2.map((m) => ({ ...m, enabled: m.enabled !== false }));
+    }
     const legacyCustom = readPosStorage<Array<{ label: string; extra: number }>>(
       POS_STORAGE_KEYS.CUSTOM_MODIFIERS,
       []
     );
-    const merged: Array<{ label: string; extra: number }> = [
-      ...POS_QUICK_MODIFIERS.map((m) => ({ label: m.label, extra: m.extra })),
+    const merged: Array<{ label: string; extra: number; enabled?: boolean }> = [
+      ...POS_QUICK_MODIFIERS.map((m) => ({ label: m.label, extra: m.extra, enabled: true })),
     ];
     for (const item of legacyCustom) {
-      if (!merged.some((m) => m.label === item.label)) merged.push(item);
+      if (!merged.some((m) => m.label === item.label)) {
+        merged.push({ ...item, enabled: true });
+      }
     }
     return merged;
   });
@@ -237,8 +259,48 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
   const [expandedSettledId, setExpandedSettledId] = useState<string | null>(null);
   const [detailTicket, setDetailTicket] = useState<PosOrderTicket | null>(null);
   // Responsive Panel Switcher (compact < 1024px) & Right Operations Panel Tab (desktop/tablet/mobile)
-  const [compactPanel, setCompactPanel] = useState<'menu' | 'right'>('menu');
-  const [rightPanelTab, setRightPanelTab] = useState<'cart' | 'settled' | 'held'>('cart');
+  const [localCompactPanel, setLocalCompactPanel] = useState<'menu' | 'right'>('menu');
+  const [localRightPanelTab, setLocalRightPanelTab] = useState<'cart' | 'settled' | 'held'>('cart');
+  const compactPanel: 'menu' | 'right' =
+    mobileView !== undefined ? (mobileView === 'menu' ? 'menu' : 'right') : localCompactPanel;
+  const rightPanelTab: 'cart' | 'settled' | 'held' =
+    mobileView !== undefined && mobileView !== 'menu' ? mobileView : localRightPanelTab;
+
+  const setCompactPanel = (panel: 'menu' | 'right') => {
+    setLocalCompactPanel(panel);
+    if (panel === 'menu') {
+      onChangeMobileView?.('menu');
+    } else {
+      onChangeMobileView?.(localRightPanelTab);
+    }
+  };
+
+  const setRightPanelTab = (tab: 'cart' | 'settled' | 'held') => {
+    setLocalRightPanelTab(tab);
+    if (compactPanel === 'right' || mobileView !== 'menu') {
+      onChangeMobileView?.(tab);
+    }
+  };
+
+  const handleSelectCompactView = (view: 'menu' | 'cart' | 'settled' | 'held') => {
+    if (view === 'menu') {
+      setLocalCompactPanel('menu');
+    } else {
+      setLocalCompactPanel('right');
+      setLocalRightPanelTab(view);
+    }
+    onChangeMobileView?.(view);
+  };
+
+  const totalCartItemCount = useMemo(
+    () => cartLines.reduce((s, l) => s + l.qty, 0),
+    [cartLines]
+  );
+
+  useEffect(() => {
+    onCartCountChange?.(totalCartItemCount);
+  }, [totalCartItemCount, onCartCountChange]);
+
   const [hideRightTabBar, setHideRightTabBar] = useState(false);
   const [mobilePhotoCols, setMobilePhotoCols] = useState<1 | 2>(() => {
     const saved = readPosStorage<number>('breakfast_pos_mobile_photo_cols_v1', 2);
@@ -270,8 +332,19 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
   const [editDishIngId, setEditDishIngId] = useState<string>(ingredients[0]?.id || 'ING-01');
   const [editDishIngQty, setEditDishIngQty] = useState<string>('1');
   const [editDishImageUrl, setEditDishImageUrl] = useState<string>('');
+  const [newDishAllowedModifiers, setNewDishAllowedModifiers] = useState<string[] | null>(null);
+  const [editDishAllowedModifiers, setEditDishAllowedModifiers] = useState<string[]>([]);
+  const [quickSubProductLabel, setQuickSubProductLabel] = useState<string>('');
+  const [quickSubProductExtra, setQuickSubProductExtra] = useState<string>('15');
+  const [draggingDishId, setDraggingDishId] = useState<string | null>(null);
+  const [dragOverDishId, setDragOverDishId] = useState<string | null>(null);
+  const [pendingDishForModifiers, setPendingDishForModifiers] =
+    useState<BreakfastPosMenuItem | null>(null);
+  const [pendingDishQty, setPendingDishQty] = useState<number>(1);
+  const [showCrudModifierManager, setShowCrudModifierManager] = useState<boolean>(false);
+  const [editingDishModifiersInPopup, setEditingDishModifiersInPopup] = useState<boolean>(false);
 
-  // Auto-hide all CRUD sub-panels when returning to Business Mode (營業頁面)
+  // Keep shared modifier manager collapsed by default (focus on per-product 副產品/編輯 buttons), and auto-hide all CRUD panels & popups when returning to Business Mode (營業頁面)
   useEffect(() => {
     if (!crudMode) {
       setShowAddDishForm(false);
@@ -281,6 +354,12 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
       setManageModifiersMode(false);
       setEditingModIdx(null);
       setEditingDishId(null);
+      setDraggingDishId(null);
+      setDragOverDishId(null);
+      setShowCrudModifierManager(false);
+      setEditingDishModifiersInPopup(false);
+      setPendingDishForModifiers(null);
+      setSelectedModifiers([]);
     }
   }, [crudMode]);
 
@@ -391,13 +470,27 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
     const extra = Math.max(0, Math.round(Number(newModExtra) || 0));
     const displayLabel = extra > 0 && !clean.includes('+') ? `${clean} +${extra}` : clean;
     if (!modifiersList.some((m) => m.label === displayLabel)) {
-      const next = [...modifiersList, { label: displayLabel, extra }];
+      const next = [...modifiersList, { label: displayLabel, extra, enabled: true }];
       setModifiersList(next);
       writePosStorage(POS_STORAGE_KEYS.MODIFIERS_LIST, next);
     }
     setNewModLabel('');
     setNewModExtra('0');
     setShowAddModifier(false);
+  };
+
+  /** Add a sub-product/add-on option to the shared library and return its formatted label */
+  const ensureSubProductOption = (rawLabel: string, rawExtra: number): string | null => {
+    const clean = rawLabel.trim();
+    if (!clean) return null;
+    const extra = Math.max(0, Math.round(Number(rawExtra) || 0));
+    const displayLabel = extra > 0 && !clean.includes('+') ? `${clean} +${extra}` : clean;
+    if (!modifiersList.some((m) => m.label === displayLabel)) {
+      const next = [...modifiersList, { label: displayLabel, extra, enabled: true }];
+      setModifiersList(next);
+      writePosStorage(POS_STORAGE_KEYS.MODIFIERS_LIST, next);
+    }
+    return displayLabel;
   };
 
   const handleStartEditModifier = (idx: number) => {
@@ -415,7 +508,7 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
     const extra = Math.max(0, Math.round(Number(editModExtra) || 0));
     const oldLabel = modifiersList[editingModIdx]?.label;
     const next = modifiersList.map((m, idx) =>
-      idx === editingModIdx ? { label: clean, extra } : m
+      idx === editingModIdx ? { ...m, label: clean, extra } : m
     );
     setModifiersList(next);
     writePosStorage(POS_STORAGE_KEYS.MODIFIERS_LIST, next);
@@ -500,8 +593,41 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
     }
   };
 
-  const handleAddDishToCart = (dish: BreakfastPosMenuItem) => {
-    const mods = [...selectedModifiers];
+  const handleOpenDishModifiers = (
+    dish: BreakfastPosMenuItem,
+    startInSubProductConfig?: boolean
+  ) => {
+    setPendingDishForModifiers(dish);
+    setPendingDishQty(1);
+    setSelectedModifiers([]);
+    setManageModifiersMode(false);
+    setEditingModIdx(null);
+    setQuickSubProductLabel('');
+    setQuickSubProductExtra('15');
+    // In 頁面修改 (crudMode), clicking 副產品 opens per-product check-V config directly;
+    // in 營業頁面 (!crudMode), hide config & show only this product's checked sub-products with 4:3 photo.
+    setEditingDishModifiersInPopup(
+      crudMode ? (startInSubProductConfig ?? true) : false
+    );
+  };
+
+  const handleCloseDishModifiers = () => {
+    setPendingDishForModifiers(null);
+    setPendingDishQty(1);
+    setSelectedModifiers([]);
+    setManageModifiersMode(false);
+    setEditingModIdx(null);
+    setQuickSubProductLabel('');
+    setQuickSubProductExtra('15');
+    setEditingDishModifiersInPopup(false);
+  };
+
+  const handleConfirmAddDishToCart = (
+    dish: BreakfastPosMenuItem,
+    mods: string[],
+    qty: number
+  ) => {
+    const safeQty = Math.max(1, Math.round(qty || 1));
     const extraPrice = mods.reduce((sum, label) => {
       const found = allModifiers.find((m) => m.label === label);
       return sum + (found ? found.extra : 0);
@@ -514,7 +640,7 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
         (l) => l.itemId === dish.id && l.modifiers.slice().sort().join('|') === modKey
       );
       if (idx >= 0) {
-        return prev.map((l, i) => (i === idx ? { ...l, qty: l.qty + 1 } : l));
+        return prev.map((l, i) => (i === idx ? { ...l, qty: l.qty + safeQty } : l));
       }
       return [
         ...prev,
@@ -526,14 +652,15 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
           station: dish.station,
           unitPrice: dish.price,
           unitCost,
-          qty: 1,
-          modifiers: mods,
+          qty: safeQty,
+          modifiers: [...mods],
           extraPrice,
           cookedDone: false,
         },
       ];
     });
-    setSelectedModifiers([]);
+    // Auto-hide modifier selection menu immediately after adding
+    handleCloseDishModifiers();
   };
 
   const handleAdjustQty = (lineId: string, delta: number) => {
@@ -660,10 +787,13 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
       price: parsedPrice,
       station: newDishCategory === '飲品' ? 'DRINK' : newDishStation,
       imageUrl: newDishImageUrl || undefined,
+      allowedModifiers:
+        newDishAllowedModifiers !== null ? newDishAllowedModifiers : undefined,
       bom: newDishIngId ? [{ ingredientId: newDishIngId, qty: parsedQty }] : [],
     });
     setNewDishName('');
     setNewDishImageUrl('');
+    setNewDishAllowedModifiers(null);
     setShowAddDishForm(false);
   };
 
@@ -676,6 +806,9 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
     setEditDishIngId(dish.bom[0]?.ingredientId || ingredients[0]?.id || 'ING-01');
     setEditDishIngQty(String(dish.bom[0]?.qty || 1));
     setEditDishImageUrl(dish.imageUrl || '');
+    setQuickSubProductLabel('');
+    setQuickSubProductExtra('15');
+    setEditDishAllowedModifiers(getEffectiveDishSubProducts(dish));
   };
 
   const handleUploadEditDishPhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -710,6 +843,7 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
       price: parsedPrice,
       station: editDishStation,
       imageUrl: editDishImageUrl || undefined,
+      allowedModifiers: editDishAllowedModifiers,
       bom: nextBom,
     });
     setFallbackPhotoIds((prev) => {
@@ -1099,104 +1233,131 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
               新增
             </button>
 
-            {/* Free Built-in Photo Picker + Custom Photo Upload */}
-            <div className="sm:col-span-12 pt-2 border-t border-slate-800/80 flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[11px] text-slate-400">餐點照片（免費圖庫一鍵套用）：</span>
-                <button
-                  type="button"
-                  onClick={() => setNewDishImageUrl('')}
-                  className={`px-2 py-1 rounded-md text-[11px] border cursor-pointer ${
-                    !newDishImageUrl
-                      ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300 font-semibold'
-                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  自動配圖
-                </button>
-                {BREAKFAST_FREE_PHOTO_GALLERY.map((opt) => {
-                  const selected =
-                    newDishImageUrl === opt.storageToken || newDishImageUrl === opt.url;
+            {/* Per-Dish Sub-Products & Add-ons Check-V Selector (Unchecked options are hidden from customers) */}
+            <div className="sm:col-span-12 pt-2 border-t border-slate-800/80 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                <span className="font-semibold text-slate-200">
+                  此產品提供之副產品／加購選項（打 ✓ 開放給客戶選，未勾選對客戶隱藏）
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setNewDishAllowedModifiers(allModifiers.map((m) => m.label))
+                    }
+                    className="text-emerald-400 hover:text-emerald-300 font-medium cursor-pointer"
+                  >
+                    全選
+                  </button>
+                  <span className="text-slate-600">·</span>
+                  <button
+                    type="button"
+                    onClick={() => setNewDishAllowedModifiers([])}
+                    className="text-slate-400 hover:text-slate-200 font-medium cursor-pointer"
+                  >
+                    全不選
+                  </button>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {allModifiers.map((mod, idx) => {
+                  const effectiveList = newDishAllowedModifiers ?? [];
+                  const checked = effectiveList.includes(mod.label);
                   return (
                     <button
-                      key={opt.key}
+                      key={`new-dish-mod-${mod.label}-${idx}`}
                       type="button"
-                      onClick={() => setNewDishImageUrl(opt.storageToken)}
-                      className={`inline-flex items-center gap-1.5 pr-2 pl-1 py-0.5 rounded-md text-[11px] border cursor-pointer transition-colors ${
-                        selected
-                          ? 'bg-emerald-600/20 border-emerald-500 text-emerald-200 font-semibold'
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                      onClick={() => {
+                        const base = newDishAllowedModifiers ?? [];
+                        setNewDishAllowedModifiers(
+                          base.includes(mod.label)
+                            ? base.filter((l) => l !== mod.label)
+                            : [...base, mod.label]
+                        );
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs border transition-colors cursor-pointer ${
+                        checked
+                          ? 'bg-emerald-600 border-emerald-400 text-white font-semibold'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-600 hover:text-slate-200'
                       }`}
                     >
-                      <img
-                        src={opt.url}
-                        alt={opt.label}
-                        referrerPolicy="no-referrer"
-                        className="w-6 h-5 rounded object-cover"
-                      />
-                      <span>{opt.label}</span>
+                      <span
+                        className={`inline-flex items-center justify-center w-4 h-4 rounded border shrink-0 ${
+                          checked
+                            ? 'bg-white border-white text-emerald-700'
+                            : 'bg-slate-900 border-slate-600 text-transparent'
+                        }`}
+                      >
+                        {checked && <Check className="w-3 h-3 stroke-[3]" />}
+                      </span>
+                      <span>{mod.label}</span>
                     </button>
                   );
                 })}
               </div>
+            </div>
 
-              <label className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-200 font-medium cursor-pointer shrink-0">
-                <ImagePlus className="w-3.5 h-3.5 text-emerald-400" />
-                <span>上傳自拍照片</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleUploadDishPhoto}
-                  className="hidden"
-                />
-              </label>
+            {/* Free Image URL Search Picker + Built-in Gallery + Custom Photo Upload */}
+            <div className="sm:col-span-12 pt-2 border-t border-slate-800/80">
+              <FreeImageSearchPicker
+                value={newDishImageUrl}
+                onChange={setNewDishImageUrl}
+                defaultQuery={newDishName || newDishCategory}
+                onUploadFile={handleUploadDishPhoto}
+                compact
+              />
             </div>
           </form>
         )}
       </div>
       )}
 
-      {/* Responsive Panel Switcher Bar (shown automatically on Phone & Tablet < 1024px) */}
-      <div className="bf-pos-mobile-panel-bar sticky top-2 z-20 items-center gap-1.5 p-1.5 bg-slate-900/95 backdrop-blur-md border border-slate-700/90 rounded-xl shadow-lg">
+      {/* Responsive Panel Switcher Bar (Tablet 768px–1023px; hidden on Mobile < 768px where the fixed top bar provides 菜單明細 / 點餐明細 / 結帳明細 / 掛單) */}
+      <div className="bf-pos-mobile-panel-bar bf-pos-order-panel-bar sticky top-2 z-20 items-center gap-1.5 p-1.5 bg-slate-900/95 backdrop-blur-md border border-slate-700/90 rounded-xl shadow-lg">
         <button
           type="button"
-          onClick={() => setCompactPanel('menu')}
-          className={`flex-1 py-2 px-2.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+          onClick={() => handleSelectCompactView('menu')}
+          className={`flex-1 py-2 px-2 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
             compactPanel === 'menu'
               ? 'bg-emerald-600 text-white'
               : 'text-slate-300 hover:bg-slate-800'
           }`}
         >
-          菜單點餐 ({filteredMenu.length})
+          菜單明細 ({filteredMenu.length})
         </button>
         <button
           type="button"
-          onClick={() => {
-            setCompactPanel('right');
-            setRightPanelTab('cart');
-          }}
-          className={`flex-1 py-2 px-2.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+          onClick={() => handleSelectCompactView('cart')}
+          className={`flex-1 py-2 px-2 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
             compactPanel === 'right' && rightPanelTab === 'cart'
               ? 'bg-emerald-600 text-white'
               : 'text-slate-300 hover:bg-slate-800'
           }`}
         >
-          點餐明細 ({cartLines.reduce((s, l) => s + l.qty, 0)})
+          點餐明細 ({totalCartItemCount})
           {finalTotal > 0 ? ` · $${finalTotal}` : ''}
         </button>
         <button
           type="button"
-          onClick={() => {
-            setCompactPanel('right');
-            setRightPanelTab('settled');
-          }}
-          className={`flex-1 py-2 px-2.5 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+          onClick={() => handleSelectCompactView('settled')}
+          className={`flex-1 py-2 px-2 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
             compactPanel === 'right' && rightPanelTab === 'settled'
               ? 'bg-emerald-600 text-white'
               : 'text-slate-300 hover:bg-slate-800'
           }`}
         >
           結帳明細 ({settledTickets.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => handleSelectCompactView('held')}
+          className={`flex-1 py-2 px-2 rounded-lg text-xs font-bold whitespace-nowrap cursor-pointer transition-colors ${
+            compactPanel === 'right' && rightPanelTab === 'held'
+              ? 'bg-amber-600 text-white'
+              : 'text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          掛單 ({heldOrders.length})
         </button>
       </div>
 
@@ -1299,17 +1460,24 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
             </div>
           </div>
 
-          {/* Quick Breakfast Customization Toggles (+ manual add & modify modifiers) */}
-          <div className="pt-3 border-t border-slate-800 space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-              <span>
-                {manageModifiersMode
-                  ? '修改模式：點選下方任一標籤即可修改名稱、加價金額或刪除'
-                  : '常用客製加料快選（先點標籤再點品項自動套用）'}
-              </span>
-              <div className="flex items-center gap-3">
-                {crudMode && (
-                  <>
+          {/* Optional Shared Sub-Product Library Manager (CRUD mode only, collapsed by default to keep focus on each product card's 副產品 / 編輯 controls) */}
+          {crudMode && (
+            <div className="pt-2 border-t border-slate-800 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                <button
+                  type="button"
+                  onClick={() => setShowCrudModifierManager((v) => !v)}
+                  className="inline-flex items-center gap-1.5 text-amber-300 hover:text-amber-200 font-semibold cursor-pointer"
+                >
+                  <Pencil className="w-3 h-3" />
+                  <span>
+                    {showCrudModifierManager
+                      ? `收合共用副產品選項庫 (${allModifiers.length})`
+                      : `管理共用副產品選項庫 (${allModifiers.length})`}
+                  </span>
+                </button>
+                {showCrudModifierManager && (
+                  <div className="flex items-center gap-3">
                     <button
                       type="button"
                       onClick={() => {
@@ -1322,136 +1490,126 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
                           : 'text-slate-300 hover:text-amber-300'
                       }`}
                     >
-                      {manageModifiersMode ? '完成修改' : '✎ 修改標籤'}
+                      {manageModifiersMode ? '完成修改' : '✎ 修改選項'}
                     </button>
                     <button
                       type="button"
                       onClick={() => setShowAddModifier((v) => !v)}
                       className="text-emerald-400 hover:text-emerald-300 font-medium cursor-pointer"
                     >
-                      {showAddModifier ? '收合' : '＋ 手動增訂客製標籤'}
+                      {showAddModifier ? '收合' : '＋ 新增副產品／加購選項'}
                     </button>
-                  </>
-                )}
-                {selectedModifiers.length > 0 && !manageModifiersMode && (
-                  <button
-                    type="button"
-                    onClick={() => setSelectedModifiers([])}
-                    className="text-amber-300 hover:text-amber-200 cursor-pointer"
-                  >
-                    清除已選 ({selectedModifiers.length})
-                  </button>
+                  </div>
                 )}
               </div>
+
+              {showCrudModifierManager && (
+                <div className="space-y-2 pt-1">
+                  {editingModIdx !== null && (
+                    <div className="flex flex-wrap items-center gap-2 text-xs pb-1">
+                      <input
+                        type="text"
+                        autoFocus
+                        value={editModLabel}
+                        onChange={(e) => setEditModLabel(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleSaveEditModifier();
+                          } else if (e.key === 'Escape') {
+                            setEditingModIdx(null);
+                          }
+                        }}
+                        placeholder="修改選項名稱"
+                        className="w-52 bg-slate-950 border border-amber-500/80 rounded-lg px-2.5 py-1.5 text-slate-100 focus:outline-none"
+                      />
+                      <input
+                        type="number"
+                        min={0}
+                        value={editModExtra}
+                        onChange={(e) => setEditModExtra(e.target.value)}
+                        placeholder="加價 ($)"
+                        className="w-24 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 font-mono tabular-nums text-slate-100 focus:outline-none focus:border-amber-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleSaveEditModifier}
+                        className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer"
+                      >
+                        儲存修改
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteModifier(editingModIdx)}
+                        className="px-2.5 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-800 border border-rose-800/70 text-rose-300 font-semibold cursor-pointer"
+                      >
+                        刪除
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingModIdx(null)}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  )}
+
+                  {showAddModifier && (
+                    <div className="flex flex-wrap items-center gap-2 text-xs pb-1">
+                      <input
+                        type="text"
+                        value={newModLabel}
+                        onChange={(e) => setNewModLabel(e.target.value)}
+                        placeholder="副產品名稱（例：加購冰紅茶、加培根、加起司）"
+                        className="w-64 bg-slate-950 border border-emerald-500/70 rounded-lg px-2.5 py-1.5 text-slate-100 placeholder:text-slate-500 focus:outline-none"
+                      />
+                      <input
+                        type="number"
+                        min={0}
+                        value={newModExtra}
+                        onChange={(e) => setNewModExtra(e.target.value)}
+                        placeholder="加價 ($)"
+                        className="w-24 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 font-mono tabular-nums text-slate-100 focus:outline-none focus:border-emerald-500"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddCustomModifier}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer"
+                      >
+                        新增選項
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="text-[11px] text-slate-400">
+                    點下方各餐點卡片的 <span className="text-emerald-400 font-semibold">「副產品打✓」</span> 或 <span className="text-amber-300 font-semibold">「編輯」</span>，即可逐一勾選該產品要提供給客戶的副產品選項（未打 ✓ 自動對客戶隱藏）。
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {allModifiers.map((mod, idx) => {
+                      const isEditingThis = editingModIdx === idx;
+                      return (
+                        <button
+                          key={`${mod.label}-${idx}`}
+                          type="button"
+                          onClick={() => handleStartEditModifier(idx)}
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                            isEditingThis
+                              ? 'bg-amber-600/30 border-amber-400 text-amber-100 font-semibold'
+                              : 'bg-slate-950 border-amber-700/50 text-amber-200 hover:border-amber-400'
+                          }`}
+                        >
+                          <Pencil className="w-3 h-3 text-amber-400" />
+                          <span>{mod.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
-
-            {crudMode && editingModIdx !== null && (
-              <div className="flex flex-wrap items-center gap-2 text-xs pb-1">
-                <input
-                  type="text"
-                  autoFocus
-                  value={editModLabel}
-                  onChange={(e) => setEditModLabel(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleSaveEditModifier();
-                    } else if (e.key === 'Escape') {
-                      setEditingModIdx(null);
-                    }
-                  }}
-                  placeholder="修改標籤名稱"
-                  className="w-52 bg-slate-950 border border-amber-500/80 rounded-lg px-2.5 py-1.5 text-slate-100 focus:outline-none"
-                />
-                <input
-                  type="number"
-                  min={0}
-                  value={editModExtra}
-                  onChange={(e) => setEditModExtra(e.target.value)}
-                  placeholder="加價 ($)"
-                  className="w-24 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 font-mono tabular-nums text-slate-100 focus:outline-none focus:border-amber-500"
-                />
-                <button
-                  type="button"
-                  onClick={handleSaveEditModifier}
-                  className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer"
-                >
-                  儲存修改
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleDeleteModifier(editingModIdx)}
-                  className="px-2.5 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-800 border border-rose-800/70 text-rose-300 font-semibold cursor-pointer"
-                >
-                  刪除
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setEditingModIdx(null)}
-                  className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
-                >
-                  取消
-                </button>
-              </div>
-            )}
-
-            {crudMode && showAddModifier && (
-              <div className="flex flex-wrap items-center gap-2 text-xs pb-1">
-                <input
-                  type="text"
-                  value={newModLabel}
-                  onChange={(e) => setNewModLabel(e.target.value)}
-                  placeholder="標籤名稱（例：加培根、不要沙拉醬）"
-                  className="w-56 bg-slate-950 border border-emerald-500/70 rounded-lg px-2.5 py-1.5 text-slate-100 placeholder:text-slate-500 focus:outline-none"
-                />
-                <input
-                  type="number"
-                  min={0}
-                  value={newModExtra}
-                  onChange={(e) => setNewModExtra(e.target.value)}
-                  placeholder="加價 ($)"
-                  className="w-24 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 font-mono tabular-nums text-slate-100 focus:outline-none focus:border-emerald-500"
-                />
-                <button
-                  type="button"
-                  onClick={handleAddCustomModifier}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer"
-                >
-                  新增標籤
-                </button>
-              </div>
-            )}
-
-            <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto bf-scroll-x pb-1.5">
-              {allModifiers.map((mod, idx) => {
-                const active = selectedModifiers.includes(mod.label);
-                const isEditingThis = editingModIdx === idx;
-                return (
-                  <button
-                    key={`${mod.label}-${idx}`}
-                    type="button"
-                    onClick={() =>
-                      manageModifiersMode
-                        ? handleStartEditModifier(idx)
-                        : handleToggleModifier(mod.label)
-                    }
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs border whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
-                      isEditingThis
-                        ? 'bg-amber-600/30 border-amber-400 text-amber-100 font-semibold'
-                        : manageModifiersMode
-                          ? 'bg-slate-950 border-amber-700/60 text-amber-200 hover:border-amber-400'
-                          : active
-                            ? 'bg-amber-600/20 border-amber-500 text-amber-200 font-semibold'
-                            : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {manageModifiersMode && <Pencil className="w-3 h-3 text-amber-400" />}
-                    <span>{mod.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          )}
 
           {/* High-Speed POS Touch Menu Grid */}
           {filteredMenu.length === 0 ? (
@@ -1464,98 +1622,203 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
                 isTopCardsHidden ? 'max-h-[76vh]' : 'max-h-[62vh]'
               } min-h-[340px] overflow-y-auto bf-scroll-y pr-1`}
             >
+              {crudMode && (
+                <div className="flex items-center justify-between gap-2 pb-1.5 text-[11px] text-amber-300/90">
+                  <span className="inline-flex items-center gap-1.5">
+                    <GripVertical className="w-3.5 h-3.5 shrink-0" />
+                    <span>拖曳模式已啟用：拖拉卡片（或手機按住左上角拖曳圖示）即可自由調整排序</span>
+                  </span>
+                </div>
+              )}
               <div className="bf-pos-menu-grid pt-1" data-mobile-cols={mobilePhotoCols}>
               {filteredMenu.map((dish) => {
-                const cost = calculateDishFoodCost(dish, ingredients);
-                const marginPct = dish.price > 0 ? Math.round(((dish.price - cost) / dish.price) * 100) : 0;
                 const stockWarn = getDishStockWarning(dish, ingredients);
                 const disabled = !dish.available || stockWarn.outOfStock;
                 const photoUrl = fallbackPhotoIds[dish.id]
                   ? getDefaultBreakfastDishImage(dish)
                   : resolveBreakfastDishImage(dish);
+                const isDragging = draggingDishId === dish.id;
+                const isDragOver = dragOverDishId === dish.id && draggingDishId !== dish.id;
+                const visibleSubCount = allModifiers.filter((m) =>
+                  getEffectiveDishSubProducts(dish).includes(m.label)
+                ).length;
 
                 return (
                   <div
                     key={dish.id}
-                    className={`rounded-xl border overflow-hidden flex flex-col justify-between transition-colors ${
-                      disabled
-                        ? 'bg-slate-950/40 border-slate-800/60 opacity-60'
-                        : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                    data-dish-id={dish.id}
+                    draggable={crudMode}
+                    onDragStart={(e) => {
+                      if (!crudMode) return;
+                      setDraggingDishId(dish.id);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', dish.id);
+                    }}
+                    onDragOver={(e) => {
+                      if (!crudMode || !draggingDishId) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dragOverDishId !== dish.id) setDragOverDishId(dish.id);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverDishId === dish.id) setDragOverDishId(null);
+                    }}
+                    onDrop={(e) => {
+                      if (!crudMode) return;
+                      e.preventDefault();
+                      const sourceId =
+                        draggingDishId || e.dataTransfer.getData('text/plain');
+                      if (sourceId && sourceId !== dish.id) {
+                        onReorderMenuItems?.(sourceId, dish.id);
+                      }
+                      setDraggingDishId(null);
+                      setDragOverDishId(null);
+                    }}
+                    onDragEnd={() => {
+                      setDraggingDishId(null);
+                      setDragOverDishId(null);
+                    }}
+                    className={`rounded-xl border overflow-hidden flex flex-col justify-between transition-all ${
+                      isDragging
+                        ? 'opacity-55 scale-[0.98] ring-2 ring-amber-400/80 border-amber-400 bg-slate-950'
+                        : isDragOver
+                          ? 'ring-2 ring-emerald-400 border-emerald-400 bg-slate-900'
+                          : disabled
+                            ? 'bg-slate-950/40 border-slate-800/60 opacity-60'
+                            : 'bg-slate-950 border-slate-800 hover:border-slate-700'
                     }`}
                   >
-                    <button
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => handleAddDishToCart(dish)}
-                      className="group w-full items-stretch text-left flex-1 flex flex-col cursor-pointer disabled:cursor-not-allowed"
-                    >
-                      {/* Full-bleed Appetizing Product Photo with Contrast Scrim */}
-                      <div className="bf-pos-dish-photo relative w-full min-h-[136px] shrink-0 aspect-[4/3] bg-slate-900 overflow-hidden">
-                        <img
-                          src={photoUrl}
-                          alt={dish.name}
-                          referrerPolicy="no-referrer"
-                          onError={() => {
-                            if (!fallbackPhotoIds[dish.id]) {
-                              setFallbackPhotoIds((prev) => ({ ...prev, [dish.id]: true }));
-                            }
+                    <div className="relative flex-1 flex flex-col">
+                      {crudMode && (
+                        <button
+                          type="button"
+                          title="按住拖曳調整餐點順序"
+                          aria-label={`拖曳調整 ${dish.name} 順序`}
+                          onTouchStart={(e) => {
+                            e.stopPropagation();
+                            setDraggingDishId(dish.id);
                           }}
-                          className="w-full h-full block object-cover transition-transform duration-200 ease-out group-hover:scale-[1.04]"
-                        />
-                        <div className="bf-photo-scrim absolute inset-x-0 bottom-0 h-16 pointer-events-none" />
-                        <div className="bf-photo-overlay absolute inset-x-3 bottom-2 flex items-baseline justify-between gap-2">
-                          <span className="text-base font-bold font-mono tabular-nums text-emerald-300 drop-shadow">
-                            NT$ {dish.price}
-                          </span>
-                          {stockWarn.outOfStock ? (
-                            <span className="text-[11px] font-semibold text-rose-300 drop-shadow">
-                              缺料：{stockWarn.missingNames[0]}
-                            </span>
-                          ) : stockWarn.lowStock ? (
-                            <span className="text-[11px] font-semibold text-amber-300 drop-shadow">
-                              食材偏低
-                            </span>
-                          ) : !dish.available ? (
-                            <span className="text-[11px] font-semibold text-slate-300 drop-shadow">
-                              今日售完
-                            </span>
-                          ) : (
-                            <span className="text-[11px] text-slate-200/90 drop-shadow">
-                              點擊加入
-                            </span>
-                          )}
-                        </div>
-                      </div>
+                          onTouchMove={(e) => {
+                            if (!draggingDishId) return;
+                            const touch = e.touches[0];
+                            if (!touch) return;
+                            const el = document
+                              .elementFromPoint(touch.clientX, touch.clientY)
+                              ?.closest('[data-dish-id]') as HTMLElement | null;
+                            const targetId = el?.getAttribute('data-dish-id') || null;
+                            setDragOverDishId(
+                              targetId && targetId !== draggingDishId ? targetId : null
+                            );
+                          }}
+                          onTouchEnd={(e) => {
+                            e.stopPropagation();
+                            if (
+                              draggingDishId &&
+                              dragOverDishId &&
+                              draggingDishId !== dragOverDishId
+                            ) {
+                              onReorderMenuItems?.(draggingDishId, dragOverDishId);
+                            }
+                            setDraggingDishId(null);
+                            setDragOverDishId(null);
+                          }}
+                          onClick={(e) => e.stopPropagation()}
+                          className="absolute top-2 left-2 z-10 inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md bg-slate-950/85 hover:bg-amber-600/90 border border-slate-700/90 hover:border-amber-400 text-slate-200 hover:text-white text-[10px] font-semibold cursor-grab active:cursor-grabbing touch-none shadow"
+                        >
+                          <GripVertical className="w-3.5 h-3.5" />
+                          <span>拖曳</span>
+                        </button>
+                      )}
 
-                      {/* Clean Unboxed Metadata + Title */}
-                      <div className="p-3 space-y-1">
-                        <div className="text-[11px] text-slate-400 flex items-center justify-between gap-2">
-                          <span className="truncate">
-                            {dish.category} · {dish.station === 'DRINK' ? '飲品吧' : '煎台'}
-                          </span>
-                          {crudMode && (
-                            <span className="font-mono tabular-nums text-slate-500 shrink-0">
-                              成本 ${cost} · 毛利 {marginPct}%
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => handleOpenDishModifiers(dish)}
+                        className="group w-full items-stretch text-left flex-1 flex flex-col cursor-pointer disabled:cursor-not-allowed"
+                      >
+                        {/* Full-bleed Appetizing 4:3 Product Photo with Contrast Scrim */}
+                        <div className="bf-pos-dish-photo relative w-full min-h-[156px] shrink-0 aspect-[4/3] bg-slate-900 overflow-hidden">
+                          <img
+                            src={photoUrl}
+                            alt={dish.name}
+                            referrerPolicy="no-referrer"
+                            onError={() => {
+                              if (!fallbackPhotoIds[dish.id]) {
+                                setFallbackPhotoIds((prev) => ({ ...prev, [dish.id]: true }));
+                              }
+                            }}
+                            className="w-full h-full block object-cover transition-transform duration-200 ease-out group-hover:scale-[1.04]"
+                          />
+                          <div className="bf-photo-scrim absolute inset-x-0 bottom-0 h-16 pointer-events-none" />
+                          <div className="bf-photo-overlay absolute inset-x-3 bottom-2 flex items-baseline justify-between gap-2">
+                            <span className="text-base font-bold font-mono tabular-nums text-emerald-300 drop-shadow">
+                              NT$ {dish.price}
                             </span>
-                          )}
+                            {stockWarn.outOfStock ? (
+                              <span className="text-[11px] font-semibold text-rose-300 drop-shadow">
+                                缺料：{stockWarn.missingNames[0]}
+                              </span>
+                            ) : stockWarn.lowStock ? (
+                              <span className="text-[11px] font-semibold text-amber-300 drop-shadow">
+                                食材偏低
+                              </span>
+                            ) : !dish.available ? (
+                              <span className="text-[11px] font-semibold text-slate-300 drop-shadow">
+                                今日售完
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-slate-200/90 drop-shadow">
+                                點擊加入
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <div className="text-sm font-bold text-slate-100 leading-snug line-clamp-2">
-                          {dish.name}
+
+                        {/* Clean Unboxed Metadata + Title (Cost & Margin captions removed) */}
+                        <div className="p-3 space-y-1">
+                          <div className="text-[11px] text-slate-400 flex items-center justify-between gap-2">
+                            <span className="truncate">
+                              {dish.category} · {dish.station === 'DRINK' ? '飲品吧' : '煎台'}
+                            </span>
+                          </div>
+                          <div className="text-sm font-bold text-slate-100 leading-snug line-clamp-2">
+                            {dish.name}
+                          </div>
                         </div>
-                      </div>
-                    </button>
+                      </button>
+                    </div>
 
                     <div className="px-3 pb-3 pt-2 border-t border-slate-800/80 flex items-center justify-between gap-1.5">
                       {crudMode ? (
-                        <div className="flex items-center gap-1">
+                        <div className="flex items-center gap-1 flex-wrap">
                           <button
                             type="button"
                             onClick={() => handleOpenEditDish(dish)}
                             className="inline-flex items-center gap-1 px-2 py-1 text-[11px] bg-amber-950/50 hover:bg-amber-900/60 border border-amber-700/60 text-amber-200 rounded cursor-pointer"
-                            title="修改餐點內容與照片"
+                            title="修改餐點內容、副產品選項與免費圖片"
                           >
                             <Pencil className="w-3 h-3" />
                             <span>編輯</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleOpenDishModifiers(dish, true)}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] bg-emerald-950/60 hover:bg-emerald-900/70 border border-emerald-700/60 text-emerald-200 rounded cursor-pointer"
+                            title="勾選打 ✓ 設定此產品提供給客戶的副產品選項（未勾選隱藏）"
+                          >
+                            <Check className="w-3 h-3 stroke-[2.5]" />
+                            <span>
+                              副產品({getEffectiveDishSubProducts(dish).length})
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDuplicateMenuItem?.(dish.id)}
+                            className="p-1.5 text-sky-300 hover:text-white bg-sky-950/50 hover:bg-sky-600 border border-sky-700/60 rounded transition-colors cursor-pointer"
+                            title="複製此品項"
+                            aria-label={`複製 ${dish.name}`}
+                          >
+                            <Copy className="w-3.5 h-3.5" />
                           </button>
                           <button
                             type="button"
@@ -1569,21 +1832,26 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
                             onClick={() => onDeleteMenuItem(dish.id)}
                             className="p-1 text-slate-500 hover:text-rose-400 cursor-pointer"
                             title="刪除此品項"
+                            aria-label={`刪除 ${dish.name}`}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       ) : (
                         <span className="text-[11px] text-slate-500 truncate">
-                          {disabled ? '暫停供應' : '現點現做'}
+                          {disabled
+                            ? '暫停供應'
+                            : visibleSubCount > 0
+                              ? `可選副產品 (${visibleSubCount})`
+                              : '現點現做'}
                         </span>
                       )}
 
                       <button
                         type="button"
                         disabled={disabled}
-                        onClick={() => handleAddDishToCart(dish)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold rounded-md whitespace-nowrap cursor-pointer"
+                        onClick={() => handleOpenDishModifiers(dish)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white text-xs font-semibold rounded-md whitespace-nowrap cursor-pointer shrink-0"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>加點</span>
@@ -1609,10 +1877,7 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setCompactPanel('right');
-                  setRightPanelTab('cart');
-                }}
+                onClick={() => handleSelectCompactView('cart')}
                 className="px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer"
               >
                 前往結帳明細 →
@@ -1627,9 +1892,9 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
             isTopCardsHidden ? 'lg:top-4' : 'lg:top-20'
           } ${compactPanel !== 'right' ? 'bf-pos-panel-hidden-compact' : ''}`}
         >
-          {/* Unified Responsive Right-Panel Tab Switcher (collapsible via V button) */}
+          {/* Unified Responsive Right-Panel Tab Switcher (collapsible via V button; hidden on Mobile < 768px because fixed top bar already switches these tabs) */}
           {!hideRightTabBar && (
-          <div className="grid grid-cols-3 gap-1 p-1 bg-slate-900 border border-slate-800 rounded-xl text-xs">
+          <div className="bf-pos-right-tab-bar grid grid-cols-3 gap-1 p-1 bg-slate-900 border border-slate-800 rounded-xl text-xs">
             <button
               type="button"
               onClick={() => setRightPanelTab('cart')}
@@ -2478,12 +2743,12 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
         >
           <form
             onSubmit={handleSaveEditDish}
-            className="w-full max-w-xl bg-slate-900 border border-slate-700 rounded-2xl p-6 space-y-4 shadow-2xl text-xs"
+            className="w-full max-w-2xl max-h-[90vh] overflow-y-auto bf-scroll-y bg-slate-900 border border-slate-700 rounded-2xl p-6 space-y-4 shadow-2xl text-xs"
           >
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <div className="flex items-center gap-2">
                 <Pencil className="w-4 h-4 text-amber-400" />
-                <h3 className="text-sm font-bold text-slate-100">修改餐點品項與照片</h3>
+                <h3 className="text-sm font-bold text-slate-100">修改餐點品項與免費圖片</h3>
               </div>
               <button
                 type="button"
@@ -2581,57 +2846,146 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
               </div>
             </div>
 
-            <div className="pt-2 border-t border-slate-800 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-400">更換餐點照片（免費圖庫或自傳照片）</span>
-                <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[11px] text-slate-200 font-medium cursor-pointer">
-                  <ImagePlus className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>上傳自拍照片</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleUploadEditDishPhoto}
-                    className="hidden"
-                  />
-                </label>
+            {/* Per-Dish Sub-Products Check-V Selector (Unchecked options are hidden from customers) */}
+            <div className="pt-2 border-t border-slate-800 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold text-slate-100">
+                    此產品提供之副產品／加購選項（打 ✓ 開放給客戶選，未勾選對客戶隱藏）
+                  </div>
+                  <div className="text-[11px] text-slate-400 mt-0.5">
+                    已打 ✓ 開放 {editDishAllowedModifiers.length} 項；未勾選的選項不會出現在客戶點餐畫面。
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditDishAllowedModifiers(allModifiers.map((m) => m.label))
+                    }
+                    className="text-emerald-400 hover:text-emerald-300 font-semibold cursor-pointer"
+                  >
+                    全選
+                  </button>
+                  <span className="text-slate-600">·</span>
+                  <button
+                    type="button"
+                    onClick={() => setEditDishAllowedModifiers([])}
+                    className="text-slate-400 hover:text-slate-200 font-semibold cursor-pointer"
+                  >
+                    全不選
+                  </button>
+                </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setEditDishImageUrl('')}
-                  className={`px-2 py-1 rounded-md text-[11px] border cursor-pointer ${
-                    !editDishImageUrl
-                      ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300 font-semibold'
-                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  自動配圖
-                </button>
-                {BREAKFAST_FREE_PHOTO_GALLERY.map((opt) => {
-                  const selected =
-                    editDishImageUrl === opt.storageToken || editDishImageUrl === opt.url;
+
+              <div className="flex flex-wrap gap-2">
+                {allModifiers.map((mod, idx) => {
+                  const checked = editDishAllowedModifiers.includes(mod.label);
                   return (
                     <button
-                      key={opt.key}
+                      key={`edit-dish-mod-${mod.label}-${idx}`}
                       type="button"
-                      onClick={() => setEditDishImageUrl(opt.storageToken)}
-                      className={`inline-flex items-center gap-1.5 pr-2 pl-1 py-0.5 rounded-md text-[11px] border cursor-pointer transition-colors ${
-                        selected
-                          ? 'bg-emerald-600/20 border-emerald-500 text-emerald-200 font-semibold'
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                      onClick={() =>
+                        setEditDishAllowedModifiers((prev) =>
+                          prev.includes(mod.label)
+                            ? prev.filter((l) => l !== mod.label)
+                            : [...prev, mod.label]
+                        )
+                      }
+                      aria-pressed={checked}
+                      className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs border transition-colors cursor-pointer ${
+                        checked
+                          ? 'bg-emerald-600 border-emerald-400 text-white font-bold shadow-sm'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-600 hover:text-slate-200'
                       }`}
                     >
-                      <img
-                        src={opt.url}
-                        alt={opt.label}
-                        referrerPolicy="no-referrer"
-                        className="w-6 h-5 rounded object-cover"
-                      />
-                      <span>{opt.label}</span>
+                      <span
+                        className={`inline-flex items-center justify-center w-4 h-4 rounded border shrink-0 ${
+                          checked
+                            ? 'bg-white border-white text-emerald-700'
+                            : 'bg-slate-900 border-slate-600 text-transparent'
+                        }`}
+                      >
+                        {checked && <Check className="w-3 h-3 stroke-[3]" />}
+                      </span>
+                      <span>{mod.label}</span>
                     </button>
                   );
                 })}
               </div>
+
+              {/* Quick Add Custom Sub-Product or Import Existing Menu Dish as Sub-Product */}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <input
+                  type="text"
+                  value={quickSubProductLabel}
+                  onChange={(e) => setQuickSubProductLabel(e.target.value)}
+                  placeholder="新增副產品（例：加購冰紅茶、加卡啦雞）"
+                  className="flex-1 min-w-[160px] bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  value={quickSubProductExtra}
+                  onChange={(e) => setQuickSubProductExtra(e.target.value)}
+                  placeholder="加價$"
+                  className="w-20 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono tabular-nums text-slate-100 focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const label = ensureSubProductOption(
+                      quickSubProductLabel,
+                      Number(quickSubProductExtra) || 0
+                    );
+                    if (label) {
+                      setEditDishAllowedModifiers((prev) =>
+                        prev.includes(label) ? prev : [...prev, label]
+                      );
+                      setQuickSubProductLabel('');
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer whitespace-nowrap"
+                >
+                  ＋ 新增並打 ✓
+                </button>
+                <select
+                  value=""
+                  onChange={(e) => {
+                    const targetDish = menuItems.find((m) => m.id === e.target.value);
+                    if (!targetDish) return;
+                    const label = ensureSubProductOption(
+                      `加購${targetDish.name}`,
+                      targetDish.price
+                    );
+                    if (label) {
+                      setEditDishAllowedModifiers((prev) =>
+                        prev.includes(label) ? prev : [...prev, label]
+                      );
+                    }
+                  }}
+                  aria-label="帶入店內品項作為副產品選項"
+                  className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+                >
+                  <option value="">＋ 帶入店內品項當副產品...</option>
+                  {menuItems
+                    .filter((m) => m.id !== editingDishId)
+                    .map((m) => (
+                      <option key={`import-sub-${m.id}`} value={m.id}>
+                        {m.category}｜{m.name} (+${m.price})
+                      </option>
+                    ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-slate-800">
+              <FreeImageSearchPicker
+                value={editDishImageUrl}
+                onChange={setEditDishImageUrl}
+                defaultQuery={editDishName || editDishCategory}
+                onUploadFile={handleUploadEditDishPhoto}
+              />
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
@@ -2653,6 +3007,383 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
           </form>
         </div>
       )}
+
+      {/* Dish Sub-Products & Quick Modifiers Popup (Appears on click, auto-hides on confirm) */}
+      {pendingDishForModifiers && (() => {
+        const dish = menuItemById.get(pendingDishForModifiers.id) ?? pendingDishForModifiers;
+        const dishPhoto = fallbackPhotoIds[dish.id]
+          ? getDefaultBreakfastDishImage(dish)
+          : resolveBreakfastDishImage(dish);
+        const currentDishAllowedList = getEffectiveDishSubProducts(dish);
+        const visibleModifiers = allModifiers.filter((m) =>
+          currentDishAllowedList.includes(m.label)
+        );
+        const selectedExtra = selectedModifiers.reduce((sum, label) => {
+          const found = allModifiers.find((m) => m.label === label);
+          return sum + (found ? found.extra : 0);
+        }, 0);
+        const unitTotal = dish.price + selectedExtra;
+        const lineSubtotal = unitTotal * pendingDishQty;
+
+        const handleToggleDishAllowedModifierInPopup = (label: string) => {
+          if (!onUpdateMenuItem) return;
+          const exists = currentDishAllowedList.includes(label);
+          const nextAllowed = exists
+            ? currentDishAllowedList.filter((l) => l !== label)
+            : [...currentDishAllowedList, label];
+          onUpdateMenuItem(dish.id, { allowedModifiers: nextAllowed });
+          if (exists) {
+            setSelectedModifiers((prev) => prev.filter((l) => l !== label));
+          }
+        };
+
+        const handleSetAllDishSubProducts = (nextAllowed: string[]) => {
+          if (!onUpdateMenuItem) return;
+          onUpdateMenuItem(dish.id, { allowedModifiers: nextAllowed });
+          setSelectedModifiers((prev) => prev.filter((l) => nextAllowed.includes(l)));
+        };
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="副產品與客製加選"
+            className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) handleCloseDishModifiers();
+            }}
+          >
+            <div className="w-full sm:max-w-lg bg-slate-900 border-t sm:border border-slate-700 rounded-t-2xl sm:rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]">
+              {/* Scrollable Body: Large 4:3 Product Photo + Dish Info + Sub-Products/Modifiers + Quantity */}
+              <div className="overflow-y-auto bf-scroll-y flex-1">
+                {/* Enlarged Full-Width 4:3 Product Photo */}
+                <div className="relative w-full aspect-[4/3] bg-slate-950 overflow-hidden">
+                  <img
+                    src={dishPhoto}
+                    alt={dish.name}
+                    referrerPolicy="no-referrer"
+                    onError={() => {
+                      if (!fallbackPhotoIds[dish.id]) {
+                        setFallbackPhotoIds((prev) => ({ ...prev, [dish.id]: true }));
+                      }
+                    }}
+                    className="w-full h-full block object-cover"
+                  />
+                  <div className="bf-photo-scrim absolute inset-x-0 bottom-0 h-20 pointer-events-none" />
+                  <button
+                    type="button"
+                    onClick={handleCloseDishModifiers}
+                    aria-label="關閉客製加料選單"
+                    className="absolute top-3 right-3 z-10 w-8 h-8 rounded-full bg-slate-950/75 hover:bg-slate-900 border border-white/20 text-white flex items-center justify-center shadow-lg cursor-pointer transition-colors"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                  <div className="bf-photo-overlay absolute inset-x-4 bottom-3 flex items-end justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-medium text-slate-200/90 drop-shadow">
+                        {dish.category} · {dish.station === 'DRINK' ? '飲品吧' : '煎台'}
+                      </div>
+                      <h3 className="text-lg sm:text-xl font-bold text-white leading-tight drop-shadow truncate">
+                        {dish.name}
+                      </h3>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="text-lg font-bold font-mono tabular-nums text-emerald-300 drop-shadow">
+                        NT$ {dish.price}
+                      </div>
+                      {selectedExtra > 0 && (
+                        <div className="text-[11px] font-mono tabular-nums font-semibold text-amber-300 drop-shadow">
+                          + 加選 NT$ {selectedExtra}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Sub-Products / Quick Modifiers Picker + Quantity */}
+                <div className="p-5 space-y-4 text-xs">
+                  {(editingDishModifiersInPopup || visibleModifiers.length > 0 || crudMode) && (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-slate-200">
+                          {editingDishModifiersInPopup
+                            ? '勾選此產品提供之副產品選項（打 ✓ 才顯示，未選對客戶隱藏）'
+                            : visibleModifiers.length > 0
+                              ? '副產品與客製加選（點擊選擇，選完按確認加入）'
+                              : '此產品未勾選副產品選項（營業頁面將隱藏此區塊）'}
+                        </span>
+                        <div className="flex items-center gap-3">
+                          {crudMode && onUpdateMenuItem && (
+                            <button
+                              type="button"
+                              onClick={() => setEditingDishModifiersInPopup((v) => !v)}
+                              className={`inline-flex items-center gap-1 font-semibold whitespace-nowrap cursor-pointer ${
+                                editingDishModifiersInPopup
+                                  ? 'text-emerald-400 hover:text-emerald-300'
+                                  : 'text-amber-300 hover:text-amber-200'
+                              }`}
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>
+                                {editingDishModifiersInPopup ? '預覽客戶畫面' : '設定副產品打✓'}
+                              </span>
+                            </button>
+                          )}
+                          {!editingDishModifiersInPopup && selectedModifiers.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setSelectedModifiers([])}
+                              className="text-amber-300 hover:text-amber-200 font-semibold whitespace-nowrap cursor-pointer"
+                            >
+                              清除已選 ({selectedModifiers.length})
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {editingDishModifiersInPopup ? (
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between text-[11px] text-slate-400">
+                            <span>
+                              已開放給客戶：{currentDishAllowedList.length} / {allModifiers.length} 項
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleSetAllDishSubProducts(allModifiers.map((m) => m.label))
+                                }
+                                className="text-emerald-400 hover:text-emerald-300 font-semibold cursor-pointer"
+                              >
+                                全選
+                              </button>
+                              <span className="text-slate-600">·</span>
+                              <button
+                                type="button"
+                                onClick={() => handleSetAllDishSubProducts([])}
+                                className="text-slate-400 hover:text-slate-200 font-semibold cursor-pointer"
+                              >
+                                全部隱藏
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap gap-2">
+                            {allModifiers.map((mod, idx) => {
+                              const checked = currentDishAllowedList.includes(mod.label);
+                              return (
+                                <button
+                                  key={`popup-cfg-${mod.label}-${idx}`}
+                                  type="button"
+                                  onClick={() => handleToggleDishAllowedModifierInPopup(mod.label)}
+                                  aria-pressed={checked}
+                                  className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs border transition-colors cursor-pointer ${
+                                    checked
+                                      ? 'bg-emerald-600 border-emerald-400 text-white font-bold shadow-sm'
+                                      : 'bg-slate-950 border-slate-800 text-slate-500 hover:border-slate-600 hover:text-slate-200'
+                                  }`}
+                                >
+                                  <span
+                                    className={`inline-flex items-center justify-center w-4 h-4 rounded border shrink-0 ${
+                                      checked
+                                        ? 'bg-white border-white text-emerald-700'
+                                        : 'bg-slate-900 border-slate-600 text-transparent'
+                                    }`}
+                                  >
+                                    {checked && <Check className="w-3 h-3 stroke-[3]" />}
+                                  </span>
+                                  <span>{mod.label}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          {/* Quick Add New Sub-Product or Import Existing Menu Item Directly */}
+                          <div className="pt-2 border-t border-slate-800/80 space-y-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <input
+                                type="text"
+                                value={quickSubProductLabel}
+                                onChange={(e) => setQuickSubProductLabel(e.target.value)}
+                                placeholder="新增副產品（例：加購冰紅茶、加培根）"
+                                className="flex-1 min-w-[140px] bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
+                              />
+                              <input
+                                type="number"
+                                min={0}
+                                value={quickSubProductExtra}
+                                onChange={(e) => setQuickSubProductExtra(e.target.value)}
+                                placeholder="加價$"
+                                className="w-18 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-xs font-mono tabular-nums text-slate-100 focus:outline-none focus:border-emerald-500"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const label = ensureSubProductOption(
+                                    quickSubProductLabel,
+                                    Number(quickSubProductExtra) || 0
+                                  );
+                                  if (label && onUpdateMenuItem) {
+                                    const nextAllowed = currentDishAllowedList.includes(label)
+                                      ? currentDishAllowedList
+                                      : [...currentDishAllowedList, label];
+                                    onUpdateMenuItem(dish.id, { allowedModifiers: nextAllowed });
+                                    setQuickSubProductLabel('');
+                                  }
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer whitespace-nowrap"
+                              >
+                                ＋ 新增並打 ✓
+                              </button>
+                            </div>
+                            <select
+                              value=""
+                              onChange={(e) => {
+                                const targetDish = menuItems.find((m) => m.id === e.target.value);
+                                if (!targetDish || !onUpdateMenuItem) return;
+                                const label = ensureSubProductOption(
+                                  `加購${targetDish.name}`,
+                                  targetDish.price
+                                );
+                                if (label) {
+                                  const nextAllowed = currentDishAllowedList.includes(label)
+                                    ? currentDishAllowedList
+                                    : [...currentDishAllowedList, label];
+                                  onUpdateMenuItem(dish.id, { allowedModifiers: nextAllowed });
+                                }
+                              }}
+                              aria-label="從現有菜單帶入副產品"
+                              className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-emerald-500"
+                            >
+                              <option value="">＋ 從店內現有菜單帶入副產品（加購飲品／點心）...</option>
+                              {menuItems
+                                .filter((m) => m.id !== dish.id)
+                                .map((m) => (
+                                  <option key={`popup-import-sub-${m.id}`} value={m.id}>
+                                    {m.category}｜{m.name} (+${m.price})
+                                  </option>
+                                ))}
+                            </select>
+                          </div>
+                        </div>
+                      ) : visibleModifiers.length > 0 ? (
+                        <div className="flex flex-wrap gap-2">
+                          {visibleModifiers.map((mod, idx) => {
+                            const active = selectedModifiers.includes(mod.label);
+                            return (
+                              <button
+                                key={`${mod.label}-${idx}`}
+                                type="button"
+                                onClick={() => handleToggleModifier(mod.label)}
+                                aria-pressed={active}
+                                className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs border transition-all cursor-pointer ${
+                                  active
+                                    ? 'bg-emerald-600 border-emerald-400 text-white font-bold shadow-sm shadow-emerald-950/40'
+                                    : 'bg-slate-950 border-slate-700/90 text-slate-300 hover:border-slate-500 hover:text-slate-100'
+                                }`}
+                              >
+                                {active && (
+                                  <span className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-white text-emerald-700 shrink-0">
+                                    <Check className="w-3 h-3 stroke-[3]" />
+                                  </span>
+                                )}
+                                <span className={active ? 'text-white' : undefined}>{mod.label}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                    </div>
+                  )}
+
+                  {/* Quantity Row (Shown in Customer Order View / Preview; hidden while configuring per-product sub-products) */}
+                  {!editingDishModifiersInPopup && (
+                    <div
+                      className={`${
+                        visibleModifiers.length > 0 || crudMode
+                          ? 'pt-3 border-t border-slate-800'
+                          : ''
+                      } flex items-center justify-between gap-3`}
+                    >
+                      <span className="text-slate-300 font-semibold">點餐份數</span>
+                      <div className="inline-flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setPendingDishQty((q) => Math.max(1, q - 1))}
+                          className="w-8 h-8 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 flex items-center justify-center cursor-pointer"
+                          aria-label="減少份數"
+                        >
+                          <Minus className="w-3.5 h-3.5" />
+                        </button>
+                        <span className="w-8 text-center font-mono tabular-nums text-sm font-bold text-slate-100">
+                          {pendingDishQty}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDishQty((q) => q + 1)}
+                          className="w-8 h-8 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 flex items-center justify-center cursor-pointer"
+                          aria-label="增加份數"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Footer Action: Save Sub-Product Config (Edit Mode) OR Confirm Add & Auto-Hide (Customer Order Mode) */}
+              <div className="px-5 py-4 border-t border-slate-800 bg-slate-950/70 flex items-center justify-between gap-3 shrink-0">
+                {editingDishModifiersInPopup ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setEditingDishModifiersInPopup(false)}
+                      className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                    >
+                      預覽客戶畫面
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCloseDishModifiers}
+                      className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold transition-colors cursor-pointer"
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>
+                        完成此產品副產品設定（已打 ✓ {currentDishAllowedList.length} 項）
+                      </span>
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleCloseDishModifiers}
+                      className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold cursor-pointer"
+                    >
+                      取消
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleConfirmAddDishToCart(dish, selectedModifiers, pendingDishQty)
+                      }
+                      className="flex-1 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold transition-colors cursor-pointer"
+                    >
+                      <Check className="w-4 h-4" />
+                      <span>
+                        {selectedModifiers.length > 0
+                          ? `確認加入（已選 ${selectedModifiers.length} 項）· NT$ ${lineSubtotal.toLocaleString()}`
+                          : `確認加入 · NT$ ${lineSubtotal.toLocaleString()}`}
+                      </span>
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

@@ -13,10 +13,13 @@ import {
   Calendar,
   CalendarClock,
   Check,
+  CheckCircle2,
+  Clock,
   Contact,
   FolderOpen,
   HeartPulse,
   ListTodo,
+  Lock,
   Network,
   Package,
   Scissors,
@@ -26,6 +29,8 @@ import {
   User,
   UtensilsCrossed,
 } from 'lucide-react';
+import type { BreakfastSystemApprovalStatus } from '../types/erp';
+import { erpEngine } from '../services/erpEngine';
 import {
   MEMBER_WORKSPACE_META_UPDATED_EVENT,
   setMemberProfessionRaw,
@@ -519,6 +524,34 @@ export const MemberPersonalProHome: React.FC<MemberPersonalProHomeProps> = ({
 
   const ProIcon = selectedProfession ? getProfessionIcon(selectedProfession.key) : Briefcase;
 
+  const memberRecord = erpEngine.getMemberById(memberMid);
+  const breakfastApprovalStatus: BreakfastSystemApprovalStatus =
+    memberRecord?.breakfastSystemStatus || 'NONE';
+  const breakfastStatusMeta =
+    breakfastApprovalStatus === 'APPROVED'
+      ? {
+          badge: '已核定開通',
+          badgeClass: 'text-emerald-700 bg-emerald-50 border-emerald-200',
+          cta: '進入專屬早餐店系統',
+        }
+      : breakfastApprovalStatus === 'PENDING'
+        ? {
+            badge: '總部核定中',
+            badgeClass: 'text-amber-700 bg-amber-50 border-amber-200',
+            cta: '查看早餐店核定進度',
+          }
+        : breakfastApprovalStatus === 'REJECTED'
+          ? {
+              badge: '未通過 · 可重提',
+              badgeClass: 'text-rose-700 bg-rose-50 border-rose-200',
+              cta: '重新申請核定早餐店系統',
+            }
+          : {
+              badge: '需總部核定',
+              badgeClass: 'text-slate-600 bg-slate-100 border-slate-200',
+              cta: '申請核定早餐店系統',
+            };
+
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto w-full space-y-6">
       {/* Greeting Header */}
@@ -729,8 +762,24 @@ export const MemberPersonalProHome: React.FC<MemberPersonalProHomeProps> = ({
                             isSelected ? 'text-amber-700' : 'text-slate-500'
                           }`}
                         />
-                        <div className="min-w-0">
-                          <div className="text-xs font-bold truncate">{prof.title}</div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <div className="text-xs font-bold truncate">{prof.title}</div>
+                            {prof.isBreakfastApp && (
+                              <span
+                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap shrink-0 ${breakfastStatusMeta.badgeClass}`}
+                              >
+                                {breakfastApprovalStatus === 'APPROVED' ? (
+                                  <CheckCircle2 className="w-2.5 h-2.5" />
+                                ) : breakfastApprovalStatus === 'PENDING' ? (
+                                  <Clock className="w-2.5 h-2.5" />
+                                ) : (
+                                  <Lock className="w-2.5 h-2.5" />
+                                )}
+                                <span>{breakfastStatusMeta.badge}</span>
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[11px] text-slate-500 truncate mt-0.5">
                             {prof.industryTag}
                           </div>
@@ -776,8 +825,17 @@ export const MemberPersonalProHome: React.FC<MemberPersonalProHomeProps> = ({
                               {count} 筆
                             </span>
                           ) : (
-                            <span className="text-xs font-semibold text-amber-700 whitespace-nowrap">
-                              獨立入口
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold whitespace-nowrap ${breakfastStatusMeta.badgeClass}`}
+                            >
+                              {breakfastApprovalStatus === 'APPROVED' ? (
+                                <CheckCircle2 className="w-3 h-3" />
+                              ) : breakfastApprovalStatus === 'PENDING' ? (
+                                <Clock className="w-3 h-3" />
+                              ) : (
+                                <Lock className="w-3 h-3" />
+                              )}
+                              <span>{breakfastStatusMeta.badge}</span>
                             </span>
                           )}
                           <ArrowRight className="w-4 h-4 text-slate-400" />
@@ -798,7 +856,9 @@ export const MemberPersonalProHome: React.FC<MemberPersonalProHomeProps> = ({
             >
               <span>
                 {selectedProfession
-                  ? `進入${selectedProfession.shortName}`
+                  ? selectedProfession.isBreakfastApp
+                    ? breakfastStatusMeta.cta
+                    : `進入${selectedProfession.shortName}`
                   : '立即挑選我的專業系統'}
               </span>
               <ArrowRight className="w-4 h-4" />

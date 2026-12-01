@@ -43,6 +43,7 @@ import {
   GasHydrationStatusRemote,
   apiDownloadHqGasCode,
   apiDownloadHqProjectZip,
+  apiFetchHqGasCode,
   apiGetHqGasBridge,
   apiSaveAndTestHqGasBridge,
 } from '../services/confidentialApiClient';
@@ -166,6 +167,8 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
   const [hydrationFeedback, setHydrationFeedback] = useState<GasHydrationStatusRemote | null>(null);
   const [zipDownloading, setZipDownloading] = useState<boolean>(false);
   const [gsDownloading, setGsDownloading] = useState<boolean>(false);
+  const [gsCopying, setGsCopying] = useState<boolean>(false);
+  const [gsCopied, setGsCopied] = useState<boolean>(false);
   const [zipFeedback, setZipFeedback] = useState<{
     ok: boolean;
     message: string;
@@ -440,6 +443,56 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
       message:
         '已下載最新版 Code.gs（v3.0 正式上線潔淨版 · 含 HD 高畫質照片與 10 大模組同步）！請貼入 Google Apps Script 並建立新版本部署。',
     });
+  };
+
+  const handleCopyGasCode = async () => {
+    if (!isHqStaff || gsCopying) return;
+    setGsCopying(true);
+    setZipFeedback(null);
+    try {
+      const res = await apiFetchHqGasCode();
+      const text = res.code || '';
+      if (!text) {
+        setZipFeedback({ ok: false, message: '無法讀取最新版 Code.gs 內容。' });
+        setGsCopying(false);
+        return;
+      }
+      let copiedOk = false;
+      try {
+        await navigator.clipboard.writeText(text);
+        copiedOk = true;
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        copiedOk = document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setGsCopying(false);
+      if (copiedOk) {
+        setGsCopied(true);
+        setTimeout(() => setGsCopied(false), 2400);
+        setZipFeedback({
+          ok: true,
+          message: `已一鍵複製最新版 Code.gs（共 ${text.split('\n').length} 行）！可直接至 Google Apps Script 編輯器全選貼上並部署新版本。`,
+        });
+      } else {
+        setZipFeedback({
+          ok: false,
+          message: '瀏覽器限制剪貼簿存取，請改點擊「下載最新版 Code.gs (↓ .gs)」。',
+        });
+      }
+    } catch (err: any) {
+      setGsCopying(false);
+      setZipFeedback({
+        ok: false,
+        message: err?.message || '無法取得最新版 Code.gs，請確認已登入總部帳號。',
+      });
+    }
   };
 
   const handleSaveAndPingGasBridge = async (options: { testPing?: boolean; hydrateNow?: boolean }) => {
@@ -809,7 +862,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                       <button
                         type="button"
                         onClick={handleDownloadProjectZip}
-                        disabled={zipDownloading || gsDownloading}
+                        disabled={zipDownloading || gsDownloading || gsCopying}
                         className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs cursor-pointer transition-colors shadow-lg shrink-0 disabled:opacity-60"
                       >
                         <Download className={`w-4 h-4 ${zipDownloading ? 'animate-bounce' : ''}`} />
@@ -820,11 +873,30 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                       <button
                         type="button"
                         onClick={handleDownloadGasCode}
-                        disabled={gsDownloading || zipDownloading}
+                        disabled={gsDownloading || zipDownloading || gsCopying}
                         className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer transition-colors shadow-lg shrink-0 disabled:opacity-60"
                       >
                         <Code2 className={`w-4 h-4 ${gsDownloading ? 'animate-bounce' : ''}`} />
                         <span>{gsDownloading ? '正在下載 .gs...' : '下載最新版 Code.gs (↓ .gs)'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleCopyGasCode}
+                        disabled={gsCopying || zipDownloading || gsDownloading}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs cursor-pointer transition-colors shadow-lg shrink-0 disabled:opacity-60"
+                      >
+                        {gsCopied ? (
+                          <Check className="w-4 h-4 text-emerald-200" />
+                        ) : (
+                          <Copy className="w-4 h-4" />
+                        )}
+                        <span>
+                          {gsCopying
+                            ? '正在載入 .gs...'
+                            : gsCopied
+                              ? '已複製最新 Code.gs'
+                              : '複製最新版 Code.gs'}
+                        </span>
                       </button>
                     </div>
                   ) : (

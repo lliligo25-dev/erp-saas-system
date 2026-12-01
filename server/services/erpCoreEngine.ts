@@ -29,9 +29,51 @@ import type {
   HqStaffAccount,
   BookingProfile,
   BookingServiceItem,
-  BookingAppointment
+  BookingAppointment,
+  BreakfastPlanCode,
+  BreakfastPaymentMethod,
 } from '../../src/types/erp.ts';
 import { initNewMemberDefaultPacks } from '../../src/services/memberFiveStarConfig.ts';
+
+const BREAKFAST_PLAN_SPECS: Record<
+  BreakfastPlanCode,
+  { amountNtd: number; days: number; label: string }
+> = {
+  MONTHLY_500: {
+    amountNtd: 500,
+    days: 30,
+    label: '標準月租 500 元方案（30 天 · 1×5 閉環分紅）',
+  },
+  SETUP_PLUS_MONTHLY: {
+    amountNtd: 2000,
+    days: 30,
+    label: '專人代打菜單＋首月月租（NT$ 2,000）',
+  },
+  ANNUAL_6000: {
+    amountNtd: 6000,
+    days: 365,
+    label: '年繳 12 期旗艦方案（NT$ 6,000 · 贈桌貼立牌）',
+  },
+};
+
+const BREAKFAST_PAYMENT_METHODS: ReadonlySet<BreakfastPaymentMethod> = new Set([
+  'BANK_TRANSFER',
+  'LINE_PAY',
+  'CASH_AT_STORE',
+  'ONLINE_LEDGER',
+]);
+
+function normalizeBreakfastPlanCode(raw: unknown): BreakfastPlanCode {
+  const s = String(raw || '').trim().toUpperCase();
+  if (s === 'SETUP_PLUS_MONTHLY' || s === 'ANNUAL_6000') return s;
+  return 'MONTHLY_500';
+}
+
+function normalizeBreakfastPaymentMethod(raw: unknown): BreakfastPaymentMethod {
+  const s = String(raw || '').trim().toUpperCase() as BreakfastPaymentMethod;
+  if (BREAKFAST_PAYMENT_METHODS.has(s)) return s;
+  return 'BANK_TRANSFER';
+}
 
 const SERVER_DATA_DIR = path.resolve(process.cwd(), '.erp-server-data');
 const SERVER_STATE_FILE = path.join(SERVER_DATA_DIR, 'erp-state.json');
@@ -3284,6 +3326,14 @@ export class ERPEngine {
                 address: undefined,
                 cloudFolderUrl: undefined,
                 cloudSpreadsheetUrl: undefined,
+                breakfastApprovalNote: undefined,
+                breakfastPaymentRef: undefined,
+                breakfastOrderId: undefined,
+                breakfastPlanCode: undefined,
+                breakfastPlanAmountNtd: undefined,
+                breakfastPaymentMethod: undefined,
+                breakfastExpiresAt: undefined,
+                breakfastRenewalPending: undefined,
               },
             ]);
           }
@@ -4334,6 +4384,42 @@ export class ERPEngine {
     }
     if (rawUpdates.address !== undefined) next.address = cleanStr(rawUpdates.address, 150);
 
+    if (rawUpdates.breakfastSystemStatus !== undefined) {
+      const rawStatus = String(rawUpdates.breakfastSystemStatus || '').trim().toUpperCase();
+      if (rawStatus === 'NONE' || rawStatus === 'PENDING' || rawStatus === 'APPROVED' || rawStatus === 'REJECTED') {
+        if (rawStatus !== (existing.breakfastSystemStatus || 'NONE')) {
+          const statusLabelMap: Record<string, string> = {
+            NONE: '未核定',
+            PENDING: '待核定',
+            APPROVED: '已核定開通',
+            REJECTED: '未通過',
+          };
+          changes.push(`早餐店系統: ${statusLabelMap[existing.breakfastSystemStatus || 'NONE']} → ${statusLabelMap[rawStatus]}`);
+          next.breakfastSystemStatus = rawStatus;
+          if (rawStatus === 'APPROVED' || rawStatus === 'REJECTED') {
+            next.breakfastApprovedAt = new Date().toISOString();
+            next.breakfastApprovedBy = `${operator.userId} ${operator.displayName}`;
+          }
+        }
+      }
+    }
+
+    if (rawUpdates.breakfastShopName !== undefined) {
+      const shopName = cleanStr(rawUpdates.breakfastShopName, 60);
+      if (shopName !== (existing.breakfastShopName || '')) {
+        changes.push(`早餐店名稱: ${existing.breakfastShopName || '空'} → ${shopName || '空'}`);
+        next.breakfastShopName = shopName || undefined;
+      }
+    }
+
+    if (rawUpdates.breakfastApprovalNote !== undefined) {
+      const note = cleanStr(rawUpdates.breakfastApprovalNote, 200);
+      if (note !== (existing.breakfastApprovalNote || '')) {
+        changes.push(`早餐店核定備註已更新`);
+        next.breakfastApprovalNote = note || undefined;
+      }
+    }
+
     this.members.set(mid, next);
 
     // 同步更新通訊主檔對應姓名與手機（若存在）
@@ -4355,6 +4441,189 @@ export class ERPEngine {
       targetType: 'MEMBER',
       targetId: mid,
       summary: changes.length > 0 ? changes.join('；') : '更新聯絡欄位',
+    });
+
+    this.saveState();
+    return { member: next, auditEntry };
+  }
+
+  public memberApplyBreakfastSystem(
+    rawMid: string,
+    payload: {
+      shopName?: unknown;
+      planCode?: unknown;
+      paymentMethod?: unknown;
+      paymentRef?: unknown;
+      note?: unknown;
+      isRenewal?: unknown;
+    }
+  ) {
+    const mid = String(rawMid || '').trim().toUpperCase();
+    const existing = this.members.get(mid);
+    if (!existing) {
+      throw new Error(`找不到會員編號 ${mid}`);
+    }
+
+    const cleanStr = (v: unknown, maxLen: number): string =>
+      typeof v === 'string' ? v.replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, maxLen) : '';
+
+    const shopName = cleanStr(payload.shopName, 60);
+    const note = cleanStr(payload.note, 200);
+    const paymentRef = cleanStr(payload.paymentRef, 40);
+    const planCode = normalizeBreakfastPlanCode(payload.planCode);
+    const planSpec = BREAKFAST_PLAN_SPECS[planCode];
+    const paymentMethod = normalizeBreakfastPaymentMethod(payload.paymentMethod);
+    const isRenewal = Boolean(payload.isRenewal);
+    const nowIso = new Date().toISOString();
+    const dateStamp = nowIso.slice(0, 10).replace(/-/g, '');
+    const suffix = Math.floor(1000 + Math.random() * 9000);
+    const orderId = `BF-${dateStamp}-${suffix}`;
+
+    // Already approved: keep APPROVED access intact; if submitting renewal payment, mark renewalPending for HQ confirmation
+    if (existing.breakfastSystemStatus === 'APPROVED') {
+      if (!isRenewal) {
+        return { member: existing, alreadyApproved: true, renewalSubmitted: false };
+      }
+      const next: Member = {
+        ...existing,
+        breakfastShopName: shopName || existing.breakfastShopName || `${existing.name}早餐店`,
+        breakfastPlanCode: planCode,
+        breakfastPlanAmountNtd: planSpec.amountNtd,
+        breakfastPaymentMethod: paymentMethod,
+        breakfastPaymentRef: paymentRef || undefined,
+        breakfastOrderId: orderId,
+        breakfastRenewalPending: true,
+        breakfastAppliedAt: nowIso,
+        breakfastApprovalNote: note || existing.breakfastApprovalNote || undefined,
+      };
+      this.members.set(mid, next);
+      this.saveState();
+      return { member: next, alreadyApproved: true, renewalSubmitted: true };
+    }
+
+    const next: Member = {
+      ...existing,
+      breakfastSystemStatus: 'PENDING',
+      breakfastShopName: shopName || existing.breakfastShopName || `${existing.name}早餐店`,
+      breakfastPlanCode: planCode,
+      breakfastPlanAmountNtd: planSpec.amountNtd,
+      breakfastPaymentMethod: paymentMethod,
+      breakfastPaymentRef: paymentRef || existing.breakfastPaymentRef || undefined,
+      breakfastOrderId: orderId,
+      breakfastRenewalPending: false,
+      breakfastAppliedAt: nowIso,
+      breakfastApprovalNote: note || existing.breakfastApprovalNote || undefined,
+    };
+
+    this.members.set(mid, next);
+    this.saveState();
+    return { member: next, alreadyApproved: false, renewalSubmitted: false };
+  }
+
+  public hqSetMemberBreakfastApproval(
+    rawMid: string,
+    payload: {
+      status?: unknown;
+      shopName?: unknown;
+      planCode?: unknown;
+      paymentRef?: unknown;
+      note?: unknown;
+    },
+    operator: { userId: string; displayName: string }
+  ) {
+    const mid = String(rawMid || '').trim().toUpperCase();
+    const existing = this.members.get(mid);
+    if (!existing) {
+      throw new Error(`找不到會員編號 ${mid}`);
+    }
+
+    const rawStatus = String(payload.status || '').trim().toUpperCase();
+    if (rawStatus !== 'NONE' && rawStatus !== 'PENDING' && rawStatus !== 'APPROVED' && rawStatus !== 'REJECTED') {
+      throw new Error('無效的核定狀態（僅支援 NONE / PENDING / APPROVED / REJECTED）');
+    }
+
+    const cleanStr = (v: unknown, maxLen: number): string =>
+      typeof v === 'string' ? v.replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, maxLen) : '';
+
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const nextShopName =
+      payload.shopName !== undefined
+        ? cleanStr(payload.shopName, 60) || undefined
+        : existing.breakfastShopName;
+    const nextNote =
+      payload.note !== undefined
+        ? cleanStr(payload.note, 200) || undefined
+        : existing.breakfastApprovalNote;
+    const nextPaymentRef =
+      payload.paymentRef !== undefined
+        ? cleanStr(payload.paymentRef, 40) || undefined
+        : existing.breakfastPaymentRef;
+
+    const resolvedPlanCode: BreakfastPlanCode =
+      payload.planCode !== undefined
+        ? normalizeBreakfastPlanCode(payload.planCode)
+        : existing.breakfastPlanCode || 'MONTHLY_500';
+    const planSpec = BREAKFAST_PLAN_SPECS[resolvedPlanCode];
+
+    let nextExpiresAt = existing.breakfastExpiresAt;
+    if (rawStatus === 'APPROVED') {
+      const existingExpMs = existing.breakfastExpiresAt
+        ? new Date(existing.breakfastExpiresAt).getTime()
+        : 0;
+      const shouldExtend =
+        existing.breakfastSystemStatus !== 'APPROVED' ||
+        Boolean(existing.breakfastRenewalPending) ||
+        !existingExpMs ||
+        existingExpMs <= nowMs;
+      if (shouldExtend) {
+        const baseMs = existingExpMs > nowMs ? existingExpMs : nowMs;
+        nextExpiresAt = new Date(baseMs + planSpec.days * 86_400_000).toISOString();
+      }
+    } else if (rawStatus === 'NONE') {
+      nextExpiresAt = undefined;
+    }
+
+    const wasRenewalConfirm =
+      rawStatus === 'APPROVED' &&
+      existing.breakfastSystemStatus === 'APPROVED' &&
+      Boolean(existing.breakfastRenewalPending);
+
+    const next: Member = {
+      ...existing,
+      breakfastSystemStatus: rawStatus,
+      breakfastShopName: nextShopName,
+      breakfastPlanCode: rawStatus === 'NONE' ? existing.breakfastPlanCode : resolvedPlanCode,
+      breakfastPlanAmountNtd:
+        rawStatus === 'NONE' ? existing.breakfastPlanAmountNtd : planSpec.amountNtd,
+      breakfastPaymentRef: nextPaymentRef,
+      breakfastExpiresAt: nextExpiresAt,
+      breakfastRenewalPending: false,
+      breakfastApprovalNote: nextNote,
+      breakfastApprovedAt: rawStatus === 'NONE' ? undefined : nowIso,
+      breakfastApprovedBy:
+        rawStatus === 'NONE' ? undefined : `${operator.userId} ${operator.displayName}`,
+    };
+
+    this.members.set(mid, next);
+
+    const statusText = wasRenewalConfirm
+      ? `確認早餐店系統續約收款 (+${planSpec.days} 天 · NT$ ${planSpec.amountNtd.toLocaleString()})`
+      : rawStatus === 'APPROVED'
+        ? `核定開通早餐店系統（NT$ ${planSpec.amountNtd.toLocaleString()} · +${planSpec.days} 天）`
+        : rawStatus === 'REJECTED'
+          ? '退回早餐店系統申請'
+          : rawStatus === 'PENDING'
+            ? '改為待核定審核'
+            : '撤銷早餐店系統核定';
+
+    const auditEntry = this.recordHqAudit({
+      operatorId: operator.userId,
+      operatorName: operator.displayName,
+      action: 'UPDATE_MEMBER',
+      targetType: 'MEMBER',
+      targetId: mid,
+      summary: `${statusText}${next.breakfastShopName ? `（${next.breakfastShopName}）` : ''}${next.breakfastPaymentRef ? ` · 對帳碼:${next.breakfastPaymentRef}` : ''}${next.breakfastApprovalNote ? ` · ${next.breakfastApprovalNote}` : ''}`,
     });
 
     this.saveState();

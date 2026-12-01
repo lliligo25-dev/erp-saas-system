@@ -61,6 +61,7 @@ import {
   Lock,
   AlertTriangle,
 } from 'lucide-react';
+import { BreakfastPlanOrderCard } from './BreakfastPlanOrderCard';
 
 interface SoftwareOrderSystemViewProps {
   memberMid: string;
@@ -69,6 +70,7 @@ interface SoftwareOrderSystemViewProps {
   onOpenModule?: (moduleKey: string) => void;
   onOrderCompleted?: () => void;
   onInspectBinaryNode?: (nodeId: string) => void;
+  onOpenBreakfastSystem?: () => void;
 }
 
 function getModuleIcon(key: string) {
@@ -120,6 +122,7 @@ export const SoftwareOrderSystemView: React.FC<SoftwareOrderSystemViewProps> = (
   onOpenModule,
   onOrderCompleted,
   onInspectBinaryNode,
+  onOpenBreakfastSystem,
 }) => {
   const [selectedHqMid, setSelectedHqMid] = useState<string>(memberMid);
   const effectiveMid = isHqAdminView ? selectedHqMid : memberMid;
@@ -1102,6 +1105,20 @@ export const SoftwareOrderSystemView: React.FC<SoftwareOrderSystemViewProps> = (
           </div>
         </div>
       </div>
+
+      {/* Featured Section: 專屬早餐店 POS 智慧系統 (月租 500 元 / 1×5 分紅 · 購買與續約專區) */}
+      <BreakfastPlanOrderCard
+        memberMid={effectiveMid}
+        memberName={member?.name || effectiveMid}
+        theme={theme}
+        mode="order-center"
+        isHqAdminView={isHqAdminView}
+        onStatusSynced={() => {
+          forceRefresh();
+          onOrderCompleted?.();
+        }}
+        onOpenBreakfastSystem={onOpenBreakfastSystem}
+      />
 
       {/* Section 1: AI 軟體完整雙軌模組架構 (個人預約系統 BOOKING_M/T + 代辦事項系統 TODO_M/T + 8 大產業雙軌模組) */}
       <section className="space-y-4">
