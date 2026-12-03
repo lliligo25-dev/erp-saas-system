@@ -230,7 +230,7 @@ export const GasCodeAndApiView: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'Code.gs';
+    link.download = 'Code-v3.2.gs';
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -247,7 +247,7 @@ export const GasCodeAndApiView: React.FC = () => {
     }
     setZipStatusMsg({
       ok: true,
-      text: `已下載最新版完整專案壓縮檔 (erp-saas-system.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，已內含最新 Code.gs)！`,
+      text: `已下載最新版完整專案壓縮檔 (erp-saas-system-v3.2.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，已內含最新 Code.gs v3.2)！`,
     });
   };
 

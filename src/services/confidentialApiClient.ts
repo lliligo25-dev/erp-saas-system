@@ -157,10 +157,11 @@ export async function apiFetchHqGasCode(): Promise<{
   code: string;
   schemaDocs: SheetSchemaDoc[];
 }> {
-  const res = await fetch('/api/hq/gas-code', {
+  const res = await fetch(`/api/hq/gas-code?t=${Date.now()}`, {
     method: 'GET',
     headers: buildAuthHeaders(),
     credentials: 'include',
+    cache: 'no-store',
   });
   if (!res.ok) {
     throw new Error('未授權或僅總部人員可存取此程式碼機密介面');
@@ -336,10 +337,11 @@ export async function apiDownloadHqProjectZip(): Promise<{
   error?: string;
 }> {
   try {
-    const res = await fetch('/api/hq/download-project-zip', {
+    const res = await fetch(`/api/hq/download-project-zip?t=${Date.now()}`, {
       method: 'GET',
       headers: buildAuthHeaders(),
       credentials: 'include',
+      cache: 'no-store',
     });
     if (!res.ok) {
       let msg = '僅限總部授權人員下載整包專案原始碼';
@@ -357,7 +359,7 @@ export async function apiDownloadHqProjectZip(): Promise<{
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'erp-saas-system.zip';
+    a.download = 'erp-saas-system-v3.2.zip';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -374,10 +376,11 @@ export async function apiDownloadHqGasCode(): Promise<{
   error?: string;
 }> {
   try {
-    const res = await fetch('/api/hq/download-gas-code', {
+    const res = await fetch(`/api/hq/download-gas-code?t=${Date.now()}`, {
       method: 'GET',
       headers: buildAuthHeaders(),
       credentials: 'include',
+      cache: 'no-store',
     });
     if (!res.ok) {
       let msg = '僅限總部授權人員下載最新版 Code.gs';
@@ -393,7 +396,7 @@ export async function apiDownloadHqGasCode(): Promise<{
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'Code.gs';
+    a.download = 'Code-v3.2.gs';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -410,10 +413,11 @@ export async function apiDownloadStandaloneBreakfastPosZip(): Promise<{
   error?: string;
 }> {
   try {
-    const res = await fetch('/api/hq/download-breakfast-pos-zip', {
+    const res = await fetch(`/api/hq/download-breakfast-pos-zip?t=${Date.now()}`, {
       method: 'GET',
       headers: buildAuthHeaders(),
       credentials: 'include',
+      cache: 'no-store',
     });
     if (!res.ok) {
       let msg = '請先以總部管理員身分登入，再下載獨立早餐店 POS 客製樣本 (.zip)';

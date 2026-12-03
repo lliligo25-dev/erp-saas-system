@@ -424,7 +424,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     }
     setZipFeedback({
       ok: true,
-      message: `已下載最新版完整專案壓縮檔 (erp-saas-system.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，已內含最新版 Code.gs v3.2 防照片遺失強化版與所有最新 4:3 圖卡資源)！解壓縮後即可透過 GitHub Desktop 上傳至 Private 倉庫並部署到 Render。`,
+      message: `已下載最新版完整專案壓縮檔 (erp-saas-system-v3.2.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，已內含最新版 Code.gs v3.2 防照片遺失強化版與所有最新 4:3 圖卡資源)！解壓縮後即可透過 GitHub Desktop 上傳至 Private 倉庫並部署到 Render。`,
     });
   };
 
@@ -463,7 +463,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     setZipFeedback({
       ok: true,
       message:
-        '已下載最新版 Code.gs（v3.2 防照片遺失強化版 · 含活動/通訊錄照片雙重備援、跨裝置同步與 10 大模組同步）！請貼入 Google Apps Script 並建立新版本部署。',
+        '已下載最新版 Code-v3.2.gs（v3.2 防照片遺失強化版 · 已通過全文語法檢驗，含活動/通訊錄照片雙重備援與跨裝置同步）！請貼入 Google Apps Script 並建立新版本部署。',
     });
   };
 
@@ -904,7 +904,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                       >
                         <Download className={`w-4 h-4 ${zipDownloading ? 'animate-bounce' : ''}`} />
                         <span>
-                          {zipDownloading ? '正在打包壓縮...' : '下載最新版專案 (↓ .zip，內含 Code.gs)'}
+                          {zipDownloading ? '正在打包壓縮...' : '下載最新版專案 v3.2 (↓ .zip，內含 Code.gs)'}
                         </span>
                       </button>
                       <button
@@ -914,7 +914,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                         className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer transition-colors shadow-lg shrink-0 disabled:opacity-60"
                       >
                         <Code2 className={`w-4 h-4 ${gsDownloading ? 'animate-bounce' : ''}`} />
-                        <span>{gsDownloading ? '正在下載 .gs...' : '下載最新版 Code.gs (↓ .gs)'}</span>
+                        <span>{gsDownloading ? '正在下載 .gs...' : '下載最新版 Code-v3.2.gs (↓ .gs)'}</span>
                       </button>
                       <button
                         type="button"

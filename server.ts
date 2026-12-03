@@ -701,9 +701,14 @@ async function startServer() {
 
   // 4. HQ-Only Trade Secret Endpoint: Apps Script Source Code & Schema Docs
   app.get('/api/hq/gas-code', requireHqRole, (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.setHeader('X-Export-Version', 'v3.2');
     res.json({
       code: GOOGLE_APPS_SCRIPT_CODE,
       schemaDocs: GOOGLE_SHEETS_SCHEMA_DOCS,
+      version: 'v3.2',
     });
   });
 
@@ -713,8 +718,12 @@ async function startServer() {
       const { buffer, fileCount } = buildProjectSourceZip(process.cwd(), [
         { relPath: 'Code.gs', content: GOOGLE_APPS_SCRIPT_CODE },
       ]);
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', 'attachment; filename="erp-saas-system.zip"');
+      res.setHeader('Content-Disposition', 'attachment; filename="erp-saas-system-v3.2.zip"');
+      res.setHeader('X-Export-Version', 'v3.2');
       res.setHeader('X-Exported-File-Count', String(fileCount));
       res.setHeader('Content-Length', String(buffer.length));
       res.send(buffer);
@@ -727,8 +736,12 @@ async function startServer() {
   app.get('/api/hq/download-gas-code', requireHqRole, (_req, res) => {
     try {
       const buf = Buffer.from(GOOGLE_APPS_SCRIPT_CODE, 'utf8');
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="Code.gs"');
+      res.setHeader('Content-Disposition', 'attachment; filename="Code-v3.2.gs"');
+      res.setHeader('X-Export-Version', 'v3.2');
       res.setHeader('Content-Length', String(buf.length));
       res.send(buf);
     } catch (err: any) {
@@ -740,6 +753,9 @@ async function startServer() {
   app.get('/api/hq/download-breakfast-pos-zip', requireHqRole, (_req, res) => {
     try {
       const { buffer, fileCount } = buildStandaloneBreakfastPosZip(process.cwd());
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader(
         'Content-Disposition',
