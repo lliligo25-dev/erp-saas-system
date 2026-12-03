@@ -4,12 +4,14 @@
  */
 
 import React from 'react';
-import { ArrowLeft, UtensilsCrossed } from 'lucide-react';
+import { ArrowLeft, ArrowRight, UtensilsCrossed } from 'lucide-react';
 import { BreakfastPlanOrderCard } from './BreakfastPlanOrderCard';
 
 interface BreakfastMemberApprovalGateProps {
   memberMid: string;
   memberName: string;
+  canReturnToPos?: boolean;
+  onReturnToPos?: () => void;
   onApprovedUnlocked: () => void;
   onExitToMain: () => void;
 }
@@ -17,6 +19,8 @@ interface BreakfastMemberApprovalGateProps {
 export const BreakfastMemberApprovalGate: React.FC<BreakfastMemberApprovalGateProps> = ({
   memberMid,
   memberName,
+  canReturnToPos = false,
+  onReturnToPos,
   onApprovedUnlocked,
   onExitToMain,
 }) => {
@@ -32,14 +36,14 @@ export const BreakfastMemberApprovalGate: React.FC<BreakfastMemberApprovalGatePr
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <h1 className="text-base sm:text-lg font-bold text-slate-100">
-                  專屬早餐店系統 · 月租 500 元訂購與核定開通
+                  專屬早餐店系統 · 免費體驗 30 天 / 月租 500 元訂購
                 </h1>
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-950 border border-slate-700 text-[11px] font-mono text-slate-300">
                   {memberMid} · {memberName}
                 </span>
               </div>
               <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                請選擇月租 500 元、代打菜單或年繳方案並填寫付款對帳資訊送單，總部核定後即刻解鎖完整早餐店 POS 點餐、廚房出餐與進銷存系統。
+                每位會員皆可免審核一鍵免費體驗 30 天完整早餐店 POS 範本（到期自動切回付費方案，菜單資料完整保留），或直接選購月租 500 元、代打菜單與年繳方案。
               </p>
             </div>
           </div>
@@ -55,16 +59,28 @@ export const BreakfastMemberApprovalGate: React.FC<BreakfastMemberApprovalGatePr
           />
 
           <div className="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-3">
-            <button
-              type="button"
-              onClick={onExitToMain}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>返回管理工作台</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onExitToMain}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 transition-colors cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>返回管理工作台</span>
+              </button>
+              {canReturnToPos && onReturnToPos && (
+                <button
+                  type="button"
+                  onClick={onReturnToPos}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white transition-colors cursor-pointer"
+                >
+                  <span>返回繼續體驗早餐店 POS</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
             <span className="text-[11px] text-slate-500">
-              亦可於「AI 軟體訂購中心」隨時查詢訂單進度或購買月租 500 元續約
+              亦可於「AI 軟體訂購中心」隨時查詢效期或升級月租 500 元方案
             </span>
           </div>
         </div>

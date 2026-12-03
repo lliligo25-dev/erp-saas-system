@@ -11,6 +11,7 @@ import type {
   Member,
   UserRole,
 } from '../types/erp';
+import type { BreakfastPosMasterSnapshot } from './breakfastPosEngine';
 
 export interface ScopedBootstrapPayload {
   role: UserRole;
@@ -403,6 +404,79 @@ export async function apiDownloadHqGasCode(): Promise<{
   }
 }
 
+export async function apiDownloadStandaloneBreakfastPosZip(): Promise<{
+  ok: boolean;
+  fileCount?: number;
+  error?: string;
+}> {
+  try {
+    const res = await fetch('/api/hq/download-breakfast-pos-zip', {
+      method: 'GET',
+      headers: buildAuthHeaders(),
+      credentials: 'include',
+    });
+    if (!res.ok) {
+      let msg = '請先以總部管理員身分登入，再下載獨立早餐店 POS 客製樣本 (.zip)';
+      try {
+        const data = await res.json();
+        if (data?.error) msg = data.error;
+      } catch {
+        // ignore json parse failure
+      }
+      return { ok: false, error: msg };
+    }
+    const fileCountHeader = res.headers.get('X-Exported-File-Count');
+    const fileCount = fileCountHeader ? Number(fileCountHeader) : undefined;
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'breakfast-pos-standalone-template.zip';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    return { ok: true, fileCount };
+  } catch {
+    return { ok: false, error: '下載獨立早餐店 POS 客製樣本失敗，請稍後再試' };
+  }
+}
+
+export async function apiPublishBreakfastPosMasterDefault(
+  snapshot: BreakfastPosMasterSnapshot
+): Promise<{
+  ok: boolean;
+  template?: BreakfastPosMasterSnapshot;
+  bakedToSource?: boolean;
+  error?: string;
+}> {
+  try {
+    const res = await fetch('/api/hq/breakfast-pos/master-default', {
+      method: 'POST',
+      headers: buildAuthHeaders({
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      }),
+      credentials: 'include',
+      body: JSON.stringify(snapshot),
+    });
+    const data = await res.json();
+    if (!res.ok || !data?.ok) {
+      return {
+        ok: false,
+        error: data?.error || '請先以總部管理員身分登入，再設定全體會員開機初始值',
+      };
+    }
+    return {
+      ok: true,
+      template: data.template as BreakfastPosMasterSnapshot,
+      bakedToSource: Boolean(data.bakedToSource),
+    };
+  } catch {
+    return { ok: false, error: '上傳早餐店開機初始值連線異常，請稍後再試' };
+  }
+}
+
 export interface HqDbAuditEntry {
   id: string;
   timestamp: string;
@@ -698,6 +772,8 @@ export async function apiProvisionMemberCloudWorkspace(
 export interface MemberBreakfastApprovalResponse {
   ok: boolean;
   alreadyApproved?: boolean;
+  alreadyActive?: boolean;
+  trialStarted?: boolean;
   renewalSubmitted?: boolean;
   status?: BreakfastSystemApprovalStatus;
   shopName?: string;
@@ -708,6 +784,11 @@ export interface MemberBreakfastApprovalResponse {
   orderId?: string | null;
   expiresAt?: string | null;
   renewalPending?: boolean;
+  isTrial?: boolean;
+  trialUsed?: boolean;
+  trialStartedAt?: string | null;
+  isExpired?: boolean;
+  hasActiveAccess?: boolean;
   appliedAt?: string | null;
   approvedAt?: string | null;
   approvedBy?: string | null;
@@ -727,6 +808,25 @@ export async function apiMemberRefreshBreakfastStatus(): Promise<MemberBreakfast
     return (await res.json()) as MemberBreakfastApprovalResponse;
   } catch {
     return { ok: false, error: '無法查詢核定狀態，請稍後再試' };
+  }
+}
+
+export async function apiMemberStartBreakfastTrial(payload?: {
+  shopName?: string;
+}): Promise<MemberBreakfastApprovalResponse> {
+  try {
+    const res = await fetch('/api/member/breakfast-system/start-trial', {
+      method: 'POST',
+      headers: buildAuthHeaders({
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      }),
+      credentials: 'include',
+      body: JSON.stringify(payload || {}),
+    });
+    return (await res.json()) as MemberBreakfastApprovalResponse;
+  } catch {
+    return { ok: false, error: '開通 30 天免費體驗連線異常，請稍後再試' };
   }
 }
 

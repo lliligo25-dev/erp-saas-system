@@ -6,6 +6,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   apiDownloadHqProjectZip,
+  apiDownloadStandaloneBreakfastPosZip,
   apiFetchHqGasCode,
   SheetSchemaDoc,
 } from '../services/confidentialApiClient';
@@ -93,6 +94,7 @@ export const GasCodeAndApiView: React.FC = () => {
   const [gasCodeLoading, setGasCodeLoading] = useState<boolean>(false);
   const [gasCodeError, setGasCodeError] = useState<string | null>(null);
   const [zipDownloading, setZipDownloading] = useState<boolean>(false);
+  const [breakfastZipDownloading, setBreakfastZipDownloading] = useState<boolean>(false);
   const [zipStatusMsg, setZipStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   // GAS + MySQL Bridge State
@@ -246,6 +248,22 @@ export const GasCodeAndApiView: React.FC = () => {
     setZipStatusMsg({
       ok: true,
       text: `已下載最新版完整專案壓縮檔 (erp-saas-system.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，已內含最新 Code.gs)！`,
+    });
+  };
+
+  const handleDownloadBreakfastTemplateZip = async () => {
+    if (breakfastZipDownloading) return;
+    setBreakfastZipDownloading(true);
+    setZipStatusMsg(null);
+    const res = await apiDownloadStandaloneBreakfastPosZip();
+    setBreakfastZipDownloading(false);
+    if (!res.ok) {
+      setZipStatusMsg({ ok: false, text: res.error || '下載獨立早餐店 POS 客製樣本失敗' });
+      return;
+    }
+    setZipStatusMsg({
+      ok: true,
+      text: `已下載獨立早餐店 POS 客製樣本 (breakfast-pos-standalone-template.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''})！上傳至 GitHub 後即可在 Google AI Studio「My Apps」匯入成為全新獨立專案。`,
     });
   };
 
@@ -2251,8 +2269,23 @@ export const GasCodeAndApiView: React.FC = () => {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                onClick={handleDownloadBreakfastTemplateZip}
+                disabled={breakfastZipDownloading || zipDownloading}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-amber-600 hover:bg-amber-500 rounded-lg transition-colors cursor-pointer shadow-sm disabled:opacity-60"
+              >
+                <Download
+                  className={`w-3.5 h-3.5 ${breakfastZipDownloading ? 'animate-bounce' : ''}`}
+                />
+                <span>
+                  {breakfastZipDownloading
+                    ? '正在打包獨立樣本...'
+                    : '下載獨立早餐店 POS 客製樣本 (.zip)'}
+                </span>
+              </button>
+              <button
+                type="button"
                 onClick={handleDownloadProjectZip}
-                disabled={zipDownloading}
+                disabled={zipDownloading || breakfastZipDownloading}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-lg transition-colors cursor-pointer shadow-sm disabled:opacity-60"
               >
                 <Download className={`w-3.5 h-3.5 ${zipDownloading ? 'animate-bounce' : ''}`} />

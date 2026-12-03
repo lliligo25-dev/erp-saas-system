@@ -8,9 +8,20 @@ import { createPortal } from 'react-dom';
 import { erpEngine } from '../services/erpEngine';
 import { HorizontalScrollStrip } from './HorizontalScrollStrip';
 import {
+  MemberAiMenuCardGrid,
+  resolveAiModuleCoverImage,
+  type AiMenuVisualCardItem,
+} from './MemberAiMenuCardGrid';
+import {
   apiFetchMemberWorkspace,
-  apiSaveMemberWorkspaceRecord,
 } from '../services/confidentialApiClient';
+import {
+  ensurePendingSyncAutoFlushListeners,
+  flushPendingSyncOutbox,
+  isRealUserPhotoUrl,
+  preserveBestPhotoUrl,
+  syncTaskWithReliableOutbox,
+} from '../services/pendingSyncQueue';
 import {
   SYS_CONFIG,
   INDUSTRY_PACKS,
@@ -134,10 +145,25 @@ import {
   FolderPlus,
   Pencil,
   RotateCcw,
+  Save,
+  Palette,
+  KeyRound,
+  SlidersHorizontal,
+  UtensilsCrossed,
+  LayoutGrid,
+  Square,
 } from 'lucide-react';
+import {
+  BREAKFAST_POS_THEMES,
+  type BreakfastPosThemeId,
+} from '../services/breakfastPosEngine';
 import { SoftwareOrderSystemView } from './SoftwareOrderSystemView';
 import { PersonalTodoBoard } from './PersonalTodoBoard';
 import { MemberPersonalProHome } from './MemberPersonalProHome';
+import {
+  MemberMinimalTopBar,
+  type MemberMinimalTopBarProps,
+} from './MemberMinimalTopBar';
 import {
   getOverdueCount,
   syncMemberTodosToGas,
@@ -181,6 +207,11 @@ interface UnifiedCardItem {
 interface MemberFiveStarWorkspaceProps {
   memberMid: string;
   initialOrgNodeId?: string;
+  portalThemeId?: BreakfastPosThemeId;
+  onChangePortalTheme?: (themeId: BreakfastPosThemeId) => void;
+  externalCrudToggleTick?: number;
+  externalDrawerOpenTick?: number;
+  onCrudModeChange?: (active: boolean) => void;
   onNavigateToPortal?: () => void;
   onNavigateToBooking?: () => void;
   onOpenBreakfastSystem?: () => void;
@@ -191,6 +222,44 @@ interface MemberFiveStarWorkspaceProps {
     line?: string;
     sponsorMid: string;
   }) => void;
+  /** When passed by App.tsx, merges both bars into ONE unified header with Left [☰] and Right [☰] */
+  unifiedTopBar?: Omit<MemberMinimalTopBarProps, 'workspaceBar'>;
+  fullWidth?: boolean;
+}
+
+const DEFAULT_WORKSPACE_CRUD_PASSCODE = '8888';
+const WORKSPACE_CRUD_PASSCODE_KEY = 'member_fivestar_crud_passcode_v1';
+
+interface WorkspaceCustomTexts {
+  workspaceTitle: string;
+  welcomeTitle: string;
+  welcomeSubtitle: string;
+}
+
+function loadWorkspaceCustomTexts(memberMid: string): WorkspaceCustomTexts {
+  const defaults: WorkspaceCustomTexts = {
+    workspaceTitle: '全能五星工作區',
+    welcomeTitle: '',
+    welcomeSubtitle: '',
+  };
+  if (typeof window === 'undefined') return defaults;
+  try {
+    const raw = window.localStorage.getItem(
+      `member_fivestar_custom_texts_v1_${memberMid.trim().toUpperCase()}`
+    );
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<WorkspaceCustomTexts>;
+    return {
+      workspaceTitle:
+        typeof parsed.workspaceTitle === 'string' && parsed.workspaceTitle.trim()
+          ? parsed.workspaceTitle
+          : defaults.workspaceTitle,
+      welcomeTitle: typeof parsed.welcomeTitle === 'string' ? parsed.welcomeTitle : '',
+      welcomeSubtitle: typeof parsed.welcomeSubtitle === 'string' ? parsed.welcomeSubtitle : '',
+    };
+  } catch {
+    return defaults;
+  }
 }
 
 const BASE_GRADIENTS: Record<string, { badge: string; bg: string; gradient: string }> = {
@@ -288,7 +357,92 @@ function upgradeHdPhotoUrl(rawUrl: string, targetWidth = 1400): string {
   return s;
 }
 
-function compressImageFile(file: File): Promise<string> {
+async function compressImageFile(file: File): Promise<string> {
+  // 嚴格壓縮至 <= 43,000 字元（約 31KB WebP/JPEG），確保：
+  // 1) 100% 符合 Google Sheets 單儲存格 50,000 字元上限（連既有 Code.gs 都不會截斷或清空照片）
+  // 2) 在手機 4G/5G 訊號弱的餐廳/聚餐現場也能秒傳雲端，不會因封包過大逾時遺失
+  const MAX_DATA_URL_LEN = 43_000;
+  const steps = [
+    { maxDim: 1080, quality: 0.82 },
+    { maxDim: 920, quality: 0.78 },
+    { maxDim: 800, quality: 0.74 },
+    { maxDim: 680, quality: 0.68 },
+    { maxDim: 560, quality: 0.62 },
+    { maxDim: 460, quality: 0.56 },
+    { maxDim: 380, quality: 0.50 },
+  ];
+
+  const testCanvas = document.createElement('canvas');
+  testCanvas.width = 2;
+  testCanvas.height = 2;
+  const supportsWebp = testCanvas
+    .toDataURL('image/webp', 0.8)
+    .startsWith('data:image/webp');
+  const mimeType = supportsWebp ? 'image/webp' : 'image/jpeg';
+
+  const encodeDrawable = (
+    source: CanvasImageSource,
+    naturalW: number,
+    naturalH: number
+  ): string => {
+    let best = '';
+    for (const step of steps) {
+      let width = naturalW;
+      let height = naturalH;
+      const longest = Math.max(width, height);
+      if (longest > step.maxDim) {
+        const ratio = step.maxDim / longest;
+        width = Math.max(1, Math.round(width * ratio));
+        height = Math.max(1, Math.round(height * ratio));
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) break;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(source, 0, 0, width, height);
+      best = canvas.toDataURL(mimeType, step.quality);
+      if (best.length <= MAX_DATA_URL_LEN) {
+        return best;
+      }
+    }
+    // 極端複雜高雜訊畫面二次縮圖保底，確保絕不超過 Google Sheets 安全上限
+    if (best && best.length > MAX_DATA_URL_LEN) {
+      for (const fallbackDim of [320, 260, 220]) {
+        const ratio = Math.min(1, fallbackDim / Math.max(naturalW, naturalH));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(naturalW * ratio));
+        canvas.height = Math.max(1, Math.round(naturalH * ratio));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) break;
+        ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+        const attempt = canvas.toDataURL('image/jpeg', 0.55);
+        best = attempt;
+        if (attempt.length <= MAX_DATA_URL_LEN) break;
+      }
+    }
+    return best;
+  };
+
+  // 優先使用 createImageBitmap：自動修正手機拍照 EXIF 旋轉方向，並大幅降低 iOS/Android 記憶體崩潰風險
+  if (typeof window !== 'undefined' && typeof window.createImageBitmap === 'function') {
+    try {
+      const bitmap = await window.createImageBitmap(file);
+      try {
+        const encoded = encodeDrawable(bitmap, bitmap.width, bitmap.height);
+        if (encoded && encoded.startsWith('data:image/')) {
+          return encoded;
+        }
+      } finally {
+        if (typeof bitmap.close === 'function') bitmap.close();
+      }
+    } catch {
+      // Fallback to FileReader + HTMLImageElement below
+    }
+  }
+
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('讀取圖片失敗'));
@@ -299,52 +453,25 @@ function compressImageFile(file: File): Promise<string> {
         return;
       }
       const img = new Image();
-      img.onerror = () => resolve(dataUrl);
-      img.onload = () => {
-        // 支援 GAS 雙欄 photoPart1+photoPart2 (共 90,000 字元)，優先使用 WebP 高畫質壓縮（解析度可達 1440px）
-        const MAX_DATA_URL_LEN = 88_000;
-        const steps = [
-          { maxDim: 1440, quality: 0.88 },
-          { maxDim: 1200, quality: 0.84 },
-          { maxDim: 1024, quality: 0.80 },
-          { maxDim: 880, quality: 0.76 },
-          { maxDim: 720, quality: 0.72 },
-        ];
-        const testCanvas = document.createElement('canvas');
-        testCanvas.width = 2;
-        testCanvas.height = 2;
-        const supportsWebp = testCanvas
-          .toDataURL('image/webp', 0.85)
-          .startsWith('data:image/webp');
-        const mimeType = supportsWebp ? 'image/webp' : 'image/jpeg';
-
-        let best = '';
-        for (const step of steps) {
-          let width = img.naturalWidth || img.width;
-          let height = img.naturalHeight || img.height;
-          const longest = Math.max(width, height);
-          if (longest > step.maxDim) {
-            const ratio = step.maxDim / longest;
-            width = Math.max(1, Math.round(width * ratio));
-            height = Math.max(1, Math.round(height * ratio));
-          }
-          const canvas = document.createElement('canvas');
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            resolve(dataUrl);
-            return;
-          }
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = 'high';
-          ctx.drawImage(img, 0, 0, width, height);
-          best = canvas.toDataURL(mimeType, step.quality);
-          if (best.length <= MAX_DATA_URL_LEN) {
-            break;
-          }
+      img.onerror = () => {
+        // 僅在原圖本就小於安全上限且為合法圖片時才容錯回傳，否則明確提示重拍避免存成空白
+        if (dataUrl.length <= MAX_DATA_URL_LEN && /^data:image\/(jpeg|jpg|png|webp);base64,/i.test(dataUrl)) {
+          resolve(dataUrl);
+        } else {
+          reject(new Error('此手機照片格式暫無法解碼，請改從相簿選取或重新拍攝'));
         }
-        resolve(best || dataUrl);
+      };
+      img.onload = () => {
+        const encoded = encodeDrawable(
+          img,
+          img.naturalWidth || img.width || 640,
+          img.naturalHeight || img.height || 480
+        );
+        if (encoded && encoded.startsWith('data:image/')) {
+          resolve(encoded);
+        } else {
+          reject(new Error('圖片壓縮失敗，請重新拍攝或選取照片'));
+        }
       };
       img.src = dataUrl;
     };
@@ -355,16 +482,152 @@ function compressImageFile(file: File): Promise<string> {
 export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = ({
   memberMid,
   initialOrgNodeId,
+  portalThemeId = 'midnight',
+  onChangePortalTheme,
+  externalCrudToggleTick = 0,
+  externalDrawerOpenTick = 0,
+  onCrudModeChange,
   onNavigateToPortal,
   onNavigateToBooking,
   onOpenBreakfastSystem,
   onNodesChanged,
   onNavigateToRegisterWithClient,
+  unifiedTopBar,
+  fullWidth = false,
 }) => {
   const [refreshTick, setRefreshTick] = useState(0);
   const triggerRefresh = () => setRefreshTick((t) => t + 1);
   const [workspaceCloudSyncing, setWorkspaceCloudSyncing] = useState(false);
   const lastCloudPullAtRef = useRef<number>(0);
+  const lastWorkspaceSyncPromiseRef = useRef<Promise<{ synced: boolean }>>(
+    Promise.resolve({ synced: true })
+  );
+
+  // Password-Protected「頁面修改 (CRUD)」Mode (Default OFF = Clean Minimalist View)
+  const [crudMode, setCrudMode] = useState(false);
+  const [crudPasscode, setCrudPasscode] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem(WORKSPACE_CRUD_PASSCODE_KEY) || DEFAULT_WORKSPACE_CRUD_PASSCODE;
+    } catch {
+      return DEFAULT_WORKSPACE_CRUD_PASSCODE;
+    }
+  });
+  const [crudPasswordModalOpen, setCrudPasswordModalOpen] = useState(false);
+  const [crudPasswordInput, setCrudPasswordInput] = useState('');
+  const [crudPasswordError, setCrudPasswordError] = useState<string | null>(null);
+  const [crudChangePassModalOpen, setCrudChangePassModalOpen] = useState(false);
+  const [crudNewPassInput, setCrudNewPassInput] = useState('');
+  const [crudPaletteOpen, setCrudPaletteOpen] = useState(false);
+  const [customTexts, setCustomTexts] = useState<WorkspaceCustomTexts>(() =>
+    loadWorkspaceCustomTexts(memberMid)
+  );
+  const [drawerSections, setDrawerSections] = useState({
+    nav: true,
+    modules: true,
+    font: false,
+    image: false,
+    theme: false,
+    cloud: false,
+  });
+  const [expandedDrawerPacks, setExpandedDrawerPacks] = useState<Record<string, boolean>>({});
+  const toggleDrawerSection = (key: keyof typeof drawerSections) => {
+    setDrawerSections((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
+  const toggleDrawerPack = (baseKey: string) => {
+    setExpandedDrawerPacks((prev) => ({ ...prev, [baseKey]: !prev[baseKey] }));
+  };
+  const prevExternalCrudTickRef = useRef(externalCrudToggleTick);
+  const prevExternalDrawerTickRef = useRef(externalDrawerOpenTick);
+
+  useEffect(() => {
+    setCustomTexts(loadWorkspaceCustomTexts(memberMid));
+  }, [memberMid]);
+
+  useEffect(() => {
+    onCrudModeChange?.(crudMode);
+  }, [crudMode, onCrudModeChange]);
+
+  const updateCustomTexts = useCallback(
+    (patch: Partial<WorkspaceCustomTexts>) => {
+      setCustomTexts((prev) => {
+        const next = { ...prev, ...patch };
+        try {
+          window.localStorage.setItem(
+            `member_fivestar_custom_texts_v1_${memberMid.trim().toUpperCase()}`,
+            JSON.stringify(next)
+          );
+        } catch {
+          // ignore storage errors
+        }
+        return next;
+      });
+    },
+    [memberMid]
+  );
+
+  const handleOpenCrudPasswordModal = useCallback(() => {
+    setCrudPasswordInput('');
+    setCrudPasswordError(null);
+    setCrudPasswordModalOpen(true);
+  }, []);
+
+  const handleVerifyCrudPassword = useCallback(() => {
+    if (crudPasswordInput.trim() === crudPasscode) {
+      setCrudMode(true);
+      setCrudPasswordModalOpen(false);
+      setCrudPasswordInput('');
+      setCrudPasswordError(null);
+    } else {
+      setCrudPasswordError('密碼錯誤，請重新輸入（預設密碼：8888）。');
+    }
+  }, [crudPasswordInput, crudPasscode]);
+
+  const handleSaveAndLockCrud = useCallback(() => {
+    try {
+      window.localStorage.setItem(
+        `member_fivestar_custom_texts_v1_${memberMid.trim().toUpperCase()}`,
+        JSON.stringify(customTexts)
+      );
+    } catch {
+      // ignore storage errors
+    }
+    setCrudMode(false);
+    setCrudPaletteOpen(false);
+    setSidebarReorderMode(false);
+  }, [memberMid, customTexts]);
+
+  useEffect(() => {
+    if (externalCrudToggleTick !== prevExternalCrudTickRef.current) {
+      prevExternalCrudTickRef.current = externalCrudToggleTick;
+      if (crudMode) {
+        handleSaveAndLockCrud();
+      } else {
+        handleOpenCrudPasswordModal();
+      }
+    }
+  }, [externalCrudToggleTick, crudMode, handleSaveAndLockCrud, handleOpenCrudPasswordModal]);
+
+  useEffect(() => {
+    if (externalDrawerOpenTick !== prevExternalDrawerTickRef.current) {
+      prevExternalDrawerTickRef.current = externalDrawerOpenTick;
+      setMobileSidebarOpen((v) => !v);
+    }
+  }, [externalDrawerOpenTick]);
+
+  const handleSaveNewCrudPasscode = useCallback(() => {
+    const trimmed = crudNewPassInput.trim();
+    if (trimmed.length < 4) {
+      return;
+    }
+    setCrudPasscode(trimmed);
+    try {
+      window.localStorage.setItem(WORKSPACE_CRUD_PASSCODE_KEY, trimmed);
+    } catch {
+      // ignore storage errors
+    }
+    setCrudChangePassModalOpen(false);
+    setCrudNewPassInput('');
+  }, [crudNewPassInput]);
 
   // Unlocked Industry Packs + Custom User Sidebar Modules + Drag-and-Drop Order per member
   const [unlockedPacks, setUnlockedPacks] = useState<string[]>(() =>
@@ -514,6 +777,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [aiQuickMenuOpen, setAiQuickMenuOpen] = useState(false);
   const [activeSys, setActiveSys] = useState<ActiveSysKey>(() => (initialOrgNodeId ? 'ORG_TREE' : 'HOME'));
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [dateFilter, setDateFilter] = useState<DateFilterMode>('ALL');
@@ -565,14 +829,18 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
     };
   }, [memberMid]);
 
-  // Cross-device cloud sync: pull latest activated systems, subscriptions, profession, custom modules, records & photos
+  // Cross-device cloud sync: flush pending local photos first, then pull latest records without ever wiping local photos
   const syncWorkspaceFromCloud = useCallback(
     async (manual = false) => {
       const now = Date.now();
       if (!manual && now - lastCloudPullAtRef.current < 2500) return;
       lastCloudPullAtRef.current = now;
+      ensurePendingSyncAutoFlushListeners();
       setWorkspaceCloudSyncing(true);
       try {
+        // 先補傳本機尚未上傳完成的離線/弱網照片與紀錄，避免被雲端舊資料覆蓋
+        await flushPendingSyncOutbox();
+
         const res = await apiFetchMemberWorkspace(memberMid);
         if (!res.ok) {
           if (manual) {
@@ -616,7 +884,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
           const localList = loadMemberDynamicRecords(memberMid, sysKey);
           const mergedMap = new Map<string, DynamicRecord>();
 
-          // Put local records first, then overlay authoritative server records
+          // Put local records first, then overlay server records while NEVER wiping a real local photo with empty ""
           for (const rec of localList) {
             if (rec?.ID) mergedMap.set(String(rec.ID).trim(), rec);
           }
@@ -625,7 +893,28 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
             if (rec?.ID) {
               const id = String(rec.ID).trim();
               remoteIds.add(id);
-              mergedMap.set(id, { ...(mergedMap.get(id) || {}), ...rec });
+              const prevLocal = mergedMap.get(id);
+              const bestPhoto = preserveBestPhotoUrl(rec['照片連結'], prevLocal?.['照片連結']);
+              const mergedRec: DynamicRecord = {
+                ...(prevLocal || {}),
+                ...rec,
+                ...(bestPhoto ? { 照片連結: bestPhoto } : {}),
+              };
+              mergedMap.set(id, mergedRec);
+
+              // 若本機有真實照片但雲端該筆照片空白，自動將本機照片補傳修復雲端
+              if (isRealUserPhotoUrl(prevLocal?.['照片連結']) && !isRealUserPhotoUrl(rec['照片連結'])) {
+                void syncTaskWithReliableOutbox({
+                  taskId: `WS:${memberMid}:${sysKey}:${id}`,
+                  kind: 'WORKSPACE_RECORD',
+                  memberMid,
+                  sysType: sysKey,
+                  recordId: id,
+                  record: mergedRec,
+                  createdAt: Date.now(),
+                  attempts: 0,
+                });
+              }
             }
           }
 
@@ -636,7 +925,16 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
             const isUserCreatedOrEdited =
               !seedIdPattern.test(id) || Boolean(rec['照片連結'] && String(rec['照片連結']).trim());
             if (isUserCreatedOrEdited) {
-              void apiSaveMemberWorkspaceRecord(memberMid, sysKey, rec);
+              void syncTaskWithReliableOutbox({
+                taskId: `WS:${memberMid}:${sysKey}:${id}`,
+                kind: 'WORKSPACE_RECORD',
+                memberMid,
+                sysType: sysKey,
+                recordId: id,
+                record: rec,
+                createdAt: Date.now(),
+                attempts: 0,
+              });
             }
           }
 
@@ -647,7 +945,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
 
         setRefreshTick((t) => t + 1);
         if (manual) {
-          setToastMsg('已完成跨裝置雲端同步！手機與桌機已開通系統、訂閱、職業與建檔資料已完全一致。');
+          setToastMsg('已完成跨裝置雲端同步！手機與桌機照片及建檔資料已完全一致。');
           window.setTimeout(() => setToastMsg(null), 3200);
         }
       } finally {
@@ -687,7 +985,8 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
     setFontScalePx(merged.sizePx);
     saveFontPreferences(merged);
   };
-  const [aspectMode, setAspectMode] = useState<AspectMode>('16/9');
+  const [aspectMode, setAspectMode] = useState<AspectMode>('4/3');
+  const [mobileCardCols, setMobileCardCols] = useState<1 | 2>(2);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
   // Player preview banner state
@@ -1656,13 +1955,23 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
       }
     }
 
-    // Dynamic Modules scoped per memberMid (localStorage cache + real-time server & Google Sheets cloud sync)
+    // Dynamic Modules scoped per memberMid (localStorage cache + reliable outbox cloud sync)
     const list = loadMemberDynamicRecords(memberMid, sysType);
     if (mode === 'edit' && existingId) {
       const savedRec = { ...values, ID: existingId, 照片連結: photoUrl, 更新時間: nowStr };
       const updated = list.map((r) => (r.ID === existingId ? { ...r, ...savedRec } : r));
       saveMemberDynamicRecords(memberMid, sysType, updated);
-      void apiSaveMemberWorkspaceRecord(memberMid, sysType, savedRec);
+      ensurePendingSyncAutoFlushListeners();
+      lastWorkspaceSyncPromiseRef.current = syncTaskWithReliableOutbox({
+        taskId: `WS:${memberMid}:${sysType}:${existingId}`,
+        kind: 'WORKSPACE_RECORD',
+        memberMid,
+        sysType,
+        recordId: existingId,
+        record: savedRec,
+        createdAt: Date.now(),
+        attempts: 0,
+      });
       if (sysType === 'TODO_T') {
         void syncMemberTodosToGas(memberMid, 'upsertTodo', { todo: savedRec });
         notifyTodosUpdated(memberMid);
@@ -1678,7 +1987,17 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
         更新時間: nowStr,
       };
       saveMemberDynamicRecords(memberMid, sysType, [newRec, ...list]);
-      void apiSaveMemberWorkspaceRecord(memberMid, sysType, newRec);
+      ensurePendingSyncAutoFlushListeners();
+      lastWorkspaceSyncPromiseRef.current = syncTaskWithReliableOutbox({
+        taskId: `WS:${memberMid}:${sysType}:${newId}`,
+        kind: 'WORKSPACE_RECORD',
+        memberMid,
+        sysType,
+        recordId: newId,
+        record: newRec,
+        createdAt: Date.now(),
+        attempts: 0,
+      });
       if (sysType === 'TODO_T') {
         void syncMemberTodosToGas(memberMid, 'upsertTodo', { todo: newRec });
         notifyTodosUpdated(memberMid);
@@ -1693,9 +2012,10 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
     try {
       const compressed = await compressImageFile(file);
       setFormPhotoUrl(compressed);
-      showToast('已完成圖片壓縮並載入預覽！');
-    } catch {
-      showToast('載入圖片時發生異常，請重試');
+      const kb = Math.max(1, Math.round((compressed.length * 0.75) / 1024));
+      showToast(`已完成照片最佳化壓縮（約 ${kb}KB）並載入預覽，請按「儲存」上傳雲端！`);
+    } catch (err: any) {
+      showToast(err?.message || '載入圖片時發生異常，請重新拍攝或從相簿選取');
     }
     e.target.value = '';
   };
@@ -1733,6 +2053,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
       }
     });
 
+    const isCrmOrEvent = ['CONTACT_M', 'CONTACT_T', 'EVENT_M', 'EVENT_T'].includes(formTargetSys);
     const saved = persistModuleRecord(
       formTargetSys,
       drawerMode === 'edit' ? 'edit' : 'create',
@@ -1741,11 +2062,20 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
       formPhotoUrl
     );
 
-    showToast(
-      drawerMode === 'edit'
-        ? `已更新 ${saved.ID} 並即時同步雲端（手機與桌機互通）！`
-        : `已新增 ${conf.name} (${saved.ID}) 並即時同步雲端！`
-    );
+    const syncPromise = isCrmOrEvent
+      ? erpEngine.getLastReliableSyncPromise()
+      : lastWorkspaceSyncPromiseRef.current;
+
+    const actionLabel =
+      drawerMode === 'edit' ? `已更新 ${saved.ID}` : `已新增 ${conf.name} (${saved.ID})`;
+    showToast(`${actionLabel}，正在確認雲端備份...`);
+    void syncPromise.then((res) => {
+      if (res?.synced) {
+        showToast(`${actionLabel}，照片與資料已成功備份至雲端！`);
+      } else {
+        showToast(`${actionLabel}（目前訊號不穩，已先安全暫存本機，連上網路將自動補傳雲端！）`);
+      }
+    });
     triggerRefresh();
 
     if (continueCreating) {
@@ -1867,75 +2197,55 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
   // Dynamic font helper
   const fontScaleRatio = fontScalePx / 16;
 
-  // Compute grid classes from selected aspect ratio
+  // Compute grid classes from selected aspect ratio + mobile 單圖/雙圖 toggle
   const getGridClassName = () => {
+    const mobileColClass = mobileCardCols === 1 ? 'grid-cols-1' : 'grid-cols-2';
     if (aspectMode === 'detail') {
-      return 'grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-3 p-4';
+      return 'grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-3';
     }
     if (aspectMode === '3/4') {
-      return 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-5 p-5';
+      return `grid ${mobileColClass} sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-3.5`;
     }
     if (aspectMode === '1/1') {
-      return 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-5 p-5';
+      return `grid ${mobileColClass} sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-3.5`;
     }
-    return 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-5 p-5';
+    return `grid ${mobileColClass} sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3 sm:gap-3.5`;
   };
 
   const getThumbnailAspectStyle = (): React.CSSProperties => {
-    if (aspectMode === 'detail') return { aspectRatio: '16 / 9' };
+    if (aspectMode === 'detail') return { aspectRatio: '4 / 3' };
     return { aspectRatio: aspectMode };
   };
 
   const renderThumbnailGraphic = (
     item: UnifiedCardItem,
-    compact = false,
+    _compact = false,
     mode: 'card' | 'preview' = 'card'
   ) => {
-    const gMeta = BASE_GRADIENTS[item.baseKey] || BASE_GRADIENTS.CONTACT;
     const hasValidImg = Boolean(item.photoUrl) && !brokenImages[item.id];
-
-    if (hasValidImg) {
-      const hdSrc = upgradeHdPhotoUrl(item.photoUrl, mode === 'preview' ? 1920 : 1200);
-      return (
-        <div className="w-full h-full relative bg-slate-900 flex items-center justify-center overflow-hidden">
-          <img
-            src={hdSrc}
-            alt={item.title}
-            decoding="async"
-            referrerPolicy="no-referrer"
-            onError={() => setBrokenImages((prev) => ({ ...prev, [item.id]: true }))}
-            className={
-              mode === 'preview'
-                ? 'w-full h-full object-cover object-center relative z-10'
-                : 'w-full h-full object-cover object-center relative z-10 transition-transform duration-500 group-hover:scale-105'
-            }
-          />
-        </div>
-      );
-    }
+    const resolvedSrc = hasValidImg
+      ? upgradeHdPhotoUrl(item.photoUrl, mode === 'preview' ? 1920 : 1200)
+      : resolveAiModuleCoverImage(item.baseKey);
 
     return (
-      <div
-        className={`w-full h-full bg-gradient-to-br ${gMeta.gradient} relative z-10 flex flex-col justify-between p-3.5 text-white select-none`}
-      >
-        <div className="flex items-center justify-between text-[11px] font-semibold opacity-90">
-          <span className="bg-black/25 backdrop-blur-sm px-2 py-0.5 rounded-full font-mono">
-            {gMeta.badge}
-          </span>
-          <span className="font-mono opacity-80">{member?.mid}</span>
-        </div>
-        {!compact && (
-          <div className="my-auto">
-            <div className="text-base font-bold leading-snug line-clamp-2 drop-shadow-sm">
-              {item.title}
-            </div>
-            <div className="text-xs opacity-90 mt-1 line-clamp-1">{item.subtitle}</div>
-          </div>
-        )}
-        <div className="flex items-center justify-between text-[11px] opacity-85">
-          <span>藍海 AI SaaS 全能五星</span>
-          <Sparkles className="w-3.5 h-3.5" />
-        </div>
+      <div className="w-full h-full relative bg-slate-900 flex items-center justify-center overflow-hidden">
+        <img
+          src={resolvedSrc}
+          alt={item.title}
+          loading={mode === 'preview' ? 'eager' : 'lazy'}
+          decoding="async"
+          referrerPolicy={hasValidImg ? 'no-referrer' : undefined}
+          onError={() => {
+            if (hasValidImg) {
+              setBrokenImages((prev) => ({ ...prev, [item.id]: true }));
+            }
+          }}
+          className={
+            mode === 'preview'
+              ? 'w-full h-full object-cover object-center relative z-10'
+              : 'w-full h-full object-cover object-center relative z-10 transition-transform duration-200 group-hover:scale-[1.04]'
+          }
+        />
       </div>
     );
   };
@@ -2038,60 +2348,388 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
         drawerItem.status !== '取消' &&
         (Boolean(drawerAmountKey) || drawerItem.sysType === 'ELDER_T')));
 
-  return (
+  const activeThemeMeta =
+    BREAKFAST_POS_THEMES.find((t) => t.id === portalThemeId) || BREAKFAST_POS_THEMES[0];
+  const darkThemeList = BREAKFAST_POS_THEMES.filter((t) => !t.isLight);
+  const lightThemeList = BREAKFAST_POS_THEMES.filter((t) => t.isLight);
+
+  const handleUnifiedSelectSys = (
+    tabId: 'HOME' | 'ALL' | 'TODO_BOARD' | 'BOOKING' | 'ORG_TREE' | 'ORDER_STORE'
+  ) => {
+    setAiQuickMenuOpen(false);
+    if (tabId === 'ALL') {
+      resetAllFilters();
+    } else if (tabId === 'TODO_BOARD') {
+      if (!unlockedPacks.includes('TODO')) {
+        persistUnlockedPacks([...unlockedPacks, 'TODO']);
+      }
+      handleSwitchSys('TODO_BOARD');
+    } else {
+      handleSwitchSys(tabId);
+    }
+  };
+
+  const workspaceCardContent = (
     <div
-      className="bg-[#f8fafc] text-[#0f172a] rounded-2xl border border-slate-200 shadow-2xl overflow-hidden flex flex-col relative min-h-[800px]"
+      className="bg-slate-950 text-slate-100 rounded-2xl border border-slate-800/90 shadow-xl overflow-hidden flex flex-col relative min-h-[760px]"
       style={{ fontSize: `${fontScalePx}px` }}
     >
       {/* Inline Notification Toast (Zero window.alert) */}
       {toastMsg && (
-        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-white px-4 py-2.5 rounded-xl shadow-2xl border border-slate-700 text-xs font-semibold flex items-center gap-2">
+        <div className="fixed bottom-20 left-1/2 -translate-x-1/2 z-50 bg-slate-900 text-slate-100 px-4 py-2.5 rounded-xl shadow-2xl border border-slate-700 text-xs font-semibold flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>{toastMsg}</span>
         </div>
       )}
 
-      {/* ================= SUB-HEADER (YouTube-Style Top Bar) ================= */}
-      <header className="h-[60px] bg-white border-b border-slate-200 px-3 sm:px-4 flex items-center justify-between gap-2 shrink-0 sticky top-0 z-30">
-        <div className="flex items-center gap-2 min-w-0">
+      {/* ================= WORKSPACE BAR (Only rendered if NOT merged into unifiedTopBar) ================= */}
+      {!unifiedTopBar && (
+      <header className="h-12 bg-slate-900/95 backdrop-blur-md border-b border-slate-800 px-2.5 sm:px-3.5 flex items-center justify-between gap-2 shrink-0 sticky top-0 z-30">
+        {/* Left: Visible [☰] Detail Drawer Button + Editable Workspace Title */}
+        <div className="flex items-center gap-2 min-w-0 shrink-0">
           <button
             type="button"
-            onClick={(e) => {
-              const isSimulatedMobile = Boolean(
-                e.currentTarget.closest('[data-viewport="mobile"]')
-              );
-              if (window.innerWidth < 768 || isSimulatedMobile) {
-                setMobileSidebarOpen((v) => !v);
-              } else {
-                setSidebarCollapsed((v) => !v);
-              }
-            }}
-            className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-800 transition-colors cursor-pointer shrink-0"
-            title="展開 / 收合側邊欄"
+            onClick={() => setMobileSidebarOpen((v) => !v)}
+            className="w-8 h-8 rounded-lg bg-slate-950/90 hover:bg-slate-800 border border-slate-700 hover:border-slate-500 flex items-center justify-center text-slate-100 transition-colors cursor-pointer shrink-0"
+            title="開啟三條線工作區細節抽屜（AI 選單、字體、圖片格式、底色與雲端）"
+            aria-label="開啟工作區三條線細節抽屜"
+            aria-expanded={mobileSidebarOpen}
           >
-            <Menu className="w-5 h-5" />
+            {mobileSidebarOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
           </button>
 
-          <button
-            type="button"
-            onClick={() => handleSwitchSys('HOME')}
-            className="flex items-center gap-2 text-left cursor-pointer min-w-0"
-          >
-            <div className="w-8 h-8 rounded-lg bg-[#cc0000] text-white flex items-center justify-center shrink-0 shadow-xs">
-              <Contact className="w-4 h-4" />
+          {crudMode ? (
+            <div className="flex items-center gap-1.5 bg-slate-950 border border-amber-500/80 rounded-lg px-2 py-1">
+              <Pencil className="w-3 h-3 text-amber-400 shrink-0" />
+              <input
+                type="text"
+                value={customTexts.workspaceTitle}
+                onChange={(e) => updateCustomTexts({ workspaceTitle: e.target.value })}
+                aria-label="修改工作區標題"
+                className="w-28 sm:w-40 bg-transparent text-xs sm:text-sm font-bold text-amber-200 focus:outline-none"
+              />
             </div>
-            <span className="font-bold text-slate-900 text-sm sm:text-base truncate">
-              藍海 AI SaaS 全能五星系統
-            </span>
-            <span className="hidden lg:inline-flex items-center px-2 py-0.5 rounded bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-mono font-semibold shrink-0">
-              {member?.mid || memberMid} · 會員資料隔離鎖定
-            </span>
-          </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => handleSwitchSys('HOME')}
+              className="text-xs sm:text-sm font-bold text-slate-100 hover:text-emerald-400 whitespace-nowrap truncate max-w-[130px] sm:max-w-[180px] transition-colors cursor-pointer"
+            >
+              {customTexts.workspaceTitle}
+            </button>
+          )}
         </div>
 
-        {/* Center: Pill Search Box */}
-        <div className="ais-fivestar-search-desktop hidden md:flex flex-1 max-w-md mx-3">
-          <div className="w-full h-10 bg-white border border-slate-300 rounded-full px-4 flex items-center gap-2 shadow-inner focus-within:border-[#065fd4]">
+        {/* Center: Visible Single-Line Scrollable Quick Sub-Tabs */}
+        <nav
+          aria-label="工作區快速分頁"
+          className="flex-1 min-w-0 flex items-center justify-start sm:justify-center gap-1 sm:gap-3 overflow-x-auto no-scrollbar"
+        >
+          {(
+            [
+              { id: 'HOME', label: '首頁' },
+              { id: 'ALL', label: 'AI選單' },
+              {
+                id: 'TODO_BOARD',
+                label: overdueTodoCount > 0 ? `待辦 (${overdueTodoCount}逾期)` : `待辦 (${sysCounts.TODO_T || 0})`,
+              },
+              { id: 'BOOKING', label: `預約 (${sysCounts.BOOKING || 0})` },
+            ] as const
+          ).map((tab) => {
+            const isActive =
+              (tab.id === 'ALL' && (aiQuickMenuOpen || activeSys === 'ALL')) ||
+              (tab.id !== 'ALL' &&
+                !aiQuickMenuOpen &&
+                (activeSys === tab.id ||
+                  (tab.id === 'TODO_BOARD' && (activeSys === 'TODO_M' || activeSys === 'TODO_T'))));
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  if (tab.id === 'ALL') {
+                    setAiQuickMenuOpen((v) => !v);
+                  } else if (tab.id === 'TODO_BOARD') {
+                    setAiQuickMenuOpen(false);
+                    if (!unlockedPacks.includes('TODO')) {
+                      persistUnlockedPacks([...unlockedPacks, 'TODO']);
+                    }
+                    handleSwitchSys('TODO_BOARD');
+                  } else {
+                    setAiQuickMenuOpen(false);
+                    handleSwitchSys(tab.id);
+                  }
+                }}
+                className={`h-12 px-2.5 sm:px-3.5 text-sm sm:text-base font-bold tracking-tight whitespace-nowrap shrink-0 inline-flex items-center border-b-2 transition-colors cursor-pointer ${
+                  isActive
+                    ? 'text-emerald-400 border-emerald-400'
+                    : 'text-slate-400 border-transparent hover:text-slate-100'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Right: Search Toggle + Cloud Sync + Share + Add + CRUD Lock/Save */}
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setMobileSearchOpen((v) => !v)}
+            title="搜尋姓名、商品、活動、預約單或 ID"
+            aria-label="切換搜尋列"
+            className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+              mobileSearchOpen || searchTerm
+                ? 'bg-sky-950/70 border-sky-500/60 text-sky-300'
+                : 'bg-slate-950/80 hover:bg-slate-800 border-slate-700 text-slate-300'
+            }`}
+          >
+            <Search className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void syncWorkspaceFromCloud(true)}
+            disabled={workspaceCloudSyncing}
+            title="立即同步手機與桌機雲端資料與照片"
+            className="w-8 h-8 rounded-lg bg-slate-950/80 hover:bg-slate-800 border border-slate-700 text-sky-400 flex items-center justify-center transition-colors cursor-pointer disabled:opacity-60"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${workspaceCloudSyncing ? 'animate-spin' : ''}`} />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleShareMode}
+            title="多選分享至 LINE 群組"
+            className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
+              shareMode
+                ? 'bg-emerald-600 border-emerald-500 text-white'
+                : 'bg-slate-950/80 hover:bg-slate-800 border-slate-700 text-emerald-400'
+            }`}
+          >
+            <Share2 className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            disabled={Boolean(activeModulePerm && !activeModulePerm.canCreate)}
+            onClick={() => openDrawerCreate()}
+            title={
+              activeModulePerm && !activeModulePerm.canCreate
+                ? '此 AI 軟體未續約：僅能查看舊資料，不能新增資料'
+                : '新增目前模組專屬資料'
+            }
+            className={`h-8 px-2.5 rounded-lg text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
+              activeModulePerm && !activeModulePerm.canCreate
+                ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+            }`}
+          >
+            {activeModulePerm && !activeModulePerm.canCreate ? (
+              <Lock className="w-3.5 h-3.5" />
+            ) : (
+              <Plus className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden sm:inline">新增</span>
+          </button>
+
+          {crudMode ? (
+            <button
+              type="button"
+              onClick={handleSaveAndLockCrud}
+              title="存檔並返回乾淨正式頁面"
+              className="h-8 px-2.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>存檔</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleOpenCrudPasswordModal}
+              title="頁面修改（需輸入密碼解鎖）"
+              className="h-8 px-2.5 rounded-lg bg-slate-950/80 hover:bg-slate-800 border border-slate-700 hover:border-amber-500/70 text-amber-300 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">頁面修改</span>
+              <Lock className="w-3 h-3 opacity-80" />
+            </button>
+          )}
+        </div>
+      </header>
+      )}
+
+      {/* ================= AI 選單：早餐店 POS 風格視覺圖卡快選網格 ================= */}
+      {aiQuickMenuOpen && (() => {
+        const aiMenuCards: AiMenuVisualCardItem[] = [
+          {
+            id: 'ai-menu-all',
+            category: '總覽',
+            subTag: '全模組明細',
+            title: '全部資料總覽',
+            desc: '檢視全部模組主檔與流水紀錄',
+            countLabel: `${sysCounts.ALL || 0} 筆`,
+            actionHint: '點擊檢視',
+            imageUrl: resolveAiModuleCoverImage('ALL'),
+            primaryLabel: '開啟',
+            isActive: activeSys === 'ALL',
+            onPrimaryClick: () => {
+              resetAllFilters();
+              setAiQuickMenuOpen(false);
+            },
+          },
+          ...orderedSidebarPacks.map<AiMenuVisualCardItem>((pack) => {
+            const mKey = `${pack.baseKey}_M`;
+            const tKey = `${pack.baseKey}_T`;
+            const mConf = resolveSysConf(mKey);
+            const tConf = resolveSysConf(tKey);
+            const packCount = (sysCounts[mKey] || 0) + (sysCounts[tKey] || 0);
+            const primaryConf = mConf || tConf;
+            const isPackActive = activeSys === mKey || activeSys === tKey;
+            const isPersonalPack = ['CONTACT', 'EVENT', 'GROCERY', 'ELDER'].includes(pack.baseKey);
+
+            return {
+              id: `ai-menu-pack-${pack.baseKey}`,
+              category: pack.isCustom ? '自訂模組' : isPersonalPack ? '私人日常' : '專業模組',
+              subTag: pack.isCustom ? '自訂系統' : tConf ? '主檔 · 明細' : '資料管理',
+              title: pack.title,
+              desc: primaryConf?.name || pack.title,
+              countLabel: `${packCount} 筆`,
+              actionHint: '點擊進入',
+              imageUrl: resolveAiModuleCoverImage(pack.baseKey),
+              primaryLabel: mConf ? '主檔' : '進入',
+              secondaryLabel:
+                mConf && tConf ? `明細 (${sysCounts[tKey] || 0})` : undefined,
+              isActive: isPackActive,
+              onPrimaryClick: () => {
+                if (primaryConf) {
+                  handleSwitchSys(primaryConf.key);
+                }
+                setAiQuickMenuOpen(false);
+              },
+              onSecondaryClick:
+                mConf && tConf
+                  ? () => {
+                      handleSwitchSys(tConf.key);
+                      setAiQuickMenuOpen(false);
+                    }
+                  : undefined,
+            };
+          }),
+          {
+            id: 'ai-menu-todo',
+            category: '私人日常',
+            subTag: '拖曳看板',
+            title: '個人待辦任務面板',
+            desc: '每日待辦事項與到期提醒',
+            countLabel: `${sysCounts.TODO_T || 0} 筆`,
+            actionHint: '點擊進入',
+            imageUrl: resolveAiModuleCoverImage('TODO'),
+            primaryLabel: '進入',
+            alertText: overdueTodoCount > 0 ? `${overdueTodoCount} 逾期` : undefined,
+            isActive: activeSys === 'TODO_BOARD' || activeSys === 'TODO_T',
+            onPrimaryClick: () => {
+              handleSwitchSys('TODO_BOARD');
+              setAiQuickMenuOpen(false);
+            },
+          },
+          {
+            id: 'ai-menu-booking',
+            category: '私人日常',
+            subTag: '時段排程',
+            title: '個人預約系統',
+            desc: '管理預約時段與客戶自助預約',
+            countLabel: `${sysCounts.BOOKING || 0} 筆`,
+            actionHint: '點擊進入',
+            imageUrl: resolveAiModuleCoverImage('BOOKING'),
+            primaryLabel: '進入',
+            isActive: activeSys === 'BOOKING',
+            onPrimaryClick: () => {
+              handleSwitchSys('BOOKING');
+              setAiQuickMenuOpen(false);
+            },
+          },
+          ...(onOpenBreakfastSystem
+            ? [
+                {
+                  id: 'ai-menu-breakfast-pos',
+                  category: '餐飲與訂購',
+                  subTag: '餐飲門市',
+                  title: '專屬早餐店 POS 系統',
+                  desc: '掃碼點餐、菜單編輯與廚房出餐',
+                  countLabel: '30天體驗',
+                  actionHint: '點擊進入',
+                  imageUrl: resolveAiModuleCoverImage('BREAKFAST'),
+                  primaryLabel: '開啟',
+                  highlight: true,
+                  onPrimaryClick: () => {
+                    setAiQuickMenuOpen(false);
+                    onOpenBreakfastSystem();
+                  },
+                } as AiMenuVisualCardItem,
+              ]
+            : []),
+          {
+            id: 'ai-menu-order-store',
+            category: '餐飲與訂購',
+            subTag: '模組加購',
+            title: 'AI 軟體訂購中心',
+            desc: '開通更多行業 AI 模組與續約管理',
+            countLabel: '30天免費',
+            actionHint: '點擊前往',
+            imageUrl: resolveAiModuleCoverImage('ORDER_STORE'),
+            primaryLabel: '前往',
+            highlight: true,
+            isActive: activeSys === 'ORDER_STORE',
+            onPrimaryClick: () => {
+              handleSwitchSys('ORDER_STORE');
+              setAiQuickMenuOpen(false);
+            },
+          },
+        ];
+
+        return (
+          <section
+            aria-label="AI 選單圖卡"
+            className="bg-slate-950/95 border-b border-slate-800 px-3 sm:px-5 py-3.5 max-h-[78vh] overflow-y-auto"
+          >
+            <div className="max-w-6xl mx-auto">
+              <MemberAiMenuCardGrid
+                items={aiMenuCards}
+                searchPlaceholder="快搜 AI 選單..."
+                headerLeft={
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="text-sm font-bold text-slate-100 truncate">
+                      AI 選單圖卡
+                    </span>
+                    <span className="text-xs text-slate-400 hidden sm:inline whitespace-nowrap">
+                      · 依分類快篩或搜尋點選進入
+                    </span>
+                  </div>
+                }
+                headerRight={
+                  <button
+                    type="button"
+                    onClick={() => setAiQuickMenuOpen(false)}
+                    aria-label="收合 AI 選單圖卡"
+                    className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                  >
+                    <span>收合</span>
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                }
+              />
+            </div>
+          </section>
+        );
+      })()}
+
+      {/* Collapsible Search Bar (only when explicitly toggled open via search button) */}
+      {mobileSearchOpen && (
+        <div className="bg-slate-900/95 border-b border-slate-800 px-3 sm:px-4 py-2 flex items-center gap-2">
+          <div className="flex-1 max-w-xl mx-auto h-9 bg-slate-950 border border-slate-700 focus-within:border-emerald-500 rounded-lg px-3 flex items-center gap-2">
             <Search className="w-4 h-4 text-slate-400 shrink-0" />
             <input
               type="text"
@@ -2108,633 +2746,809 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                   ? activeConf.searchMsg.replace('🔍 ', '')
                   : '搜尋姓名、商品、活動、預約單或 ID...'
               }
-              className="w-full bg-transparent text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none"
+              className="w-full bg-transparent text-xs sm:text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
             />
             {searchTerm && (
               <button
                 type="button"
                 onClick={() => setSearchTerm('')}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                aria-label="清除搜尋文字"
+                className="text-slate-400 hover:text-slate-200 cursor-pointer"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
-        </div>
-
-        {/* Right: Cloud Sync + Multi-select Share + Mobile Search + Red Plus Add */}
-        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => void syncWorkspaceFromCloud(true)}
-            disabled={workspaceCloudSyncing}
-            title="立即同步手機與桌機雲端建檔資料與照片"
-            className="w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 text-[#065fd4] flex items-center justify-center transition-all cursor-pointer shadow-xs disabled:opacity-60"
+            onClick={() => {
+              setSearchTerm('');
+              setMobileSearchOpen(false);
+            }}
+            className="text-xs text-slate-400 hover:text-slate-200 whitespace-nowrap cursor-pointer px-2"
           >
-            <RefreshCw className={`w-4 h-4 ${workspaceCloudSyncing ? 'animate-spin' : ''}`} />
+            關閉
           </button>
-
-          <button
-            type="button"
-            onClick={handleToggleShareMode}
-            title="多選分享至 LINE 群組"
-            className={`w-10 h-10 rounded-full flex items-center justify-center transition-all cursor-pointer shadow-xs ${
-              shareMode
-                ? 'bg-emerald-600 text-white ring-2 ring-emerald-300'
-                : 'bg-slate-100 hover:bg-slate-200 text-emerald-700'
-            }`}
-          >
-            <Share2 className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setMobileSearchOpen((v) => !v)}
-            title="搜尋"
-            className="ais-fivestar-mobile-toggle md:hidden w-10 h-10 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-800 cursor-pointer"
-          >
-            <Search className="w-4 h-4" />
-          </button>
-
-          <button
-            type="button"
-            disabled={Boolean(activeModulePerm && !activeModulePerm.canCreate)}
-            onClick={() => openDrawerCreate()}
-            title={
-              activeModulePerm && !activeModulePerm.canCreate
-                ? '此 AI 軟體未續約：僅能查看舊資料，不能新增資料'
-                : '新增目前模組專屬資料'
-            }
-            className={`w-10 h-10 rounded-full flex items-center justify-center shadow-sm transition-transform ${
-              activeModulePerm && !activeModulePerm.canCreate
-                ? 'bg-slate-300 text-slate-500 cursor-not-allowed'
-                : 'bg-[#cc0000] hover:bg-[#b00000] text-white cursor-pointer active:scale-95'
-            }`}
-          >
-            {activeModulePerm && !activeModulePerm.canCreate ? (
-              <Lock className="w-4 h-4" />
-            ) : (
-              <Plus className="w-5 h-5" />
-            )}
-          </button>
-        </div>
-      </header>
-
-      {/* Mobile Collapsible Search Bar */}
-      {mobileSearchOpen && (
-        <div className="ais-fivestar-search-mobile md:hidden bg-white border-b border-slate-200 px-4 py-2.5">
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            placeholder={activeConf ? activeConf.searchMsg : '🔍 搜尋資料...'}
-            className="w-full rounded-full bg-slate-100 px-4 py-2 text-sm text-slate-800 focus:outline-none"
-          />
         </div>
       )}
 
-      {/* ================= MAIN WRAPPER (Sidebar + Content) ================= */}
+      {/* Password-Protected CRUD Master Control Strip (Visible ONLY when unlocked) */}
+      {crudMode && (
+        <div className="bg-amber-950/60 border-b border-amber-500/50 px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-amber-200 font-bold">
+            <Unlock className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>頁面修改（CRUD）已解鎖 · 可修改標題、底色、個人需求、職業與選單順序</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onChangePortalTheme && (
+              <button
+                type="button"
+                onClick={() => setCrudPaletteOpen((v) => !v)}
+                className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-amber-500/60 text-amber-200 font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+              >
+                <Palette className="w-3.5 h-3.5" />
+                <span>底色：{activeThemeMeta.label}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setAddSidebarModalOpen(true)}
+              className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            >
+              <FolderPlus className="w-3.5 h-3.5 text-sky-400" />
+              <span>增項目</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setSidebarReorderMode(true);
+                setMobileSidebarOpen(true);
+              }}
+              className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            >
+              <GripVertical className="w-3.5 h-3.5 text-amber-400" />
+              <span>選單換位</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPackModalOpen(true)}
+              className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            >
+              <Sliders className="w-3.5 h-3.5 text-emerald-400" />
+              <span>開通模組</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setCrudNewPassInput('');
+                setCrudChangePassModalOpen(true);
+              }}
+              className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              <span>改密碼</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveAndLockCrud}
+              className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>存檔並返回</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MAIN WRAPPER (On-Demand Slide-Out Drawer + Full-Width Content) ================= */}
       <div className="flex flex-1 relative">
         <div
           onClick={() => setMobileSidebarOpen(false)}
           aria-hidden={!mobileSidebarOpen}
-          className={`ais-fivestar-sidebar-backdrop fixed inset-0 bg-slate-950/50 backdrop-blur-[1px] z-30 md:hidden transition-opacity duration-200 ${
+          className={`fixed inset-0 bg-black/55 backdrop-blur-[2px] z-40 transition-opacity duration-200 ${
             mobileSidebarOpen
               ? 'opacity-100 pointer-events-auto'
               : 'opacity-0 pointer-events-none'
           }`}
         />
 
-        {/* LEFT SIDEBAR (Desktop Collapsible 258px <-> 76px · Mobile Slide-Out Drawer) */}
+        {/* RIGHT THREE-LINE [☰] CATEGORIZED COLLAPSIBLE DETAIL DRAWER */}
         <aside
-          className={`ais-fivestar-sidebar bg-white border-r border-slate-200 flex flex-col shrink-0 transition-transform md:transition-all duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] fixed md:static inset-y-0 left-0 z-40 w-[272px] max-w-[84vw] shadow-2xl md:shadow-none ${
+          aria-label="右側工作區細節收納抽屜"
+          className={`bg-slate-900 border-l border-slate-800 text-slate-100 flex flex-col shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] fixed inset-y-0 right-0 z-50 w-[310px] max-w-[88vw] shadow-2xl ${
             mobileSidebarOpen
-              ? 'ais-sidebar-open translate-x-0 pointer-events-auto'
-              : '-translate-x-full pointer-events-none md:translate-x-0 md:pointer-events-auto'
-          } ${sidebarCollapsed ? 'md:w-[76px]' : 'md:w-[258px]'}`}
+              ? 'translate-x-0 pointer-events-auto'
+              : 'translate-x-full pointer-events-none'
+          }`}
         >
-          {/* Mobile Drawer Top Bar with Close Button */}
-          <div className="ais-fivestar-mobile-toggle flex md:hidden items-center justify-between px-3.5 h-13 border-b border-slate-200 shrink-0">
-            <span className="text-sm font-bold text-slate-900">AI 軟體模組抽屜</span>
-            <button
-              type="button"
-              onClick={() => setMobileSidebarOpen(false)}
-              aria-label="收合模組抽屜"
-              className="min-w-[40px] min-h-[40px] rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+          {/* Drawer Top Bar */}
+          <div className="flex items-center justify-between px-3.5 h-13 border-b border-slate-800 shrink-0 gap-2">
+            <div className="min-w-0">
+              <div className="text-sm font-bold text-slate-100 truncate">工作區細節收納選單</div>
+              <div className="text-[11px] font-mono text-emerald-400 truncate">
+                {member?.mid || memberMid} · 依分類開合細節
+              </div>
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const allOpen =
+                    drawerSections.nav &&
+                    drawerSections.modules &&
+                    drawerSections.font &&
+                    drawerSections.image &&
+                    drawerSections.theme &&
+                    drawerSections.cloud;
+                  const nextVal = !allOpen;
+                  setDrawerSections({
+                    nav: nextVal,
+                    modules: nextVal,
+                    font: nextVal,
+                    image: nextVal,
+                    theme: nextVal,
+                    cloud: nextVal,
+                  });
+                  const nextPacks: Record<string, boolean> = {};
+                  orderedSidebarPacks.forEach((p) => {
+                    nextPacks[p.baseKey] = nextVal;
+                  });
+                  setExpandedDrawerPacks(nextPacks);
+                }}
+                className="h-8 px-2 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[11px] font-semibold text-slate-300 whitespace-nowrap cursor-pointer"
+              >
+                {drawerSections.nav &&
+                drawerSections.modules &&
+                drawerSections.font &&
+                drawerSections.image &&
+                drawerSections.theme &&
+                drawerSections.cloud
+                  ? '全收合'
+                  : '全展開'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileSidebarOpen(false)}
+                aria-label="收合模組抽屜"
+                className="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 flex items-center justify-center cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
-          {/* Sidebar Header: Personal/Pro Home Shortcut + Draggable Core Nav Shortcuts */}
-          <div className="pt-2 px-2 shrink-0 space-y-1">
-            <button
-              type="button"
-              onClick={() => handleSwitchSys('HOME')}
-              className={`w-full flex items-center rounded-xl transition-colors cursor-pointer ${
-                sidebarCollapsed
-                  ? 'flex-col py-2.5 justify-center gap-1'
-                  : 'px-2.5 h-10 gap-2.5'
-              } ${
-                activeSys === 'HOME'
-                  ? 'bg-slate-900 text-white font-bold shadow-xs'
-                  : 'bg-slate-100/90 hover:bg-slate-200/80 text-slate-800 font-semibold'
-              }`}
-            >
-              <Home className={`w-4 h-4 shrink-0 ${activeSys === 'HOME' ? 'text-amber-400' : 'text-slate-700'}`} />
-              <span className={sidebarCollapsed ? 'text-[10px] truncate' : 'text-sm truncate'}>
-                首頁（私人 / 專業）
-              </span>
-            </button>
-            {sidebarTopOrder.map((navId, navIdx) => {
-              const isDragTarget = dragOverTopId === navId && draggedTopId !== navId;
-              const isBeingDragged = draggedTopId === navId;
+          {/* Drawer Scroll Body: Quick Shortcuts + Sync/Share + Categorized Collapsible Detail Accordions */}
+          <div className="flex-1 overflow-y-auto p-2.5 pb-6 space-y-2.5">
+            {/* Primary Right-Drawer Shortcuts: 組織網 / 訂購中心 / 雲端 / 早餐店 */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setAiQuickMenuOpen(false);
+                  handleSwitchSys('ORG_TREE');
+                  setMobileSidebarOpen(false);
+                }}
+                className={`h-9 px-2.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+                  activeSys === 'ORG_TREE'
+                    ? 'bg-emerald-600/20 border-emerald-500/70 text-emerald-300'
+                    : 'bg-slate-950/85 hover:bg-slate-800 border-slate-800 text-slate-200'
+                }`}
+              >
+                <Network className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                <span className="truncate">組織網</span>
+              </button>
 
-              const renderCoreButton = () => {
-                if (navId === 'ALL') {
-                  return (
-                    <button
-                      type="button"
-                      onClick={resetAllFilters}
-                      className={`flex-1 min-w-0 flex items-center rounded-xl transition-colors cursor-pointer ${
-                        sidebarCollapsed
-                          ? 'flex-col py-2.5 justify-center gap-1'
-                          : 'px-2.5 h-10 gap-2.5'
-                      } ${
-                        activeSys === 'ALL'
-                          ? 'bg-slate-200/80 font-bold text-slate-900'
-                          : 'hover:bg-slate-100 text-slate-700'
-                      }`}
-                    >
-                      <Home className="w-4 h-4 text-slate-600 shrink-0" />
-                      <span className={sidebarCollapsed ? 'text-[10px] truncate' : 'text-sm truncate'}>
-                        全部模組總覽
-                      </span>
-                    </button>
-                  );
-                }
-                if (navId === 'ORG_TREE') {
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => handleSwitchSys('ORG_TREE')}
-                      className={`flex-1 min-w-0 flex items-center rounded-xl transition-colors cursor-pointer ${
-                        sidebarCollapsed
-                          ? 'flex-col py-2.5 justify-center gap-1'
-                          : 'px-2.5 h-10 gap-2.5'
-                      } ${
-                        activeSys === 'ORG_TREE'
-                          ? 'bg-slate-200/80 font-bold text-slate-900'
-                          : 'hover:bg-slate-100 text-slate-700'
-                      }`}
-                    >
-                      <Network className="w-4 h-4 text-indigo-600 shrink-0" />
-                      <span className={sidebarCollapsed ? 'text-[10px] truncate' : 'text-sm truncate'}>
-                        組織網矩陣 ({memberMid})
-                      </span>
-                    </button>
-                  );
-                }
-                if (navId === 'BOOKING') {
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => handleSwitchSys('BOOKING')}
-                      className={`flex-1 min-w-0 flex items-center rounded-xl transition-colors cursor-pointer ${
-                        sidebarCollapsed
-                          ? 'flex-col py-2.5 justify-center gap-1'
-                          : 'px-2.5 h-10 justify-between gap-2'
-                      } ${
-                        activeSys === 'BOOKING'
-                          ? 'bg-slate-200/80 font-bold text-slate-900'
-                          : 'hover:bg-slate-100 text-slate-700'
-                      }`}
-                    >
-                      <div className={`flex items-center min-w-0 ${sidebarCollapsed ? 'flex-col gap-1' : 'gap-2.5'}`}>
-                        <CalendarClock className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <span className={sidebarCollapsed ? 'text-[10px] truncate' : 'text-sm truncate'}>
-                          AI 個人預約
-                        </span>
-                      </div>
-                      {!sidebarCollapsed && (
-                        <span className="text-[11px] font-mono tabular-nums text-emerald-700 font-semibold shrink-0">
-                          {sysCounts.BOOKING || 0}
-                        </span>
-                      )}
-                    </button>
-                  );
-                }
-                if (navId === 'TODO_BOARD') {
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!unlockedPacks.includes('TODO')) {
-                          const next = [...unlockedPacks, 'TODO'];
-                          persistUnlockedPacks(next);
-                          syncMemberPurchasedProductsToNodes(memberMid);
-                          notifyNodesUpdated(memberMid);
-                          onNodesChanged?.();
-                          showToast('已免費開通「代辦事項系統 (TODO_M/T)」30 天體驗並同步加入名下節點清冊！');
-                        }
-                        handleSwitchSys('TODO_BOARD');
-                      }}
-                      className={`flex-1 min-w-0 flex items-center rounded-xl transition-colors cursor-pointer ${
-                        sidebarCollapsed
-                          ? 'flex-col py-2.5 justify-center gap-1'
-                          : 'px-2.5 h-10 justify-between gap-2'
-                      } ${
-                        activeSys === 'TODO_BOARD' || activeSys === 'TODO_M' || activeSys === 'TODO_T'
-                          ? 'bg-slate-200/80 font-bold text-slate-900'
-                          : 'hover:bg-slate-100 text-slate-700'
-                      }`}
-                    >
-                      <div className={`flex items-center min-w-0 ${sidebarCollapsed ? 'flex-col gap-1' : 'gap-2.5'}`}>
-                        <ListTodo className="w-4 h-4 text-blue-600 shrink-0" />
-                        <span className={sidebarCollapsed ? 'text-[10px] truncate' : 'text-sm truncate'}>
-                          個人待辦任務面板
-                        </span>
-                      </div>
-                      {!sidebarCollapsed && (
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {overdueTodoCount > 0 && (
-                            <span className="text-[10px] font-bold text-rose-600 tabular-nums">
-                              {overdueTodoCount}逾期
-                            </span>
-                          )}
-                          <span className="text-[11px] font-mono tabular-nums text-blue-700 font-semibold">
-                            {sysCounts.TODO_T || 0}
-                          </span>
-                        </div>
-                      )}
-                    </button>
-                  );
-                }
-                return (
+              <button
+                type="button"
+                onClick={() => {
+                  setAiQuickMenuOpen(false);
+                  handleSwitchSys('ORDER_STORE');
+                  setMobileSidebarOpen(false);
+                }}
+                className={`h-9 px-2.5 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer ${
+                  activeSys === 'ORDER_STORE'
+                    ? 'bg-amber-950/70 border-amber-500/70 text-amber-300'
+                    : 'bg-slate-950/85 hover:bg-slate-800 border-slate-800 text-slate-200'
+                }`}
+              >
+                <ShoppingBag className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span className="truncate">訂購中心</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileSidebarOpen(false);
+                  setCloudModalOpen(true);
+                }}
+                className="h-9 px-2.5 rounded-lg bg-slate-950/85 hover:bg-slate-800 border border-slate-800 text-sky-400 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+              >
+                <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">雲端 ({cloudVault.sheetTabs.length})</span>
+              </button>
+
+              {onOpenBreakfastSystem && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileSidebarOpen(false);
+                    onOpenBreakfastSystem();
+                  }}
+                  className="h-9 px-2.5 rounded-lg bg-amber-950/40 hover:bg-amber-950/70 border border-amber-500/45 text-amber-300 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+                >
+                  <UtensilsCrossed className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">早餐店 POS</span>
+                </button>
+              )}
+            </div>
+
+            {/* Quick Action Strip: Cloud Sync & LINE Share */}
+            <div className="grid grid-cols-2 gap-1.5">
+              <button
+                type="button"
+                onClick={() => void syncWorkspaceFromCloud(true)}
+                disabled={workspaceCloudSyncing}
+                className="h-8 px-2.5 rounded-lg bg-slate-950/80 hover:bg-slate-800 border border-slate-800 text-sky-400 text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${workspaceCloudSyncing ? 'animate-spin' : ''}`} />
+                <span>雲端同步</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleToggleShareMode();
+                  setMobileSidebarOpen(false);
+                }}
+                className={`h-8 px-2.5 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                  shareMode
+                    ? 'bg-emerald-600 border-emerald-500 text-white'
+                    : 'bg-slate-950/80 hover:bg-slate-800 border-slate-800 text-emerald-400'
+                }`}
+              >
+                <Share2 className="w-3.5 h-3.5 shrink-0" />
+                <span>{shareMode ? '結束分享' : 'LINE 分享'}</span>
+              </button>
+            </div>
+
+            {/* DETAIL GROUP 1: 快速工作區分頁 */}
+            <div className="rounded-xl bg-slate-950/70 border border-slate-800 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => toggleDrawerSection('nav')}
+                aria-expanded={drawerSections.nav}
+                className="w-full px-3 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-800/60 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Home className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span className="text-xs font-bold text-slate-100 truncate">快速工作區分頁</span>
+                </div>
+                {drawerSections.nav ? (
+                  <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                )}
+              </button>
+
+              {drawerSections.nav && (
+                <div className="px-2 pb-2 pt-1 space-y-1 border-t border-slate-800/80">
                   <button
                     type="button"
-                    onClick={() => handleSwitchSys('ORDER_STORE')}
-                    className={`flex-1 min-w-0 flex items-center rounded-xl transition-colors cursor-pointer ${
-                      sidebarCollapsed
-                        ? 'flex-col py-2.5 justify-center gap-1'
-                        : 'px-2.5 h-10 justify-between gap-2'
-                    } ${
-                      activeSys === 'ORDER_STORE'
-                        ? 'bg-amber-50 font-bold text-amber-950'
-                        : 'hover:bg-slate-100 text-slate-700'
+                    onClick={() => handleSwitchSys('HOME')}
+                    className={`w-full flex items-center px-2.5 h-9 gap-2.5 rounded-lg transition-colors cursor-pointer ${
+                      activeSys === 'HOME'
+                        ? 'bg-emerald-600 text-white font-bold'
+                        : 'hover:bg-slate-800/80 text-slate-200 font-semibold'
                     }`}
                   >
-                    <div className={`flex items-center min-w-0 ${sidebarCollapsed ? 'flex-col gap-1' : 'gap-2.5'}`}>
-                      <ShoppingBag className="w-4 h-4 text-amber-600 shrink-0" />
-                      <span className={sidebarCollapsed ? 'text-[10px] truncate' : 'text-sm truncate'}>
-                        AI 軟體訂購系統
-                      </span>
-                    </div>
-                    {!sidebarCollapsed && (
-                      <span className="text-[10px] font-bold text-amber-700 shrink-0">
-                        30天免費
-                      </span>
-                    )}
+                    <Home className="w-4 h-4 shrink-0" />
+                    <span className="text-xs truncate">首頁（私人 / 專業）</span>
                   </button>
-                );
-              };
+                  {sidebarTopOrder.map((navId, navIdx) => {
+                    const isDragTarget = dragOverTopId === navId && draggedTopId !== navId;
+                    const isBeingDragged = draggedTopId === navId;
 
-              return (
-                <div
-                  key={navId}
-                  draggable={!sidebarCollapsed}
-                  onDragStart={(e) => {
-                    setDraggedTopId(navId);
-                    setDraggedPackKey(null);
-                    e.dataTransfer.effectAllowed = 'move';
-                    e.dataTransfer.setData('text/plain', `TOP::${navId}`);
-                  }}
-                  onDragOver={(e) => {
-                    if (!draggedTopId) return;
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = 'move';
-                    if (dragOverTopId !== navId) setDragOverTopId(navId);
-                  }}
-                  onDragLeave={() => {
-                    if (dragOverTopId === navId) setDragOverTopId(null);
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (draggedTopId && draggedTopId !== navId) {
-                      reorderTopNav(draggedTopId, navId);
-                      showToast('已更新左側選單排序！');
-                    }
-                    setDraggedTopId(null);
-                    setDragOverTopId(null);
-                  }}
-                  onDragEnd={() => {
-                    setDraggedTopId(null);
-                    setDragOverTopId(null);
-                  }}
-                  className={`group flex items-center gap-0.5 rounded-xl transition-all ${
-                    isDragTarget ? 'ring-2 ring-[#065fd4] bg-blue-50/70' : ''
-                  } ${isBeingDragged ? 'opacity-45' : ''}`}
-                >
-                  {!sidebarCollapsed && (
-                    <span
-                      title="按住拖移可換位"
-                      className="p-1 text-slate-300 group-hover:text-slate-500 cursor-grab active:cursor-grabbing shrink-0"
-                    >
-                      <GripVertical className="w-3.5 h-3.5" />
-                    </span>
-                  )}
-                  {renderCoreButton()}
-                  {!sidebarCollapsed && sidebarReorderMode && (
-                    <div className="flex items-center gap-0.5 pr-1 shrink-0">
-                      <button
-                        type="button"
-                        disabled={navIdx === 0}
-                        onClick={() => moveTopNavByOffset(navId, -1)}
-                        aria-label="上移"
-                        className="p-1 rounded hover:bg-slate-200 text-slate-600 disabled:opacity-30 cursor-pointer"
-                      >
-                        <ArrowUp className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        disabled={navIdx === sidebarTopOrder.length - 1}
-                        onClick={() => moveTopNavByOffset(navId, 1)}
-                        aria-label="下移"
-                        className="p-1 rounded hover:bg-slate-200 text-slate-600 disabled:opacity-30 cursor-pointer"
-                      >
-                        <ArrowDown className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-
-            <hr className="my-2 border-slate-200" />
-          </div>
-
-          {/* Sidebar Scroll Body: Draggable Unlocked + Custom Modules & Controls */}
-          <div className="flex-1 overflow-y-auto px-2 pb-6 space-y-2.5">
-            {!sidebarCollapsed && (
-              <div className="px-1.5 space-y-1.5">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-xs font-bold text-slate-500 truncate">
-                    我的 AI 選單 ({orderedSidebarPacks.length})
-                  </span>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setAddSidebarModalOpen(true)}
-                      className="px-2 py-1 rounded-lg bg-[#065fd4] hover:bg-blue-700 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>增項目</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setSidebarReorderMode((v) => !v)}
-                      className={`px-2 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-                        sidebarReorderMode
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
-                      }`}
-                    >
-                      {sidebarReorderMode ? '完成' : '換位'}
-                    </button>
-                  </div>
-                </div>
-
-                {sidebarReorderMode ? (
-                  <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-blue-50 border border-blue-200 text-[11px] text-blue-800">
-                    <span>拖移 ⋮⋮ 或點 ↑↓ 換位</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSidebarPackOrder([]);
-                        saveMemberSidebarPackOrder(memberMid, []);
-                        setSidebarTopOrder([...DEFAULT_SIDEBAR_TOP_ORDER]);
-                        saveMemberSidebarTopOrder(memberMid, [...DEFAULT_SIDEBAR_TOP_ORDER]);
-                        showToast('已恢復左側選單預設順序');
-                      }}
-                      className="font-bold text-[#065fd4] hover:underline inline-flex items-center gap-0.5 shrink-0 cursor-pointer"
-                    >
-                      <RotateCcw className="w-3 h-3" />
-                      <span>重設</span>
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex items-center justify-between px-0.5 text-[11px] text-slate-400">
-                    <span>可按住 ⋮⋮ 直接拖移換位</span>
-                    <button
-                      type="button"
-                      onClick={() => setPackModalOpen(true)}
-                      className="font-semibold text-[#065fd4] hover:underline flex items-center gap-0.5 cursor-pointer shrink-0"
-                    >
-                      <Sliders className="w-3 h-3" />
-                      <span>開通設定</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="space-y-2">
-              {orderedSidebarPacks.map((pack, packIdx) => {
-                const IconComp = pack.isCustom ? Layers : getPackIcon(pack.baseKey);
-                const mKey = `${pack.baseKey}_M`;
-                const tKey = `${pack.baseKey}_T`;
-                const mConf = resolveSysConf(mKey);
-                const tConf = resolveSysConf(tKey);
-                const isDragTarget = dragOverPackKey === pack.baseKey && draggedPackKey !== pack.baseKey;
-                const isBeingDragged = draggedPackKey === pack.baseKey;
-
-                return (
-                  <div
-                    key={pack.baseKey}
-                    draggable={!sidebarCollapsed}
-                    onDragStart={(e) => {
-                      setDraggedPackKey(pack.baseKey);
-                      setDraggedTopId(null);
-                      e.dataTransfer.effectAllowed = 'move';
-                      e.dataTransfer.setData('text/plain', `PACK::${pack.baseKey}`);
-                    }}
-                    onDragOver={(e) => {
-                      if (!draggedPackKey) return;
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = 'move';
-                      if (dragOverPackKey !== pack.baseKey) setDragOverPackKey(pack.baseKey);
-                    }}
-                    onDragLeave={() => {
-                      if (dragOverPackKey === pack.baseKey) setDragOverPackKey(null);
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      if (draggedPackKey && draggedPackKey !== pack.baseKey) {
-                        reorderPackKeys(draggedPackKey, pack.baseKey);
-                        showToast(`已調整「${pack.title}」選單順序！`);
+                    const renderCoreButton = () => {
+                      if (navId === 'ALL') {
+                        return (
+                          <button
+                            type="button"
+                            onClick={resetAllFilters}
+                            className={`flex-1 min-w-0 flex items-center px-2.5 h-9 gap-2.5 rounded-lg transition-colors cursor-pointer ${
+                              activeSys === 'ALL'
+                                ? 'bg-slate-800 font-bold text-emerald-400'
+                                : 'hover:bg-slate-800/70 text-slate-300'
+                            }`}
+                          >
+                            <Layers className="w-4 h-4 text-slate-400 shrink-0" />
+                            <span className="text-xs truncate">全部模組總覽 ({sysCounts.ALL || 0})</span>
+                          </button>
+                        );
                       }
-                      setDraggedPackKey(null);
-                      setDragOverPackKey(null);
-                    }}
-                    onDragEnd={() => {
-                      setDraggedPackKey(null);
-                      setDragOverPackKey(null);
-                    }}
-                    className={`rounded-xl transition-all space-y-0.5 ${
-                      isDragTarget
-                        ? 'ring-2 ring-[#065fd4] bg-blue-50/70 p-1'
-                        : sidebarReorderMode
-                        ? 'bg-slate-50/80 border border-slate-200 p-1'
-                        : ''
-                    } ${isBeingDragged ? 'opacity-45' : ''}`}
-                  >
-                    {!sidebarCollapsed && (
-                      <div className="px-1.5 py-0.5 text-[11px] font-bold text-slate-500 flex items-center justify-between gap-1">
-                        <div className="flex items-center gap-1 min-w-0">
+                      if (navId === 'ORG_TREE') {
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => handleSwitchSys('ORG_TREE')}
+                            className={`flex-1 min-w-0 flex items-center px-2.5 h-9 gap-2.5 rounded-lg transition-colors cursor-pointer ${
+                              activeSys === 'ORG_TREE'
+                                ? 'bg-slate-800 font-bold text-emerald-400'
+                                : 'hover:bg-slate-800/70 text-slate-300'
+                            }`}
+                          >
+                            <Network className="w-4 h-4 text-indigo-400 shrink-0" />
+                            <span className="text-xs truncate">組織網矩陣 ({memberMid})</span>
+                          </button>
+                        );
+                      }
+                      if (navId === 'BOOKING') {
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => handleSwitchSys('BOOKING')}
+                            className={`flex-1 min-w-0 flex items-center px-2.5 h-9 justify-between gap-2 rounded-lg transition-colors cursor-pointer ${
+                              activeSys === 'BOOKING'
+                                ? 'bg-slate-800 font-bold text-emerald-400'
+                                : 'hover:bg-slate-800/70 text-slate-300'
+                            }`}
+                          >
+                            <div className="flex items-center min-w-0 gap-2.5">
+                              <CalendarClock className="w-4 h-4 text-emerald-400 shrink-0" />
+                              <span className="text-xs truncate">AI 個人預約</span>
+                            </div>
+                            <span className="text-[11px] font-mono tabular-nums text-emerald-400 font-semibold shrink-0">
+                              {sysCounts.BOOKING || 0}
+                            </span>
+                          </button>
+                        );
+                      }
+                      if (navId === 'TODO_BOARD') {
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!unlockedPacks.includes('TODO')) {
+                                const next = [...unlockedPacks, 'TODO'];
+                                persistUnlockedPacks(next);
+                                syncMemberPurchasedProductsToNodes(memberMid);
+                                notifyNodesUpdated(memberMid);
+                                onNodesChanged?.();
+                                showToast('已免費開通「代辦事項系統 (TODO_M/T)」30 天體驗並同步加入名下節點清冊！');
+                              }
+                              handleSwitchSys('TODO_BOARD');
+                            }}
+                            className={`flex-1 min-w-0 flex items-center px-2.5 h-9 justify-between gap-2 rounded-lg transition-colors cursor-pointer ${
+                              activeSys === 'TODO_BOARD' || activeSys === 'TODO_M' || activeSys === 'TODO_T'
+                                ? 'bg-slate-800 font-bold text-emerald-400'
+                                : 'hover:bg-slate-800/70 text-slate-300'
+                            }`}
+                          >
+                            <div className="flex items-center min-w-0 gap-2.5">
+                              <ListTodo className="w-4 h-4 text-sky-400 shrink-0" />
+                              <span className="text-xs truncate">個人待辦任務面板</span>
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {overdueTodoCount > 0 && (
+                                <span className="text-[10px] font-bold text-rose-400 tabular-nums">
+                                  {overdueTodoCount}逾期
+                                </span>
+                              )}
+                              <span className="text-[11px] font-mono tabular-nums text-sky-400 font-semibold">
+                                {sysCounts.TODO_T || 0}
+                              </span>
+                            </div>
+                          </button>
+                        );
+                      }
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => handleSwitchSys('ORDER_STORE')}
+                          className={`flex-1 min-w-0 flex items-center px-2.5 h-9 justify-between gap-2 rounded-lg transition-colors cursor-pointer ${
+                            activeSys === 'ORDER_STORE'
+                              ? 'bg-amber-950/70 font-bold text-amber-300'
+                              : 'hover:bg-slate-800/70 text-slate-300'
+                          }`}
+                        >
+                          <div className="flex items-center min-w-0 gap-2.5">
+                            <ShoppingBag className="w-4 h-4 text-amber-400 shrink-0" />
+                            <span className="text-xs truncate">AI 軟體訂購系統</span>
+                          </div>
+                          <span className="text-[10px] font-bold text-amber-400 shrink-0">30天免費</span>
+                        </button>
+                      );
+                    };
+
+                    return (
+                      <div
+                        key={navId}
+                        draggable={crudMode}
+                        onDragStart={(e) => {
+                          if (!crudMode) return;
+                          setDraggedTopId(navId);
+                          setDraggedPackKey(null);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', `TOP::${navId}`);
+                        }}
+                        onDragOver={(e) => {
+                          if (!draggedTopId) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (dragOverTopId !== navId) setDragOverTopId(navId);
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverTopId === navId) setDragOverTopId(null);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          if (draggedTopId && draggedTopId !== navId) {
+                            reorderTopNav(draggedTopId, navId);
+                            showToast('已更新選單排序！');
+                          }
+                          setDraggedTopId(null);
+                          setDragOverTopId(null);
+                        }}
+                        onDragEnd={() => {
+                          setDraggedTopId(null);
+                          setDragOverTopId(null);
+                        }}
+                        className={`group flex items-center gap-0.5 rounded-lg transition-all ${
+                          isDragTarget ? 'ring-2 ring-emerald-500 bg-emerald-950/40' : ''
+                        } ${isBeingDragged ? 'opacity-45' : ''}`}
+                      >
+                        {crudMode && (
                           <span
-                            title="按住拖移換位"
-                            className="text-slate-300 hover:text-slate-600 cursor-grab active:cursor-grabbing shrink-0"
+                            title="按住拖移可換位"
+                            className="p-1 text-slate-500 group-hover:text-amber-400 cursor-grab active:cursor-grabbing shrink-0"
                           >
                             <GripVertical className="w-3.5 h-3.5" />
                           </span>
-                          <IconComp className={`w-3.5 h-3.5 shrink-0 ${pack.iconColor || 'text-slate-500'}`} />
-                          <span className="truncate">{pack.title}</span>
-                          {pack.isCustom && (
-                            <span className="text-[10px] font-semibold text-indigo-600 shrink-0">
-                              · 自訂
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-0.5 shrink-0">
-                          {sidebarReorderMode && (
-                            <>
-                              <button
-                                type="button"
-                                disabled={packIdx === 0}
-                                onClick={() => movePackByOffset(pack.baseKey, -1)}
-                                aria-label="上移項目"
-                                className="p-0.5 rounded hover:bg-slate-200 text-slate-600 disabled:opacity-30 cursor-pointer"
-                              >
-                                <ArrowUp className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={packIdx === orderedSidebarPacks.length - 1}
-                                onClick={() => movePackByOffset(pack.baseKey, 1)}
-                                aria-label="下移項目"
-                                className="p-0.5 rounded hover:bg-slate-200 text-slate-600 disabled:opacity-30 cursor-pointer"
-                              >
-                                <ArrowDown className="w-3.5 h-3.5" />
-                              </button>
-                            </>
-                          )}
-                          {pack.isCustom && sidebarReorderMode && (
+                        )}
+                        {renderCoreButton()}
+                        {crudMode && sidebarReorderMode && (
+                          <div className="flex items-center gap-0.5 pr-1 shrink-0">
                             <button
                               type="button"
-                              onClick={() => handleDeleteCustomSidebarModule(pack.baseKey, pack.title)}
-                              title="移除此自訂選單項目"
-                              className="p-0.5 rounded hover:bg-rose-100 text-rose-500 cursor-pointer"
+                              disabled={navIdx === 0}
+                              onClick={() => moveTopNavByOffset(navId, -1)}
+                              aria-label="上移"
+                              className="p-1 rounded hover:bg-slate-800 text-slate-300 disabled:opacity-30 cursor-pointer"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <ArrowUp className="w-3.5 h-3.5" />
                             </button>
-                          )}
-                        </div>
-                      </div>
-                    )}
-
-                    {[mConf, tConf].filter((c): c is SysModuleConfig => Boolean(c)).map((conf) => {
-                      const isActive = activeSys === conf.key;
-                      return (
-                        <button
-                          key={conf.key}
-                          type="button"
-                          onClick={() => handleSwitchSys(conf.key)}
-                          className={`w-full flex items-center rounded-xl transition-colors cursor-pointer ${
-                            sidebarCollapsed
-                              ? 'flex-col py-2.5 justify-center gap-1'
-                              : 'px-3 h-9 justify-between'
-                          } ${
-                            isActive
-                              ? 'bg-slate-200/85 font-bold text-slate-900'
-                              : 'hover:bg-slate-100 text-slate-700'
-                          }`}
-                        >
-                          <div className={`flex items-center min-w-0 ${sidebarCollapsed ? 'flex-col gap-0.5' : 'gap-2.5'}`}>
-                            <IconComp className={`w-4 h-4 shrink-0 ${conf.iconColor}`} />
-                            <span
-                              className={
-                                sidebarCollapsed
-                                  ? 'text-[10px] truncate max-w-[64px]'
-                                  : 'text-xs truncate'
-                              }
+                            <button
+                              type="button"
+                              disabled={navIdx === sidebarTopOrder.length - 1}
+                              onClick={() => moveTopNavByOffset(navId, 1)}
+                              aria-label="下移"
+                              className="p-1 rounded hover:bg-slate-800 text-slate-300 disabled:opacity-30 cursor-pointer"
                             >
-                              {sidebarCollapsed ? conf.name.replace(/^\d+\.\s*/, '').slice(0, 4) : conf.name}
-                            </span>
+                              <ArrowDown className="w-3.5 h-3.5" />
+                            </button>
                           </div>
-                          {!sidebarCollapsed && (
-                            <span className="text-[11px] font-mono tabular-nums text-slate-500 shrink-0">
-                              {sysCounts[conf.key] || 0}
-                            </span>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                );
-              })}
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
-            {sidebarCollapsed ? (
-              <div className="space-y-1.5">
+            {/* DETAIL GROUP 2: 我的 AI 選單（分模組開合主檔／明細） */}
+            <div className="rounded-xl bg-slate-950/70 border border-slate-800 overflow-hidden">
+              <div className="px-3 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-800/60 transition-colors">
                 <button
                   type="button"
-                  onClick={() => setAddSidebarModalOpen(true)}
-                  title="新增左側選單項目"
-                  className="w-full py-2.5 rounded-xl bg-[#065fd4] text-white flex flex-col items-center justify-center gap-1 cursor-pointer"
+                  onClick={() => toggleDrawerSection('modules')}
+                  aria-expanded={drawerSections.modules}
+                  className="flex-1 min-w-0 flex items-center gap-2 text-left cursor-pointer"
                 >
-                  <FolderPlus className="w-4 h-4" />
-                  <span className="text-[10px] font-bold">增項目</span>
+                  <Sparkles className="w-4 h-4 text-sky-400 shrink-0" />
+                  <span className="text-xs font-bold text-slate-100 truncate">
+                    我的 AI 選單 ({orderedSidebarPacks.length})
+                  </span>
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setPackModalOpen(true)}
-                  title="開通 / 管理 10 大產業模組"
-                  className="w-full py-2.5 rounded-xl bg-blue-50 text-[#065fd4] flex flex-col items-center justify-center gap-1 cursor-pointer"
-                >
-                  <Sliders className="w-4 h-4" />
-                  <span className="text-[10px] font-bold">模組</span>
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {crudMode ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setAddSidebarModalOpen(true)}
+                        className="px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold flex items-center gap-0.5 cursor-pointer whitespace-nowrap"
+                      >
+                        <Plus className="w-3 h-3" />
+                        <span>增項目</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSidebarReorderMode((v) => !v)}
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border cursor-pointer whitespace-nowrap ${
+                          sidebarReorderMode
+                            ? 'bg-amber-600 text-white border-amber-500'
+                            : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                        }`}
+                      >
+                        {sidebarReorderMode ? '完成' : '換位'}
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileSidebarOpen(false);
+                        handleOpenCrudPasswordModal();
+                      }}
+                      className="text-[10px] font-semibold text-amber-400 hover:underline flex items-center gap-0.5 cursor-pointer"
+                    >
+                      <Lock className="w-3 h-3" />
+                      <span>解鎖</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => toggleDrawerSection('modules')}
+                    aria-label="開合 AI 選單分組"
+                    className="text-slate-400 hover:text-slate-200 cursor-pointer"
+                  >
+                    {drawerSections.modules ? (
+                      <ChevronUp className="w-4 h-4" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
               </div>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setAddSidebarModalOpen(true)}
-                  className="w-full py-2 px-3 rounded-xl border border-dashed border-slate-300 hover:border-[#065fd4] hover:bg-blue-50/50 text-slate-600 hover:text-[#065fd4] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                >
-                  <FolderPlus className="w-4 h-4" />
-                  <span>新增自訂選單項目</span>
-                </button>
 
-                <hr className="border-slate-200" />
+              {drawerSections.modules && (
+                <div className="px-2 pb-2.5 pt-1.5 space-y-1.5 border-t border-slate-800/80">
+                  {crudMode && sidebarReorderMode && (
+                    <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-950/60 border border-amber-500/40 text-[11px] text-amber-200">
+                      <span>拖移 ⋮⋮ 或點 ↑↓ 換位</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSidebarPackOrder([]);
+                          saveMemberSidebarPackOrder(memberMid, []);
+                          setSidebarTopOrder([...DEFAULT_SIDEBAR_TOP_ORDER]);
+                          saveMemberSidebarTopOrder(memberMid, [...DEFAULT_SIDEBAR_TOP_ORDER]);
+                          showToast('已恢復選單預設順序');
+                        }}
+                        className="font-bold text-amber-300 hover:underline inline-flex items-center gap-0.5 shrink-0 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        <span>重設</span>
+                      </button>
+                    </div>
+                  )}
 
-                {/* 字體調節面板 */}
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-800">字體與字級設定</span>
-                    <span className="px-2 py-0.5 rounded bg-[#065fd4] text-white text-[11px] font-mono font-bold">
-                      {fontScalePx}px
-                    </span>
-                  </div>
+                  {orderedSidebarPacks.map((pack, packIdx) => {
+                    const IconComp = pack.isCustom ? Layers : getPackIcon(pack.baseKey);
+                    const mKey = `${pack.baseKey}_M`;
+                    const tKey = `${pack.baseKey}_T`;
+                    const mConf = resolveSysConf(mKey);
+                    const tConf = resolveSysConf(tKey);
+                    const subConfs = [mConf, tConf].filter((c): c is SysModuleConfig => Boolean(c));
+                    const packTotalCount =
+                      (sysCounts[mKey] || 0) + (sysCounts[tKey] || 0);
+                    const isPackActive = activeSys === mKey || activeSys === tKey;
+                    const isPackExpanded =
+                      expandedDrawerPacks[pack.baseKey] !== undefined
+                        ? expandedDrawerPacks[pack.baseKey]
+                        : isPackActive || sidebarReorderMode;
+                    const isDragTarget = dragOverPackKey === pack.baseKey && draggedPackKey !== pack.baseKey;
+                    const isBeingDragged = draggedPackKey === pack.baseKey;
 
-                  {/* 字型下拉選單 */}
+                    return (
+                      <div
+                        key={pack.baseKey}
+                        draggable={crudMode}
+                        onDragStart={(e) => {
+                          if (!crudMode) return;
+                          setDraggedPackKey(pack.baseKey);
+                          setDraggedTopId(null);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', `PACK::${pack.baseKey}`);
+                        }}
+                        onDragOver={(e) => {
+                          if (!draggedPackKey) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
+                          if (dragOverPackKey !== pack.baseKey) setDragOverPackKey(pack.baseKey);
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverPackKey === pack.baseKey) setDragOverPackKey(null);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          if (draggedPackKey && draggedPackKey !== pack.baseKey) {
+                            reorderPackKeys(draggedPackKey, pack.baseKey);
+                            showToast(`已調整「${pack.title}」選單順序！`);
+                          }
+                          setDraggedPackKey(null);
+                          setDragOverPackKey(null);
+                        }}
+                        onDragEnd={() => {
+                          setDraggedPackKey(null);
+                          setDragOverPackKey(null);
+                        }}
+                        className={`rounded-lg border transition-all ${
+                          isDragTarget
+                            ? 'ring-2 ring-emerald-500 bg-emerald-950/40 border-emerald-500/60'
+                            : isPackActive
+                              ? 'bg-slate-900/90 border-emerald-500/40'
+                              : 'bg-slate-900/40 border-slate-800/80'
+                        } ${isBeingDragged ? 'opacity-45' : ''}`}
+                      >
+                        {/* Module Pack Accordion Row */}
+                        <div className="px-2 py-1.5 flex items-center justify-between gap-1">
+                          <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                            {crudMode && (
+                              <span
+                                title="按住拖移換位"
+                                className="text-slate-500 hover:text-amber-400 cursor-grab active:cursor-grabbing shrink-0"
+                              >
+                                <GripVertical className="w-3.5 h-3.5" />
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => toggleDrawerPack(pack.baseKey)}
+                              aria-expanded={isPackExpanded}
+                              className="flex-1 min-w-0 flex items-center justify-between gap-1.5 text-left cursor-pointer"
+                            >
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                <IconComp
+                                  className={`w-3.5 h-3.5 shrink-0 ${
+                                    isPackActive ? 'text-emerald-400' : 'text-sky-400'
+                                  }`}
+                                />
+                                <span
+                                  className={`text-xs font-semibold truncate ${
+                                    isPackActive ? 'text-emerald-300' : 'text-slate-200'
+                                  }`}
+                                >
+                                  {pack.title}
+                                </span>
+                                {pack.isCustom && (
+                                  <span className="text-[10px] text-sky-400 shrink-0">·自訂</span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                                  {packTotalCount}
+                                </span>
+                                {isPackExpanded ? (
+                                  <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+                                ) : (
+                                  <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+                                )}
+                              </div>
+                            </button>
+                          </div>
+
+                          {crudMode && (
+                            <div className="flex items-center gap-0.5 shrink-0">
+                              {sidebarReorderMode && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={packIdx === 0}
+                                    onClick={() => movePackByOffset(pack.baseKey, -1)}
+                                    aria-label="上移項目"
+                                    className="p-0.5 rounded hover:bg-slate-800 text-slate-300 disabled:opacity-30 cursor-pointer"
+                                  >
+                                    <ArrowUp className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={packIdx === orderedSidebarPacks.length - 1}
+                                    onClick={() => movePackByOffset(pack.baseKey, 1)}
+                                    aria-label="下移項目"
+                                    className="p-0.5 rounded hover:bg-slate-800 text-slate-300 disabled:opacity-30 cursor-pointer"
+                                  >
+                                    <ArrowDown className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
+                              {pack.isCustom && sidebarReorderMode && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteCustomSidebarModule(pack.baseKey, pack.title)}
+                                  title="移除此自訂選單項目"
+                                  className="p-0.5 rounded hover:bg-rose-950 text-rose-400 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Expandable Sub-Details: 主檔 & 追蹤/明細 */}
+                        {isPackExpanded && subConfs.length > 0 && (
+                          <div className="px-1.5 pb-1.5 pt-1 space-y-1 border-t border-slate-800/70">
+                            {subConfs.map((conf) => {
+                              const isActive = activeSys === conf.key;
+                              return (
+                                <button
+                                  key={conf.key}
+                                  type="button"
+                                  onClick={() => handleSwitchSys(conf.key)}
+                                  className={`w-full flex items-center px-2.5 h-8 justify-between rounded-md transition-colors cursor-pointer ${
+                                    isActive
+                                      ? 'bg-emerald-600/20 border border-emerald-500/40 font-bold text-emerald-300'
+                                      : 'hover:bg-slate-800/80 text-slate-300'
+                                  }`}
+                                >
+                                  <span className="text-[11px] truncate">• {conf.name}</span>
+                                  <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
+                                    {sysCounts[conf.key] || 0}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+
+                  {crudMode && (
+                    <div className="grid grid-cols-2 gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setAddSidebarModalOpen(true)}
+                        className="py-1.5 px-2 rounded-lg border border-dashed border-slate-700 hover:border-emerald-500 text-slate-300 hover:text-emerald-300 text-xs font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                      >
+                        <FolderPlus className="w-3.5 h-3.5" />
+                        <span>自訂選單</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPackModalOpen(true)}
+                        className="py-1.5 px-2 rounded-lg border border-slate-700 hover:border-sky-500 bg-slate-900 text-sky-300 text-xs font-semibold flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                      >
+                        <Sliders className="w-3.5 h-3.5" />
+                        <span>開通模組</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* DETAIL GROUP 3: 字體與字級設定 */}
+            <div className="rounded-xl bg-slate-950/70 border border-slate-800 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => toggleDrawerSection('font')}
+                aria-expanded={drawerSections.font}
+                className="w-full px-3 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-800/60 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <FileText className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span className="text-xs font-bold text-slate-100 truncate">字體與字級設定</span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-600/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-mono font-bold">
+                    {fontScalePx}px
+                  </span>
+                  {drawerSections.font ? (
+                    <ChevronUp className="w-4 h-4 text-slate-400" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-slate-400" />
+                  )}
+                </div>
+              </button>
+
+              {drawerSections.font && (
+                <div className="px-3 pb-3 pt-2 space-y-2 border-t border-slate-800/80">
                   <select
                     aria-label="側欄選擇字體"
                     value={fontFamilyKey}
                     onChange={(e) =>
                       updateWorkspaceFont({ family: e.target.value as FontFamilyKey })
                     }
-                    className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-[#065fd4] cursor-pointer"
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-100 focus:outline-none focus:border-emerald-500 cursor-pointer"
                   >
                     {FONT_FAMILY_OPTIONS.map((opt) => (
                       <option
@@ -2747,14 +3561,13 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                     ))}
                   </select>
 
-                  {/* 字級下拉選單 */}
                   <select
                     aria-label="側欄選擇字體大小"
                     value={String(fontScalePx)}
                     onChange={(e) =>
                       updateWorkspaceFont({ sizePx: Number(e.target.value) || 16 })
                     }
-                    className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:outline-none focus:border-[#065fd4] cursor-pointer"
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-100 focus:outline-none focus:border-emerald-500 cursor-pointer"
                   >
                     {FONT_SIZE_OPTIONS.map((opt) => (
                       <option key={opt.px} value={String(opt.px)}>
@@ -2771,7 +3584,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                           sizePx: Math.max(13, Number((fontScalePx - 1).toFixed(0))),
                         })
                       }
-                      className="py-1.5 px-2 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg text-xs font-bold text-slate-700 cursor-pointer"
+                      className="py-1.5 px-2 bg-slate-900 hover:bg-slate-800 border border-slate-700 rounded-lg text-xs font-bold text-slate-200 cursor-pointer"
                     >
                       A- 縮小
                     </button>
@@ -2782,21 +3595,42 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                           sizePx: Math.min(22, Number((fontScalePx + 1).toFixed(0))),
                         })
                       }
-                      className="py-1.5 px-2 bg-[#065fd4] hover:bg-blue-700 text-white rounded-lg text-xs font-bold cursor-pointer"
+                      className="py-1.5 px-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-bold cursor-pointer"
                     >
                       A+ 放大
                     </button>
                   </div>
                 </div>
+              )}
+            </div>
 
-                {/* 圖片格式面板 */}
-                <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
-                  <div className="flex items-center justify-between gap-1">
-                    <div className="text-xs font-bold text-slate-800">圖片格式</div>
-                    <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 border border-blue-200 px-1.5 py-0.5 rounded">
-                      HD 自動取正中
-                    </span>
-                  </div>
+            {/* DETAIL GROUP 4: 圖片格式設定 */}
+            <div className="rounded-xl bg-slate-950/70 border border-slate-800 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => toggleDrawerSection('image')}
+                aria-expanded={drawerSections.image}
+                className="w-full px-3 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-800/60 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <ImageIcon className="w-4 h-4 text-sky-400 shrink-0" />
+                  <span className="text-xs font-bold text-slate-100 truncate">圖片格式設定</span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="text-[10px] font-semibold text-sky-300">
+                    {aspectMode === 'detail' ? '明細滾動' : aspectMode}
+                  </span>
+                  {drawerSections.image ? (
+                    <ChevronUp className="w-4 h-4 text-slate-400" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-slate-400" />
+                  )}
+                </div>
+              </button>
+
+              {drawerSections.image && (
+                <div className="px-3 pb-3 pt-2 space-y-2 border-t border-slate-800/80">
+                  <div className="text-[10px] font-semibold text-sky-300">HD 自動取正中比例</div>
                   <div className="grid grid-cols-2 gap-1.5">
                     {[
                       { id: '16/9' as AspectMode, label: 'YouTube 16:9' },
@@ -2810,8 +3644,8 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                         onClick={() => setAspectMode(opt.id)}
                         className={`py-1.5 px-2 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
                           aspectMode === opt.id
-                            ? 'bg-slate-900 text-white border-slate-900'
-                            : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'
+                            ? 'bg-emerald-600 text-white border-emerald-500'
+                            : 'bg-slate-900 text-slate-300 border-slate-700 hover:bg-slate-800'
                         }`}
                       >
                         {opt.label}
@@ -2822,25 +3656,163 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                       onClick={() => setAspectMode('detail')}
                       className={`col-span-2 py-1.5 px-2 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
                         aspectMode === 'detail'
-                          ? 'bg-slate-900 text-white border-slate-900'
-                          : 'bg-white text-purple-700 border-slate-300 hover:bg-slate-100'
+                          ? 'bg-emerald-600 text-white border-emerald-500'
+                          : 'bg-slate-900 text-sky-300 border-slate-700 hover:bg-slate-800'
                       }`}
                     >
                       照片明細 (可滾動)
                     </button>
                   </div>
                 </div>
+              )}
+            </div>
 
-                {/* Scoped Quick Shortcuts */}
-                <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-3 space-y-1.5">
-                  <div className="text-[11px] font-bold text-blue-900 flex items-center gap-1">
-                    <Layers className="w-3.5 h-3.5 text-[#065fd4]" />
-                    <span>專屬會員整合服務</span>
-                  </div>
+            {/* DETAIL GROUP 5: 24 款底色主題與頁面修改（CRUD） */}
+            <div className="rounded-xl bg-slate-950/70 border border-slate-800 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => toggleDrawerSection('theme')}
+                aria-expanded={drawerSections.theme}
+                className="w-full px-3 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-800/60 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <Palette className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span className="text-xs font-bold text-slate-100 truncate">
+                    底色主題與頁面修改
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span
+                    className="w-3.5 h-3.5 rounded-full border border-slate-500"
+                    style={{ backgroundColor: activeThemeMeta.canvasHex }}
+                  />
+                  {drawerSections.theme ? (
+                    <ChevronUp className="w-4 h-4 text-slate-400" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-slate-400" />
+                  )}
+                </div>
+              </button>
+
+              {drawerSections.theme && (
+                <div className="px-3 pb-3 pt-2 space-y-2.5 border-t border-slate-800/80">
+                  {onChangePortalTheme && (
+                    <>
+                      <div>
+                        <div className="text-[10px] font-bold text-slate-400 mb-1.5">
+                          深色系（12 色）· 目前：{activeThemeMeta.label}
+                        </div>
+                        <div className="grid grid-cols-6 gap-1.5">
+                          {darkThemeList.map((t) => {
+                            const selected = t.id === portalThemeId;
+                            return (
+                              <button
+                                key={t.id}
+                                type="button"
+                                title={t.label}
+                                aria-label={t.label}
+                                onClick={() => onChangePortalTheme(t.id)}
+                                className={`h-7 rounded-md border flex items-center justify-center transition-transform cursor-pointer ${
+                                  selected
+                                    ? 'border-emerald-400 ring-2 ring-emerald-400/50 scale-105'
+                                    : 'border-slate-700 hover:scale-105'
+                                }`}
+                                style={{ backgroundColor: t.canvasHex }}
+                              >
+                                {selected && <Check className="w-3 h-3 text-white" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div>
+                        <div className="text-[10px] font-bold text-slate-400 mb-1.5">淺色系（12 色）</div>
+                        <div className="grid grid-cols-6 gap-1.5">
+                          {lightThemeList.map((t) => {
+                            const selected = t.id === portalThemeId;
+                            return (
+                              <button
+                                key={t.id}
+                                type="button"
+                                title={t.label}
+                                aria-label={t.label}
+                                onClick={() => onChangePortalTheme(t.id)}
+                                className={`h-7 rounded-md border flex items-center justify-center transition-transform cursor-pointer ${
+                                  selected
+                                    ? 'border-emerald-600 ring-2 ring-emerald-500/40 scale-105'
+                                    : 'border-slate-400/60 hover:scale-105'
+                                }`}
+                                style={{ backgroundColor: t.canvasHex }}
+                              >
+                                {selected && <Check className="w-3 h-3 text-slate-900" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </>
+                  )}
+
+                  {crudMode ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleSaveAndLockCrud();
+                        setMobileSidebarOpen(false);
+                      }}
+                      className="w-full h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>存檔並鎖定頁面修改</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileSidebarOpen(false);
+                        handleOpenCrudPasswordModal();
+                      }}
+                      className="w-full h-8 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-amber-500/50 text-amber-300 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      <span>解鎖頁面修改（CRUD）</span>
+                      <Lock className="w-3 h-3 opacity-80" />
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* DETAIL GROUP 6: 專屬會員整合服務 */}
+            <div className="rounded-xl bg-slate-950/70 border border-slate-800 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => toggleDrawerSection('cloud')}
+                aria-expanded={drawerSections.cloud}
+                className="w-full px-3 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-800/60 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <FolderOpen className="w-4 h-4 text-sky-400 shrink-0" />
+                  <span className="text-xs font-bold text-slate-100 truncate">
+                    專屬雲端與整合服務 ({cloudVault.sheetTabs.length}頁)
+                  </span>
+                </div>
+                {drawerSections.cloud ? (
+                  <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+                ) : (
+                  <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+                )}
+              </button>
+
+              {drawerSections.cloud && (
+                <div className="px-3 pb-3 pt-2 space-y-1.5 border-t border-slate-800/80">
                   <button
                     type="button"
-                    onClick={() => setCloudModalOpen(true)}
-                    className="w-full text-left text-xs text-indigo-700 hover:underline font-semibold py-0.5 cursor-pointer flex items-center gap-1"
+                    onClick={() => {
+                      setMobileSidebarOpen(false);
+                      setCloudModalOpen(true);
+                    }}
+                    className="w-full text-left text-xs text-sky-400 hover:underline font-semibold py-1 cursor-pointer flex items-center gap-1.5"
                   >
                     <FolderOpen className="w-3.5 h-3.5 shrink-0" />
                     <span>專屬雲端資料夾 & 試算表 ({cloudVault.sheetTabs.length}頁)</span>
@@ -2848,8 +3820,11 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                   {onNavigateToPortal && (
                     <button
                       type="button"
-                      onClick={onNavigateToPortal}
-                      className="w-full text-left text-xs text-[#065fd4] hover:underline font-semibold py-0.5 cursor-pointer"
+                      onClick={() => {
+                        setMobileSidebarOpen(false);
+                        onNavigateToPortal();
+                      }}
+                      className="w-full text-left text-xs text-slate-300 hover:text-emerald-400 font-semibold py-1 cursor-pointer"
                     >
                       → 切換至個人戰情室 (1+1 節點)
                     </button>
@@ -2857,20 +3832,23 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                   {onNavigateToBooking && (
                     <button
                       type="button"
-                      onClick={onNavigateToBooking}
-                      className="w-full text-left text-xs text-emerald-700 hover:underline font-semibold py-0.5 cursor-pointer"
+                      onClick={() => {
+                        setMobileSidebarOpen(false);
+                        onNavigateToBooking();
+                      }}
+                      className="w-full text-left text-xs text-emerald-400 hover:underline font-semibold py-1 cursor-pointer"
                     >
                       → AI 個人預約 ({bookingProfile ? bookingProfile.licenseId : '免費30天'})
                     </button>
                   )}
                 </div>
-              </>
-            )}
+              )}
+            </div>
           </div>
         </aside>
 
         {/* ================= MAIN CONTENT AREA ================= */}
-        <main className="flex-1 min-w-0 flex flex-col bg-[#f8fafc]">
+        <main className="flex-1 min-w-0 flex flex-col bg-slate-950">
           {/* ================= PERSONAL / PROFESSIONAL DUAL-CARD HOME ================= */}
           {activeSys === 'HOME' && (
             <MemberPersonalProHome
@@ -2880,6 +3858,10 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
               sysCounts={sysCounts}
               overdueTodoCount={overdueTodoCount}
               cloudTabCount={cloudVault.sheetTabs.length}
+              crudMode={crudMode}
+              customWelcomeTitle={customTexts.welcomeTitle}
+              customWelcomeSubtitle={customTexts.welcomeSubtitle}
+              onChangeCustomTexts={updateCustomTexts}
               onEnterModule={(sysKey, ensureBaseKey) => {
                 if (ensureBaseKey) {
                   handleEnsurePackUnlocked(ensureBaseKey);
@@ -2896,192 +3878,27 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
             />
           )}
 
-          {/* Sticky Top Section: Dynamic Filter Chips */}
-          {activeSys !== 'HOME' && activeSys !== 'ORG_TREE' && activeSys !== 'ORDER_STORE' && activeSys !== 'TODO_BOARD' && (
-            <div className="sticky top-[60px] z-20 bg-[#f8fafc]/95 backdrop-blur-md border-b border-slate-200 shadow-xs">
-              {/* Filter Chips Row 1: Category / Module Chips (Horizontally Scrollable) */}
-              <div className="px-3 sm:px-6 py-2.5 flex items-center justify-between gap-3 min-w-0">
-                <HorizontalScrollStrip
-                  theme="light"
-                  ariaLabel="狀態與模組快篩"
-                  wrapperClassName="flex-1 min-w-0"
-                  className="gap-2 py-0.5"
-                >
-                  {activeConf ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setStatusFilter('ALL')}
-                        className={`shrink-0 px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                          statusFilter === 'ALL'
-                            ? 'bg-[#0f172a] text-white'
-                            : 'bg-slate-200/80 hover:bg-slate-300 text-slate-800'
-                        }`}
-                      >
-                        全部 ({catChipCounts.ALL || 0})
-                      </button>
-                      {activeDisplayCats.map((cat) => (
-                        <button
-                          key={cat}
-                          type="button"
-                          onClick={() => setStatusFilter(cat)}
-                          className={`shrink-0 px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                            statusFilter === cat
-                              ? 'bg-[#0f172a] text-white'
-                              : 'bg-slate-200/80 hover:bg-slate-300 text-slate-800'
-                          }`}
-                        >
-                          {cat} ({catChipCounts[cat] || 0})
-                        </button>
-                      ))}
-                    </>
-                  ) : activeSys === 'BOOKING' ? (
-                    <>
-                      {['ALL', '待確認預約', '已確認時段', '已完成服務', '已取消'].map((st) => (
-                        <button
-                          key={st}
-                          type="button"
-                          onClick={() => setStatusFilter(st)}
-                          className={`shrink-0 px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                            statusFilter === st
-                              ? 'bg-[#0f172a] text-white'
-                              : 'bg-slate-200/80 hover:bg-slate-300 text-slate-800'
-                          }`}
-                        >
-                          {st === 'ALL' ? `全部預約 (${catChipCounts.ALL || 0})` : `${st} (${catChipCounts[st] || 0})`}
-                        </button>
-                      ))}
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => handleSwitchSys('ALL')}
-                        className="shrink-0 px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap bg-[#0f172a] text-white cursor-pointer"
-                      >
-                        全部已開通 ({sysCounts.ALL || 0})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (!unlockedPacks.includes('TODO')) {
-                            const next = [...unlockedPacks, 'TODO'];
-                            persistUnlockedPacks(next);
-                          }
-                          handleSwitchSys('TODO_BOARD');
-                        }}
-                        className={`shrink-0 px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap flex items-center gap-1.5 cursor-pointer border transition-colors ${
-                          overdueTodoCount > 0
-                            ? 'bg-rose-50 hover:bg-rose-100 text-rose-800 border-rose-300'
-                            : 'bg-blue-50 hover:bg-blue-100 text-blue-800 border-blue-200'
-                        }`}
-                      >
-                        <ListTodo className="w-3.5 h-3.5" />
-                        <span>個人待辦任務面板 ({sysCounts.TODO_T || 0})</span>
-                        {overdueTodoCount > 0 && (
-                          <span className="px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-bold">
-                            {overdueTodoCount} 逾期
-                          </span>
-                        )}
-                      </button>
-                      {orderedSidebarPacks.map((pack) => {
-                        const mKey = `${pack.baseKey}_M`;
-                        const tKey = `${pack.baseKey}_T`;
-                        const mConf = resolveSysConf(mKey);
-                        const tConf = resolveSysConf(tKey);
-                        return (
-                          <React.Fragment key={pack.baseKey}>
-                            {mConf && (
-                              <button
-                                type="button"
-                                onClick={() => handleSwitchSys(mKey)}
-                                className="shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap bg-slate-200/80 hover:bg-slate-300 text-slate-800 cursor-pointer"
-                              >
-                                {mConf.name} ({sysCounts[mKey] || 0})
-                              </button>
-                            )}
-                            {tConf && (
-                              <button
-                                type="button"
-                                onClick={() => handleSwitchSys(tKey)}
-                                className="shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap bg-slate-200/80 hover:bg-slate-300 text-slate-800 cursor-pointer"
-                              >
-                                {tConf.name} ({sysCounts[tKey] || 0})
-                              </button>
-                            )}
-                          </React.Fragment>
-                        );
-                      })}
-                    </>
-                  )}
-                </HorizontalScrollStrip>
-
-                <button
-                  type="button"
-                  onClick={() => setPackModalOpen(true)}
-                  className="hidden xl:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#065fd4] text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer border border-blue-200"
-                >
-                  <Sliders className="w-3.5 h-3.5" />
-                  <span>開通雙軌模組 ({unlockedPacks.length}/{INDUSTRY_PACKS.length})</span>
-                </button>
-              </div>
-
-              {/* Dynamic Date Filter Chips Row (Horizontally Scrollable) */}
-              {hasDateFieldInActive && (
-                <div className="px-3 sm:px-6 pb-2.5 min-w-0">
-                  <HorizontalScrollStrip
-                    theme="light"
-                    ariaLabel="日期快篩"
-                    className="gap-2 py-0.5"
-                  >
-                    <span className="shrink-0 text-[11px] font-bold text-slate-500 whitespace-nowrap flex items-center gap-1">
-                      <Calendar className="w-3.5 h-3.5 text-[#065fd4]" />
-                      <span>日期快篩：</span>
-                    </span>
-                    {[
-                      { id: 'ALL' as DateFilterMode, label: '全部日期' },
-                      { id: 'TODAY' as DateFilterMode, label: `今日 (${getOffsetDateStr(0).slice(5)})` },
-                      { id: 'TOMORROW' as DateFilterMode, label: `明天 (${getOffsetDateStr(1).slice(5)})` },
-                      { id: 'DAY_AFTER' as DateFilterMode, label: `後天 (${getOffsetDateStr(2).slice(5)})` },
-                      { id: 'WEEK' as DateFilterMode, label: '今起一週內' },
-                    ].map((df) => (
-                      <button
-                        key={df.id}
-                        type="button"
-                        onClick={() => setDateFilter(df.id)}
-                        className={`shrink-0 px-3 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors cursor-pointer ${
-                          dateFilter === df.id
-                            ? 'bg-[#065fd4] text-white border-[#065fd4]'
-                            : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
-                        }`}
-                      >
-                        {df.label}
-                      </button>
-                    ))}
-                  </HorizontalScrollStrip>
-                </div>
-              )}
-            </div>
-          )}
+          {/* Filter toolbar is now unified inside each 主檔 / 副檔 framed panel below */}
 
           {/* ================= SCOPED ORG_TREE MATRIX VIEW ================= */}
           {activeSys === 'ORG_TREE' && (
-            <div className="p-5 sm:p-6 space-y-6">
-              <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5 space-y-4">
+            <div className="p-4 sm:p-5 space-y-5">
+              <div className="bg-slate-900/90 rounded-2xl border border-slate-800 p-4 sm:p-5 space-y-4">
                 <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                   <div>
-                    <div className="flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[11px] font-bold">
+                    <div className="flex items-center gap-2 text-xs text-slate-400">
+                      <span className="text-emerald-400 font-bold">
                         會員專屬組織視角 · 嚴格隔離鎖定
                       </span>
-                      <span className="font-mono text-xs text-slate-500">
+                      <span>·</span>
+                      <span className="font-mono text-slate-400">
                         ROOT: {scopedOrgData?.rootBiId}
                       </span>
                     </div>
-                    <h2 className="text-lg font-bold text-slate-900 mt-1">
+                    <h2 className="text-lg font-bold text-slate-100 mt-1">
                       {member?.name} ({memberMid}) 雙軌 1+1 組織網與直推矩陣
                     </h2>
-                    <p className="text-xs text-slate-500">
+                    <p className="text-xs text-slate-400">
                       僅顯示您本人節點 ({member?.binaryNodeId} / {member?.monolineNodeId}) 傘下延伸組織與直推體系，無法越權檢視上層或無關組織。
                     </p>
                   </div>
@@ -3098,8 +3915,8 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                       }}
                       className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border ${
                         scopedOrgData?.canGoUp
-                          ? 'bg-white hover:bg-slate-100 text-slate-800 border-slate-300 cursor-pointer'
-                          : 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                          ? 'bg-slate-950 hover:bg-slate-800 text-slate-200 border-slate-700 cursor-pointer'
+                          : 'bg-slate-950/50 text-slate-500 border-slate-800 cursor-not-allowed'
                       }`}
                     >
                       <ArrowUpLeft className="w-3.5 h-3.5" />
@@ -3121,39 +3938,39 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                 {report && (
                   <div className="space-y-3">
                     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                        <div className="text-[11px] text-slate-500 font-medium">第 1 組單軌公排節點</div>
-                        <div className="text-base font-bold font-mono text-[#065fd4] mt-0.5">
+                      <div className="bg-slate-950/75 border border-slate-800 rounded-xl p-3">
+                        <div className="text-[11px] text-slate-400 font-medium">第 1 組單軌公排節點</div>
+                        <div className="text-base font-bold font-mono text-sky-400 mt-0.5">
                           {report.member.monolineNodeId}
                         </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
+                        <div className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
                           累積單軌分紅 {report.financialSummary.monolineEarnings} 點
                         </div>
                       </div>
-                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                        <div className="text-[11px] text-slate-500 font-medium">雙軌卡位總席數</div>
-                        <div className="text-base font-bold font-mono text-indigo-700 mt-0.5">
+                      <div className="bg-slate-950/75 border border-slate-800 rounded-xl p-3">
+                        <div className="text-[11px] text-slate-400 font-medium">雙軌卡位總席數</div>
+                        <div className="text-base font-bold font-mono text-indigo-300 mt-0.5 tabular-nums">
                           {report.ownedBinaryNodes.length} 席 ({report.member.binaryNodeId} 起)
                         </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
+                        <div className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
                           主節點傘下：左 {report.binaryDownline.leftLegNodes.length} / 右 {report.binaryDownline.rightLegNodes.length} 席
                         </div>
                       </div>
-                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                        <div className="text-[11px] text-slate-500 font-medium">直推 15 代總人數</div>
-                        <div className="text-base font-bold font-mono text-emerald-700 mt-0.5">
+                      <div className="bg-slate-950/75 border border-slate-800 rounded-xl p-3">
+                        <div className="text-[11px] text-slate-400 font-medium">直推 15 代總人數</div>
+                        <div className="text-base font-bold font-mono text-emerald-400 mt-0.5 tabular-nums">
                           {report.downstream15Gen.total15GenCount} 人
                         </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
+                        <div className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
                           第一代親推 {report.referrals.directReferralMembers.length} 人
                         </div>
                       </div>
-                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-3">
-                        <div className="text-[11px] text-slate-500 font-medium">名下全節點總收益</div>
-                        <div className="text-base font-bold font-mono text-amber-700 mt-0.5">
+                      <div className="bg-slate-950/75 border border-slate-800 rounded-xl p-3">
+                        <div className="text-[11px] text-slate-400 font-medium">名下全節點總收益</div>
+                        <div className="text-base font-bold font-mono text-amber-400 mt-0.5 tabular-nums">
                           {report.financialSummary.totalEarningsFromAllNodes} 點
                         </div>
-                        <div className="text-[11px] text-slate-500 mt-0.5">
+                        <div className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
                           持有 {report.totalOwnedNodesCount} 個節點單位
                         </div>
                       </div>
@@ -3161,15 +3978,15 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
 
                     {/* Owned AI Software Binary Nodes Quick Selector */}
                     {report.ownedBinaryNodes.length > 0 && (
-                      <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-3 space-y-2">
+                      <div className="bg-slate-950/75 border border-slate-800 rounded-xl p-3 space-y-2">
                         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                          <span className="font-bold text-indigo-950">
+                          <span className="font-bold text-slate-200">
                             我名下已加入雙軌二元樹之 AI 系統節點 ({report.ownedBinaryNodes.length} 席) — 點擊切換視角：
                           </span>
                           <button
                             type="button"
                             onClick={() => handleSwitchSys('ORDER_STORE')}
-                            className="text-[11px] font-bold text-[#065fd4] hover:underline cursor-pointer"
+                            className="text-[11px] font-bold text-emerald-400 hover:underline cursor-pointer"
                           >
                             + 前往 AI 軟體訂購中心加購新雙軌節點 →
                           </button>
@@ -3184,15 +4001,15 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                                 onClick={() => setOrgInspectNodeId(bn.nodeId)}
                                 className={`px-3 py-1.5 rounded-lg text-xs font-mono border transition-all cursor-pointer flex items-center gap-1.5 ${
                                   isFocused
-                                    ? 'bg-slate-900 text-white border-slate-900 shadow-xs'
-                                    : 'bg-white hover:bg-indigo-100/80 text-slate-800 border-indigo-200'
+                                    ? 'bg-emerald-600 text-white border-emerald-500 shadow-xs'
+                                    : 'bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-700'
                                 }`}
                               >
                                 <span className="font-bold">{bn.nodeId}</span>
-                                <span className={`font-sans text-[11px] ${isFocused ? 'text-sky-300' : 'text-indigo-700 font-semibold'}`}>
+                                <span className={`font-sans text-[11px] ${isFocused ? 'text-white' : 'text-sky-400 font-semibold'}`}>
                                   {bn.softwareTitle || '第2組雙軌分身'}
                                 </span>
-                                <span className={`text-[10px] ${isFocused ? 'text-slate-300' : 'text-slate-500'}`}>
+                                <span className={`text-[10px] ${isFocused ? 'text-emerald-100' : 'text-slate-400'}`}>
                                   ({bn.placementPosition === 'L' ? 'L' : bn.placementPosition === 'R' ? 'R' : 'ROOT'} · D{bn.depth})
                                 </span>
                               </button>
@@ -3205,7 +4022,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                 )}
 
                 {/* Downline Quick Locator (Scoped ONLY to own subtree) */}
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-2 border-t border-slate-100">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-2 border-t border-slate-800">
                   <div className="relative flex-1 max-w-sm">
                     <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
@@ -3213,7 +4030,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                       value={orgSearchQuery}
                       onChange={(e) => setOrgSearchQuery(e.target.value)}
                       placeholder="搜尋傘下節點 ID 或姓名 (例: C-25000064)"
-                      className="w-full pl-9 pr-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:border-[#065fd4]"
+                      className="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-slate-100 placeholder:text-slate-500 text-xs focus:outline-none focus:border-emerald-500"
                     />
                   </div>
                   <button
@@ -3234,18 +4051,18 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                         showToast('您的傘下組織中找不到此節點（非本人體系資料已隔離）');
                       }
                     }}
-                    className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold cursor-pointer"
+                    className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
                   >
                     定位傘下節點
                   </button>
                 </div>
 
                 {/* Binary Tree Visual Canvas */}
-                <div className="bg-slate-50 border border-slate-200 rounded-2xl p-6 overflow-x-auto">
+                <div className="bg-slate-950/75 border border-slate-800 rounded-2xl p-6 overflow-x-auto">
                   {scopedOrgData?.subtree ? (
                     renderOrgBinaryNode(scopedOrgData.subtree, 2)
                   ) : (
-                    <div className="text-center py-8 text-xs text-slate-500">
+                    <div className="text-center py-8 text-xs text-slate-400">
                       尚無雙軌樹狀節點資料
                     </div>
                   )}
@@ -3254,13 +4071,13 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
 
               {/* Direct Referrals Quick CRM Table */}
               {report && (
-                <div className="bg-white rounded-2xl border border-slate-200 shadow-xs p-5">
-                  <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2 mb-3">
-                    <GitBranch className="w-4 h-4 text-[#065fd4]" />
+                <div className="bg-slate-900/90 rounded-2xl border border-slate-800 p-5">
+                  <h3 className="font-bold text-sm text-slate-100 flex items-center gap-2 mb-3">
+                    <GitBranch className="w-4 h-4 text-emerald-400" />
                     <span>我的第一代直推會員名單 ({report.referrals.directReferralMembers.length})</span>
                   </h3>
                   {report.referrals.directReferralMembers.length === 0 ? (
-                    <p className="text-xs text-slate-500 py-4">
+                    <p className="text-xs text-slate-400 py-4">
                       目前尚無直推下線會員，可點擊「通訊主檔」將開發名單推薦開通 1+1！
                     </p>
                   ) : (
@@ -3268,13 +4085,13 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                       {report.referrals.directReferralMembers.map((dm) => (
                         <div
                           key={dm.mid}
-                          className="border border-slate-200 rounded-xl p-3 bg-slate-50/60 flex items-center justify-between gap-2"
+                          className="border border-slate-800 rounded-xl p-3 bg-slate-950/70 flex items-center justify-between gap-2"
                         >
                           <div className="min-w-0">
-                            <div className="font-bold text-sm text-slate-900 truncate">
-                              {dm.name} <span className="font-mono text-xs text-[#065fd4]">({dm.mid})</span>
+                            <div className="font-bold text-sm text-slate-100 truncate">
+                              {dm.name} <span className="font-mono text-xs text-emerald-400">({dm.mid})</span>
                             </div>
-                            <div className="text-[11px] text-slate-500 truncate mt-0.5">
+                            <div className="text-[11px] text-slate-400 truncate mt-0.5">
                               {dm.phone} · 雙軌 {dm.binaryNodeId}
                             </div>
                           </div>
@@ -3284,7 +4101,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                               setActiveSys('CONTACT_T');
                               openDrawerCreate('CONTACT_T', { 姓名: dm.name });
                             }}
-                            className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-blue-50 text-[#065fd4] text-[11px] font-bold shrink-0 cursor-pointer"
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 hover:bg-slate-800 text-sky-400 text-[11px] font-bold shrink-0 cursor-pointer"
                           >
                             寫入跟進
                           </button>
@@ -3299,10 +4116,10 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
 
           {/* ================= AI SOFTWARE FULL DUAL-TRACK ORDERING SYSTEM ================= */}
           {activeSys === 'ORDER_STORE' && (
-            <div className="p-5 sm:p-6">
+            <div className="p-3 sm:p-5">
               <SoftwareOrderSystemView
                 memberMid={memberMid}
-                theme="light"
+                theme="dark"
                 onOpenModule={(key) => {
                   if (key === 'BOOKING') {
                     handleSwitchSys('BOOKING');
@@ -3321,72 +4138,102 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                   setOrgInspectNodeId(nodeId);
                   setActiveSys('ORG_TREE');
                 }}
+                onOpenBreakfastSystem={onOpenBreakfastSystem}
               />
             </div>
           )}
 
           {/* ================= PERSONAL TODO KANBAN BOARD VIEW ================= */}
           {activeSys === 'TODO_BOARD' && (
-            <div className="p-5 sm:p-6">
+            <div className="p-3 sm:p-5">
               <PersonalTodoBoard
                 memberMid={memberMid}
-                theme="light"
+                theme="dark"
                 onTodosChanged={triggerRefresh}
                 onOpenModuleDetails={() => handleSwitchSys('TODO_T')}
               />
             </div>
           )}
 
-          {/* ================= REVENUE KPI DASHBOARD (for _T modules with Amount) ================= */}
-          {activeSys !== 'HOME' && activeSys !== 'ORG_TREE' && activeSys !== 'ORDER_STORE' && activeSys !== 'TODO_BOARD' && revenueKpi && (
-            <div className="px-5 pt-4">
-              <div className="bg-gradient-to-r from-slate-900 via-slate-800 to-indigo-900 text-white rounded-2xl p-4 sm:p-5 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-11 h-11 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center shrink-0">
-                    <TrendingUp className="w-6 h-6 text-emerald-400" />
-                  </div>
-                  <div>
-                    <div className="text-xs text-slate-300 font-medium">
-                      {activeConf?.name} · 即時營收結算看板 (僅統計已結案/已完成/已成交)
-                    </div>
-                    <div className="text-sm font-bold text-white mt-0.5">
-                      累積成交筆數：{revenueKpi.settledCount} 筆（欄位：{revenueKpi.amountLabel}）
-                    </div>
-                  </div>
-                </div>
+          {/* ================= UNIFIED 主檔 / 副檔 AI選單明細 FORMAT PANEL ================= */}
+          {activeSys !== 'HOME' && activeSys !== 'ORG_TREE' && activeSys !== 'ORDER_STORE' && activeSys !== 'TODO_BOARD' && (() => {
+            const panelBaseKey = activeConf
+              ? activeConf.baseKey
+              : activeSys === 'BOOKING'
+                ? 'BOOKING'
+                : 'ALL';
+            const pairedMasterKey = panelBaseKey !== 'ALL' ? `${panelBaseKey}_M` : '';
+            const pairedTrackKey = panelBaseKey !== 'ALL' ? `${panelBaseKey}_T` : '';
+            const pairedMasterConf = pairedMasterKey ? resolveSysConf(pairedMasterKey) : undefined;
+            const pairedTrackConf = pairedTrackKey ? resolveSysConf(pairedTrackKey) : undefined;
+            const hasPairedMasterTrack = Boolean(pairedMasterConf && (pairedTrackConf || activeSys === 'BOOKING'));
+            const isCurrentlyMaster = Boolean(activeConf?.key.endsWith('_M'));
+            const PanelIcon =
+              panelBaseKey === 'ALL'
+                ? Layers
+                : panelBaseKey === 'BOOKING'
+                  ? CalendarClock
+                  : getPackIcon(panelBaseKey);
+            const panelTitle = activeConf
+              ? activeConf.name
+              : activeSys === 'BOOKING'
+                ? '個人預約明細'
+                : '全部資料總覽';
+            const panelRoleLabel = activeConf
+              ? isCurrentlyMaster
+                ? '主檔面板'
+                : '副檔明細面板'
+              : activeSys === 'BOOKING'
+                ? '副檔預約明細'
+                : '全模組總覽面板';
 
-                <div className="grid grid-cols-2 gap-3 sm:gap-5">
-                  <div className="bg-white/10 backdrop-blur-sm rounded-xl px-4 py-2 border border-white/15">
-                    <div className="text-[11px] text-emerald-300 font-semibold">今日業績</div>
-                    <div className="text-lg sm:text-xl font-bold font-mono tabular-nums text-white">
-                      NT$ {revenueKpi.todayTotal.toLocaleString()}
+            return (
+              <div className="p-3 sm:p-5 lg:p-6 max-w-6xl mx-auto w-full space-y-3.5 pb-24">
+                {/* Optional Revenue KPI Dashboard (for _T modules with Amount) */}
+                {revenueKpi && (
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-emerald-600/20 border border-emerald-500/40 flex items-center justify-center shrink-0">
+                        <TrendingUp className="w-5 h-5 text-emerald-400" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-xs text-slate-400 font-medium truncate">
+                          {activeConf?.name} · 即時營收結算看板（已結案／已完成／已成交）
+                        </div>
+                        <div className="text-sm font-bold text-slate-100 mt-0.5">
+                          累積成交筆數：{revenueKpi.settledCount} 筆（欄位：{revenueKpi.amountLabel}）
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                  <div className="bg-white/10 backdrop-blur-sm rounded-xl px-4 py-2 border border-white/15">
-                    <div className="text-[11px] text-sky-300 font-semibold">本月累計業績</div>
-                    <div className="text-lg sm:text-xl font-bold font-mono tabular-nums text-white">
-                      NT$ {revenueKpi.monthTotal.toLocaleString()}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
 
-          {/* ================= MEDIA CARDS GRID ================= */}
-          {activeSys !== 'HOME' && activeSys !== 'ORG_TREE' && activeSys !== 'ORDER_STORE' && activeSys !== 'TODO_BOARD' && (
-            <div className="flex-1 pb-24">
-              {activeModulePerm && !activeModulePerm.canCreate && (
-                <div className="px-5 pt-4">
-                  <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="text-xs text-amber-950 flex items-start gap-2.5">
-                      <Lock className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                    <div className="grid grid-cols-2 gap-2.5 shrink-0">
+                      <div className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2">
+                        <div className="text-[11px] text-emerald-400 font-semibold">今日業績</div>
+                        <div className="text-base sm:text-lg font-bold font-mono tabular-nums text-slate-100">
+                          NT$ {revenueKpi.todayTotal.toLocaleString()}
+                        </div>
+                      </div>
+                      <div className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2">
+                        <div className="text-[11px] text-sky-400 font-semibold">本月累計業績</div>
+                        <div className="text-base sm:text-lg font-bold font-mono tabular-nums text-slate-100">
+                          NT$ {revenueKpi.monthTotal.toLocaleString()}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Read-Only Subscription Notice */}
+                {activeModulePerm && !activeModulePerm.canCreate && (
+                  <div className="bg-amber-950/30 border border-amber-500/40 rounded-2xl p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="text-xs text-slate-200 flex items-start gap-2.5">
+                      <Lock className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
                       <div>
-                        <div className="font-bold text-rose-800">
+                        <div className="font-bold text-rose-300">
                           「{activeModulePerm.softwareTitle}」未續約唯讀歸檔模式（只能查看舊資料，不能新增資料）
                         </div>
-                        <div className="mt-0.5 text-amber-900/90">
-                          {activeModulePerm.readOnlyReason} 您仍可正常搜尋與瀏覽下方所有既有歷史資料卡片，以及打開右側專屬試算表查閱紀錄。
+                        <div className="mt-0.5 text-slate-300">
+                          {activeModulePerm.readOnlyReason} 您仍可正常搜尋與瀏覽下方所有既有歷史資料卡片，以及打開專屬試算表查閱紀錄。
                         </div>
                       </div>
                     </div>
@@ -3398,205 +4245,649 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                         onNodesChanged?.();
                         showToast(res.message);
                       }}
-                      className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shrink-0 inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                      className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       <CreditCard className="w-3.5 h-3.5" />
                       <span>續約 NT$ 100 (+30天) 解鎖新增</span>
                     </button>
                   </div>
-                </div>
-              )}
+                )}
 
-              {(activeSys === 'TODO_T' || activeSys === 'TODO_M') && (
-                <div className="px-5 pt-4">
-                  <div className="bg-blue-50 border border-blue-200 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="text-xs text-blue-900">
-                      <span className="font-bold">提示：</span>
-                      <span>可切換至「個人待辦任務面板」進行拖曳切換狀態（待處理／處理中／已完成）、檢視逾期提醒與即時同步 GAS 後端。</span>
+                {/* Todo Board Switch Notice */}
+                {(activeSys === 'TODO_T' || activeSys === 'TODO_M') && (
+                  <div className="bg-slate-900 border border-sky-500/40 rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="text-xs text-slate-300">
+                      <span className="font-bold text-sky-400">提示：</span>
+                      <span>可切換至「個人待辦任務面板」進行拖曳切換狀態（待處理／處理中／已完成）與逾期提醒。</span>
                     </div>
                     <button
                       type="button"
                       onClick={() => handleSwitchSys('TODO_BOARD')}
-                      className="px-3.5 py-2 bg-[#065fd4] hover:bg-blue-700 text-white text-xs font-bold rounded-xl shrink-0 cursor-pointer"
+                      className="px-3.5 py-1.5 bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold rounded-lg shrink-0 cursor-pointer whitespace-nowrap"
                     >
                       切換拖曳看板視圖 →
                     </button>
                   </div>
-                </div>
-              )}
-              {filteredItems.length === 0 ? (
-                <div className="py-20 text-center text-slate-500 space-y-2.5 px-4">
-                  <p className="font-bold text-base text-slate-700">
-                    目前沒有符合篩選條件的資料卡片
-                  </p>
-                  <p className="text-xs">
-                    {activeModulePerm && !activeModulePerm.canCreate
-                      ? '此模組目前處於「未續約唯讀模式」：僅供瀏覽既有舊資料，續約後即可新增資料。'
-                      : '您可切換日期/分類標籤，或點擊右上角紅色「+」快速建立該模組資料。'}
-                  </p>
-                  <div className="flex items-center justify-center gap-2 pt-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setStatusFilter('ALL');
-                        setDateFilter('ALL');
-                        setSearchTerm('');
-                      }}
-                      className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-semibold rounded-lg cursor-pointer"
-                    >
-                      清除篩選條件
-                    </button>
-                    {activeConf && (
-                      <button
-                        type="button"
-                        disabled={Boolean(activeModulePerm && !activeModulePerm.canCreate)}
-                        onClick={() => openDrawerCreate(activeConf.key)}
-                        className={`px-4 py-2 text-xs font-semibold rounded-lg ${
-                          activeModulePerm && !activeModulePerm.canCreate
-                            ? 'bg-slate-300 text-slate-500 cursor-not-allowed'
-                            : 'bg-[#cc0000] hover:bg-[#b00000] text-white cursor-pointer'
+                )}
+
+                {/* Main Framed Panel (Identical Structure to AI選單明細 MemberAiMenuCardGrid) */}
+                <section className="bg-slate-900 border border-slate-800 rounded-2xl p-3 sm:p-4 space-y-3">
+                  {/* 1. Panel Header: Icon + Module Title + Paired 主檔 / 副檔 Switcher + 新增 */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-8 h-8 rounded-lg text-white flex items-center justify-center shrink-0 ${
+                          isCurrentlyMaster ? 'bg-sky-600' : 'bg-emerald-600'
                         }`}
                       >
-                        {activeModulePerm && !activeModulePerm.canCreate
-                          ? '未續約唯讀 (禁新增)'
-                          : `+ 新增${activeConf.name.replace(/^\d+\.\s*/, '')}`}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <div className={getGridClassName()}>
-                  {filteredItems.map((item) => {
-                    const isSelected = selectedIds.includes(item.id);
-                    const isDetailLayout = aspectMode === 'detail';
-
-                    return (
-                      <div
-                        key={`${item.sysType}-${item.id}`}
-                        onClick={() => {
-                          if (shareMode) handleToggleSelectCard(item.id);
-                        }}
-                        className={`group flex ${
-                          isDetailLayout
-                            ? 'flex-row bg-white border border-slate-200 rounded-2xl p-3 gap-3.5 items-center overflow-x-auto shadow-xs'
-                            : 'flex-col'
-                        } ${shareMode ? 'cursor-pointer' : ''} relative`}
-                      >
-                        {/* Thumbnail Container */}
+                        <PanelIcon className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-slate-100 truncate">
+                          {panelTitle}
+                        </div>
                         <div
-                          onClick={(e) => {
-                            if (shareMode) return;
-                            e.stopPropagation();
-                            setPlayerItem(item);
-                          }}
-                          style={
-                            isDetailLayout
-                              ? { width: 132, minWidth: 132, height: 84, aspectRatio: '16 / 9' }
-                              : getThumbnailAspectStyle()
-                          }
-                          className={`relative rounded-xl overflow-hidden bg-slate-200 cursor-pointer shrink-0 ${
-                            isDetailLayout ? '' : 'mb-3 shadow-xs'
+                          className={`text-[11px] font-medium truncate ${
+                            isCurrentlyMaster ? 'text-sky-400' : 'text-emerald-400'
                           }`}
                         >
-                          {renderThumbnailGraphic(item, isDetailLayout)}
+                          {panelRoleLabel} · 共 {filteredItems.length} 筆
+                        </div>
+                      </div>
+                    </div>
 
-                          {/* Frosted Bottom-Right ID Badge */}
-                          <span className="absolute bottom-2 right-2 z-20 bg-black/65 backdrop-blur-md text-white px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold border border-white/20">
-                            {item.id}
-                          </span>
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      {/* Paired 主檔 ↔ 副檔 Quick Switcher */}
+                      {hasPairedMasterTrack && (
+                        <div
+                          className="inline-flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5"
+                          role="group"
+                          aria-label="主檔與副檔切換"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleSwitchSys(pairedMasterKey)}
+                            className={`h-7 px-2.5 rounded-md text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                              activeSys === pairedMasterKey
+                                ? 'bg-sky-600 text-white shadow-sm'
+                                : 'text-slate-300 hover:text-slate-100'
+                            }`}
+                          >
+                            主檔 ({sysCounts[pairedMasterKey] || 0})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleSwitchSys(
+                                pairedTrackConf ? pairedTrackKey : 'BOOKING'
+                              )
+                            }
+                            className={`h-7 px-2.5 rounded-md text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                              activeSys === pairedTrackKey ||
+                              (panelBaseKey === 'BOOKING' && activeSys === 'BOOKING')
+                                ? 'bg-emerald-600 text-white shadow-sm'
+                                : 'text-slate-300 hover:text-slate-100'
+                            }`}
+                          >
+                            副檔 ({pairedTrackConf ? sysCounts[pairedTrackKey] || 0 : sysCounts.BOOKING || 0})
+                          </button>
+                        </div>
+                      )}
 
-                          {/* Share Mode Overlay */}
-                          {shareMode && (
+                      {/* Direct Create Button inside Panel Header */}
+                      {activeConf && (
+                        <button
+                          type="button"
+                          disabled={Boolean(activeModulePerm && !activeModulePerm.canCreate)}
+                          onClick={() => openDrawerCreate(activeConf.key)}
+                          className={`h-8 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
+                            activeModulePerm && !activeModulePerm.canCreate
+                              ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                              : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                          }`}
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>{isCurrentlyMaster ? '新增主檔' : '新增副檔'}</span>
+                        </button>
+                      )}
+
+                      {crudMode && (
+                        <button
+                          type="button"
+                          onClick={() => setPackModalOpen(true)}
+                          className="hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-sky-300 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer border border-sky-500/40"
+                        >
+                          <Sliders className="w-3.5 h-3.5" />
+                          <span>模組 ({unlockedPacks.length})</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 2. Category / Status Filter Tabs + Quick Search + Mobile 單圖/雙圖 */}
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+                    <div className="min-w-0 flex-1">
+                      <HorizontalScrollStrip
+                        theme="dark"
+                        ariaLabel="狀態與模組快篩"
+                        className="gap-1.5 py-0.5"
+                      >
+                        {activeConf ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => setStatusFilter('ALL')}
+                              className={`shrink-0 h-8 px-3 rounded-lg text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                                statusFilter === 'ALL'
+                                  ? 'bg-emerald-600 text-white shadow-sm'
+                                  : 'bg-slate-950/85 hover:bg-slate-800 border border-slate-800 text-slate-300'
+                              }`}
+                            >
+                              全部 ({catChipCounts.ALL || 0})
+                            </button>
+                            {activeDisplayCats.map((cat) => (
+                              <button
+                                key={cat}
+                                type="button"
+                                onClick={() => setStatusFilter(cat)}
+                                className={`shrink-0 h-8 px-3 rounded-lg text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                                  statusFilter === cat
+                                    ? 'bg-emerald-600 text-white shadow-sm'
+                                    : 'bg-slate-950/85 hover:bg-slate-800 border border-slate-800 text-slate-300'
+                                }`}
+                              >
+                                {cat} ({catChipCounts[cat] || 0})
+                              </button>
+                            ))}
+                          </>
+                        ) : activeSys === 'BOOKING' ? (
+                          <>
+                            {['ALL', '待確認預約', '已確認時段', '已完成服務', '已取消'].map((st) => (
+                              <button
+                                key={st}
+                                type="button"
+                                onClick={() => setStatusFilter(st)}
+                                className={`shrink-0 h-8 px-3 rounded-lg text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                                  statusFilter === st
+                                    ? 'bg-emerald-600 text-white shadow-sm'
+                                    : 'bg-slate-950/85 hover:bg-slate-800 border border-slate-800 text-slate-300'
+                                }`}
+                              >
+                                {st === 'ALL' ? `全部預約 (${catChipCounts.ALL || 0})` : `${st} (${catChipCounts[st] || 0})`}
+                              </button>
+                            ))}
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleSwitchSys('ALL')}
+                              className="shrink-0 h-8 px-3 rounded-lg text-xs font-bold whitespace-nowrap bg-emerald-600 text-white shadow-sm cursor-pointer"
+                            >
+                              全部 ({sysCounts.ALL || 0})
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!unlockedPacks.includes('TODO')) {
+                                  const next = [...unlockedPacks, 'TODO'];
+                                  persistUnlockedPacks(next);
+                                }
+                                handleSwitchSys('TODO_BOARD');
+                              }}
+                              className={`shrink-0 h-8 px-3 rounded-lg text-xs font-bold whitespace-nowrap flex items-center gap-1.5 cursor-pointer border transition-colors ${
+                                overdueTodoCount > 0
+                                  ? 'bg-rose-950/70 hover:bg-rose-900/70 text-rose-300 border-rose-500/50'
+                                  : 'bg-sky-950/70 hover:bg-sky-900/70 text-sky-300 border-sky-500/40'
+                              }`}
+                            >
+                              <ListTodo className="w-3.5 h-3.5" />
+                              <span>待辦任務 ({sysCounts.TODO_T || 0})</span>
+                              {overdueTodoCount > 0 && (
+                                <span className="px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-bold">
+                                  {overdueTodoCount} 逾期
+                                </span>
+                              )}
+                            </button>
+                            {orderedSidebarPacks.map((pack) => {
+                              const mKey = `${pack.baseKey}_M`;
+                              const tKey = `${pack.baseKey}_T`;
+                              const mConf = resolveSysConf(mKey);
+                              const tConf = resolveSysConf(tKey);
+                              return (
+                                <React.Fragment key={pack.baseKey}>
+                                  {mConf && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSwitchSys(mKey)}
+                                      className="shrink-0 h-8 px-3 rounded-lg text-xs font-bold whitespace-nowrap bg-slate-950/85 hover:bg-slate-800 border border-slate-800 text-slate-300 cursor-pointer"
+                                    >
+                                      {mConf.name} ({sysCounts[mKey] || 0})
+                                    </button>
+                                  )}
+                                  {tConf && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSwitchSys(tKey)}
+                                      className="shrink-0 h-8 px-3 rounded-lg text-xs font-bold whitespace-nowrap bg-slate-950/85 hover:bg-slate-800 border border-slate-800 text-slate-300 cursor-pointer"
+                                    >
+                                      {tConf.name} ({sysCounts[tKey] || 0})
+                                    </button>
+                                  )}
+                                </React.Fragment>
+                              );
+                            })}
+                          </>
+                        )}
+                      </HorizontalScrollStrip>
+                    </div>
+
+                    {/* Right: Inline Quick Search + Mobile 單圖/雙圖 Toggle */}
+                    <div className="flex items-center gap-2 shrink-0">
+                      <div className="relative flex-1 md:w-52">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={searchTerm}
+                          onChange={(e) => setSearchTerm(e.target.value)}
+                          placeholder={
+                            activeConf
+                              ? activeConf.searchMsg.replace('🔍 ', '')
+                              : '快搜標題、編號、狀態...'
+                          }
+                          aria-label="快搜資料圖卡"
+                          className="w-full h-8 pl-8 pr-7 rounded-lg bg-slate-950 border border-slate-800 focus:border-emerald-500 text-xs text-slate-100 placeholder:text-slate-500 outline-none transition-colors"
+                        />
+                        {searchTerm && (
+                          <button
+                            type="button"
+                            onClick={() => setSearchTerm('')}
+                            aria-label="清除搜尋"
+                            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+
+                      {aspectMode !== 'detail' && (
+                        <div
+                          className="flex sm:hidden items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5 shrink-0"
+                          role="group"
+                          aria-label="圖卡欄位切換"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setMobileCardCols(1)}
+                            aria-pressed={mobileCardCols === 1}
+                            title="單圖顯示"
+                            className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+                              mobileCardCols === 1
+                                ? 'bg-emerald-600 text-white'
+                                : 'text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            <Square className="w-3 h-3" />
+                            <span>單圖</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setMobileCardCols(2)}
+                            aria-pressed={mobileCardCols === 2}
+                            title="雙圖顯示"
+                            className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+                              mobileCardCols === 2
+                                ? 'bg-emerald-600 text-white'
+                                : 'text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            <LayoutGrid className="w-3 h-3" />
+                            <span>雙圖</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 3. Dynamic Date Filter Row (when module has date fields) */}
+                  {hasDateFieldInActive && (
+                    <HorizontalScrollStrip
+                      theme="dark"
+                      ariaLabel="日期快篩"
+                      className="gap-1.5 py-0.5"
+                    >
+                      <span className="shrink-0 text-[11px] font-bold text-slate-400 whitespace-nowrap flex items-center gap-1 mr-1">
+                        <Calendar className="w-3.5 h-3.5 text-sky-400" />
+                        <span>日期：</span>
+                      </span>
+                      {[
+                        { id: 'ALL' as DateFilterMode, label: '全部日期' },
+                        { id: 'TODAY' as DateFilterMode, label: `今日 (${getOffsetDateStr(0).slice(5)})` },
+                        { id: 'TOMORROW' as DateFilterMode, label: `明天 (${getOffsetDateStr(1).slice(5)})` },
+                        { id: 'DAY_AFTER' as DateFilterMode, label: `後天 (${getOffsetDateStr(2).slice(5)})` },
+                        { id: 'WEEK' as DateFilterMode, label: '今起一週內' },
+                      ].map((df) => (
+                        <button
+                          key={df.id}
+                          type="button"
+                          onClick={() => setDateFilter(df.id)}
+                          className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap border transition-colors cursor-pointer ${
+                            dateFilter === df.id
+                              ? 'bg-emerald-600 text-white border-emerald-500'
+                              : 'bg-slate-950/85 text-slate-300 border-slate-800 hover:bg-slate-800'
+                          }`}
+                        >
+                          {df.label}
+                        </button>
+                      ))}
+                    </HorizontalScrollStrip>
+                  )}
+
+                  {/* 4. Visual 4:3 Photo Card Grid (Identical to AI選單明細) */}
+                  {filteredItems.length === 0 ? (
+                    <div className="py-12 px-4 text-center rounded-xl border border-dashed border-slate-800 bg-slate-950/50 space-y-2.5">
+                      <p className="font-bold text-sm text-slate-200">
+                        目前沒有符合篩選條件的資料圖卡
+                      </p>
+                      <p className="text-xs text-slate-400">
+                        {activeModulePerm && !activeModulePerm.canCreate
+                          ? '此模組目前處於「未續約唯讀模式」：僅供瀏覽既有舊資料，續約後即可新增資料。'
+                          : '您可切換分類／日期標籤，或點擊右上方「+ 新增」快速建立資料。'}
+                      </p>
+                      <div className="flex items-center justify-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStatusFilter('ALL');
+                            setDateFilter('ALL');
+                            setSearchTerm('');
+                          }}
+                          className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-emerald-300 text-xs font-semibold rounded-lg cursor-pointer"
+                        >
+                          重設篩選條件
+                        </button>
+                        {activeConf && (
+                          <button
+                            type="button"
+                            disabled={Boolean(activeModulePerm && !activeModulePerm.canCreate)}
+                            onClick={() => openDrawerCreate(activeConf.key)}
+                            className={`px-3.5 py-1.5 text-xs font-bold rounded-lg ${
+                              activeModulePerm && !activeModulePerm.canCreate
+                                ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
+                                : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                            }`}
+                          >
+                            {activeModulePerm && !activeModulePerm.canCreate
+                              ? '未續約唯讀 (禁新增)'
+                              : `+ 新增${activeConf.name.replace(/^\d+\.\s*/, '')}`}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className={getGridClassName()}>
+                      {filteredItems.map((item) => {
+                        const isSelected = selectedIds.includes(item.id);
+                        const isDetailLayout = aspectMode === 'detail';
+                        const trackKey = `${item.baseKey}_T`;
+                        const masterKey = `${item.baseKey}_M`;
+                        const hasTrackModule = item.isMaster && Boolean(resolveSysConf(trackKey));
+                        const hasMasterModule = !item.isMaster && Boolean(resolveSysConf(masterKey));
+                        const trackCount = sysCounts[trackKey] || 0;
+                        const masterCount = sysCounts[masterKey] || 0;
+                        const isNegativeStatus = /暫停|取消|逾期|停用|關閉/.test(item.status || '');
+                        const isPendingStatus = /待|處理中|進行中|審核|排程/.test(item.status || '');
+                        const statusOverlayColor = isNegativeStatus
+                          ? 'text-rose-300'
+                          : isPendingStatus
+                            ? 'text-amber-300'
+                            : 'text-emerald-300';
+
+                        if (isDetailLayout) {
+                          return (
                             <div
-                              className={`absolute inset-0 z-20 flex items-center justify-center transition-opacity ${
-                                isSelected
-                                  ? 'bg-emerald-500/55 opacity-100'
-                                  : 'bg-black/10 opacity-0 group-hover:opacity-100'
+                              key={`${item.sysType}-${item.id}`}
+                              onClick={() => {
+                                if (shareMode) handleToggleSelectCard(item.id);
+                              }}
+                              className={`group flex flex-row bg-slate-950/90 border rounded-xl p-2.5 gap-3 items-center transition-all relative ${
+                                shareMode && isSelected
+                                  ? 'border-emerald-500 ring-1 ring-emerald-500/40 cursor-pointer'
+                                  : 'border-slate-800 hover:border-emerald-500/60'
                               }`}
                             >
                               <div
-                                className={`w-10 h-10 rounded-full flex items-center justify-center shadow-md ${
-                                  isSelected
-                                    ? 'bg-emerald-600 text-white'
-                                    : 'bg-white/80 text-slate-600'
-                                }`}
+                                onClick={(e) => {
+                                  if (shareMode) return;
+                                  e.stopPropagation();
+                                  openDrawerView(item);
+                                }}
+                                style={{ width: 112, minWidth: 112, height: 84 }}
+                                className="relative rounded-lg overflow-hidden bg-slate-900 cursor-pointer shrink-0"
                               >
-                                <Check className="w-5 h-5" />
+                                {renderThumbnailGraphic(item, true)}
+                                <div className="bf-photo-scrim absolute inset-0 z-10 pointer-events-none" />
+                                <div className="bf-photo-overlay absolute inset-x-0 bottom-0 z-20 px-2 pb-1.5 pt-4 flex items-end justify-between">
+                                  <span className={`text-[11px] font-bold drop-shadow truncate ${statusOverlayColor}`}>
+                                    {item.status}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div
+                                onClick={(e) => {
+                                  if (shareMode) return;
+                                  e.stopPropagation();
+                                  openDrawerView(item);
+                                }}
+                                className="flex-1 min-w-0 cursor-pointer space-y-0.5"
+                              >
+                                <div className="text-[11px] text-slate-400 truncate">
+                                  {item.channel} · <span className="font-mono">{item.id}</span>
+                                </div>
+                                <div
+                                  className="font-bold text-slate-100 leading-snug truncate"
+                                  style={{ fontSize: `${0.92 * fontScaleRatio}rem` }}
+                                >
+                                  {item.title}
+                                </div>
+                                <div className="text-[11px] text-slate-400 truncate">
+                                  {item.subtitle}
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {hasTrackModule && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleJumpMasterToTrack(item);
+                                    }}
+                                    className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-sky-300 text-xs font-semibold whitespace-nowrap cursor-pointer"
+                                  >
+                                    副檔 ({trackCount})
+                                  </button>
+                                )}
+                                {hasMasterModule && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleSwitchSys(masterKey);
+                                    }}
+                                    className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-sky-300 text-xs font-semibold whitespace-nowrap cursor-pointer"
+                                  >
+                                    主檔 ({masterCount})
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openDrawerView(item);
+                                  }}
+                                  className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer"
+                                >
+                                  {item.isMaster ? '主檔' : '明細'}
+                                </button>
                               </div>
                             </div>
-                          )}
-                        </div>
+                          );
+                        }
 
-                        {/* Details Row */}
-                        <div
-                          className={`flex items-start pr-1 w-full ${
-                            isDetailLayout ? 'min-w-max flex-1 items-center' : ''
-                          }`}
-                        >
+                        return (
                           <div
-                            className="w-9 h-9 min-w-[36px] rounded-full text-white flex items-center justify-center font-bold mr-3 text-sm shrink-0 shadow-xs"
-                            style={{ backgroundColor: item.avatarBg }}
-                          >
-                            {item.avatarChar}
-                          </div>
-
-                          <div
-                            onClick={(e) => {
-                              if (shareMode) return;
-                              e.stopPropagation();
-                              openDrawerView(item);
+                            key={`${item.sysType}-${item.id}`}
+                            onClick={() => {
+                              if (shareMode) handleToggleSelectCard(item.id);
                             }}
-                            className="flex-1 min-w-0 flex flex-col cursor-pointer"
+                            className={`rounded-xl border overflow-hidden flex flex-col transition-all bg-slate-950/90 relative ${
+                              shareMode && isSelected
+                                ? 'border-emerald-500 ring-1 ring-emerald-500/40 cursor-pointer'
+                                : 'border-slate-800 hover:border-emerald-500/60'
+                            } ${shareMode ? 'cursor-pointer' : ''}`}
                           >
-                            <div
-                              className="font-semibold text-slate-900 leading-snug truncate"
-                              style={{ fontSize: `${1 * fontScaleRatio}rem` }}
+                            {/* Top Clickable 4:3 Studio Photo + High-Contrast Scrim + Body */}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                if (shareMode) return;
+                                e.stopPropagation();
+                                openDrawerView(item);
+                              }}
+                              className="group text-left flex-1 flex flex-col cursor-pointer w-full"
                             >
-                              {item.title}
-                            </div>
-                            <div
-                              className="font-semibold text-[#1d4ed8] mt-0.5 truncate"
-                              style={{ fontSize: `${0.82 * fontScaleRatio}rem` }}
-                            >
-                              {item.channel}
-                            </div>
-                            <div
-                              className="text-slate-500 truncate mt-0.5 tabular-nums"
-                              style={{ fontSize: `${0.78 * fontScaleRatio}rem` }}
-                            >
-                              {item.status} · {item.subtitle}
+                              <div
+                                style={getThumbnailAspectStyle()}
+                                className="relative w-full bg-slate-900 overflow-hidden shrink-0"
+                              >
+                                {renderThumbnailGraphic(item, false, 'card')}
+
+                                {/* Subtle Top-Left Record Code Pill */}
+                                <span className="absolute top-2 left-2 z-20 bg-slate-950/70 backdrop-blur-sm text-slate-100 px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold border border-white/15">
+                                  {item.id}
+                                </span>
+
+                                {/* Bottom High-Contrast Scrim Overlay (Dark & Light Theme Safe) */}
+                                <div className="bf-photo-scrim absolute inset-0 z-10 pointer-events-none" />
+                                <div className="bf-photo-overlay absolute inset-x-0 bottom-0 z-20 px-2.5 sm:px-3 pb-2 pt-6 flex items-end justify-between gap-2">
+                                  <span
+                                    className={`text-sm sm:text-base font-bold drop-shadow leading-none truncate ${statusOverlayColor}`}
+                                  >
+                                    {item.status || item.id}
+                                  </span>
+                                  <span className="text-[11px] font-semibold text-slate-200 drop-shadow whitespace-nowrap shrink-0">
+                                    點擊進入
+                                  </span>
+                                </div>
+
+                                {/* Share Mode Selection Overlay */}
+                                {shareMode && (
+                                  <div
+                                    className={`absolute inset-0 z-30 flex items-center justify-center transition-opacity ${
+                                      isSelected
+                                        ? 'bg-emerald-500/55 opacity-100'
+                                        : 'bg-black/15 opacity-0 group-hover:opacity-100'
+                                    }`}
+                                  >
+                                    <div
+                                      className={`w-10 h-10 rounded-full flex items-center justify-center shadow-md ${
+                                        isSelected
+                                          ? 'bg-emerald-600 text-white'
+                                          : 'bg-white/85 text-slate-700'
+                                      }`}
+                                    >
+                                      <Check className="w-5 h-5" />
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Card Body: Channel · Title · Key Details */}
+                              <div className="p-2.5 sm:p-3 space-y-1 flex-1 w-full">
+                                <div className="text-[11px] text-slate-400 truncate">
+                                  {item.channel}
+                                </div>
+                                <div
+                                  className="font-bold text-slate-100 leading-snug line-clamp-2"
+                                  style={{ fontSize: `${0.92 * fontScaleRatio}rem` }}
+                                >
+                                  {item.title}
+                                </div>
+                                <div className="text-[11px] text-slate-400 truncate">
+                                  {item.subtitle}
+                                </div>
+                              </div>
+                            </button>
+
+                            {/* Card Footer: 副檔 / 主檔 Quick Action + Emerald 主檔 / 明細 CTA */}
+                            <div className="px-2.5 sm:px-3 pb-2.5 sm:pb-3 pt-2 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                              {hasTrackModule ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleJumpMasterToTrack(item);
+                                  }}
+                                  className="text-[11px] font-semibold text-sky-400 hover:text-sky-300 truncate cursor-pointer text-left"
+                                >
+                                  副檔明細 ({trackCount})
+                                </button>
+                              ) : hasMasterModule ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleSwitchSys(masterKey);
+                                  }}
+                                  className="text-[11px] font-semibold text-sky-400 hover:text-sky-300 truncate cursor-pointer text-left"
+                                >
+                                  查看主檔 ({masterCount})
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setPlayerItem(item);
+                                  }}
+                                  className="text-[11px] font-semibold text-slate-400 hover:text-slate-200 truncate cursor-pointer text-left"
+                                >
+                                  快速預覽
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openDrawerView(item);
+                                }}
+                                className="px-2.5 sm:px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                              >
+                                {item.isMaster ? '主檔' : '明細'}
+                              </button>
                             </div>
                           </div>
-
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openDrawerView(item);
-                            }}
-                            title="查看 / 編輯明細"
-                            className="w-8 h-8 rounded-full flex items-center justify-center text-slate-500 hover:bg-slate-200 ml-1 shrink-0 cursor-pointer"
-                          >
-                            <MoreVertical className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
+                        );
+                      })}
+                    </div>
+                  )}
+                </section>
+              </div>
+            );
+          })()}
         </main>
       </div>
 
       {/* ================= BOTTOM FLOATING SHARE BAR ================= */}
       {shareMode && (
-        <div className="sticky bottom-0 left-0 right-0 z-30 bg-white border-t border-slate-200 shadow-2xl px-4 py-3">
+        <div className="sticky bottom-0 left-0 right-0 z-30 bg-slate-900 border-t border-slate-800 shadow-2xl px-4 py-3">
           <div className="max-w-3xl mx-auto flex items-center gap-3">
             <div className="flex flex-col min-w-[68px]">
-              <span className="text-emerald-700 font-bold text-xs">已選取</span>
-              <span className="font-bold text-2xl leading-none font-mono tabular-nums text-slate-900">
+              <span className="text-emerald-400 font-bold text-xs">已選取</span>
+              <span className="font-bold text-2xl leading-none font-mono tabular-nums text-slate-100">
                 {selectedIds.length}
               </span>
             </div>
@@ -3605,12 +4896,12 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
               value={shareGroupName}
               onChange={(e) => setShareGroupName(e.target.value)}
               placeholder="LINE 目標群組名稱（例如：台北分店團隊群）"
-              className="flex-1 h-11 px-3.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:border-emerald-600"
+              className="flex-1 h-11 px-3.5 bg-slate-950 border border-slate-700 rounded-xl text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
             />
             <button
               type="button"
               onClick={handleExecuteShare}
-              className="h-11 px-4 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold rounded-xl flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-sm"
+              className="h-11 px-4 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold rounded-xl flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-sm"
             >
               <Send className="w-4 h-4" />
               <span>寄送</span>
@@ -3619,40 +4910,65 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
         </div>
       )}
 
-      {/* ================= RIGHT SLIDE-OVER DRAWER (View / Edit / Create) ================= */}
+      {/* ================= RIGHT SLIDE-OVER DRAWER (AI選單明細 Unified Format) ================= */}
       {drawerOpen && (
         <div className="fixed inset-0 z-50 flex justify-end">
           <div
             onClick={() => setDrawerOpen(false)}
-            className="fixed inset-0 bg-black/45 backdrop-blur-[1px]"
+            className="fixed inset-0 bg-black/55 backdrop-blur-[1px]"
           />
-          <div className="relative z-10 w-full max-w-[440px] bg-white h-full shadow-2xl flex flex-col rounded-l-2xl overflow-hidden text-slate-900">
+          <div className="relative z-10 w-full max-w-[460px] bg-slate-900 border-l border-slate-800 h-full shadow-2xl flex flex-col rounded-l-2xl overflow-hidden text-slate-100">
             {/* Drawer Header */}
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-white shrink-0">
-              <h5 className="font-bold text-base text-slate-900 truncate">
-                {drawerMode === 'create'
-                  ? `新增：${resolveSysConf(formTargetSys)?.name || '專屬資料'}`
-                  : drawerMode === 'edit'
-                  ? `編輯明細 (${drawerItem?.id})`
-                  : `${drawerItem?.sysLabel} (${drawerItem?.id})`}
-              </h5>
+            <div className="px-4 sm:px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-2 bg-slate-900 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className={`w-8 h-8 rounded-lg text-white flex items-center justify-center shrink-0 ${
+                    drawerMode === 'create'
+                      ? 'bg-emerald-600'
+                      : drawerItem?.isMaster
+                        ? 'bg-sky-600'
+                        : 'bg-emerald-600'
+                  }`}
+                >
+                  <Sparkles className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <h5 className="font-bold text-sm sm:text-base text-slate-100 truncate">
+                    {drawerMode === 'create'
+                      ? `新增：${resolveSysConf(formTargetSys)?.name || '專屬資料'}`
+                      : drawerMode === 'edit'
+                      ? `編輯${drawerItem?.isMaster ? '主檔' : '副檔明細'}`
+                      : drawerItem?.title || drawerItem?.sysLabel}
+                  </h5>
+                  <div className="text-[11px] text-slate-400 font-mono truncate">
+                    {drawerMode === 'create'
+                      ? resolveSysConf(formTargetSys)?.key.endsWith('_M')
+                        ? '主檔建檔面板'
+                        : '副檔明細面板'
+                      : `${drawerItem?.sysLabel || ''} · ${drawerItem?.id || ''}`}
+                  </div>
+                </div>
+              </div>
               <button
                 type="button"
                 onClick={() => setDrawerOpen(false)}
-                className="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer"
+                aria-label="收合明細面板"
+                className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <span>收合</span>
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
             {/* Drawer Body */}
-            <div className="flex-1 overflow-y-auto p-5 flex flex-col">
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 flex flex-col">
               {/* VIEW MODE */}
               {drawerMode === 'view' && drawerItem && (
                 <div className="space-y-4">
+                  {/* 4:3 Visual Photo Card Hero with High-Contrast Scrim Overlay */}
                   <div
-                    className="rounded-xl overflow-hidden shadow-md bg-slate-100 cursor-pointer"
-                    style={{ aspectRatio: '16 / 9' }}
+                    className="relative rounded-xl overflow-hidden border border-slate-800 bg-slate-950 cursor-pointer"
+                    style={{ aspectRatio: '4 / 3' }}
                     onClick={() => {
                       if (drawerItem.photoUrl && !brokenImages[drawerItem.id]) {
                         setLightboxZoomed(false);
@@ -3661,6 +4977,18 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                     }}
                   >
                     {renderThumbnailGraphic(drawerItem, false, 'preview')}
+                    <span className="absolute top-2.5 left-2.5 z-20 bg-slate-950/75 backdrop-blur-sm text-slate-100 px-2.5 py-0.5 rounded-md text-[11px] font-mono font-semibold border border-white/15">
+                      {drawerItem.id}
+                    </span>
+                    <div className="bf-photo-scrim absolute inset-0 z-10 pointer-events-none" />
+                    <div className="bf-photo-overlay absolute inset-x-0 bottom-0 z-20 px-3 pb-2.5 pt-8 flex items-end justify-between gap-2">
+                      <span className="text-base font-bold text-emerald-300 drop-shadow leading-none truncate">
+                        {drawerItem.status || drawerItem.id}
+                      </span>
+                      <span className="text-[11px] font-semibold text-slate-200 drop-shadow whitespace-nowrap shrink-0">
+                        {drawerItem.photoUrl && !brokenImages[drawerItem.id] ? '點擊放大圖片' : drawerItem.isMaster ? '主檔明細' : '副檔明細'}
+                      </span>
+                    </div>
                   </div>
 
                   {/* Master -> Transaction Quick Jump Button */}
@@ -3668,10 +4996,10 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                     <button
                       type="button"
                       onClick={() => handleJumpMasterToTrack(drawerItem)}
-                      className="w-full py-2.5 px-4 bg-gradient-to-r from-indigo-600 to-blue-600 hover:from-indigo-700 hover:to-blue-700 text-white text-sm font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+                      className="w-full py-2.5 px-4 bg-sky-600 hover:bg-sky-500 text-white text-xs sm:text-sm font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer shadow-sm"
                     >
                       <ArrowRight className="w-4 h-4" />
-                      <span>建立新紀錄 (自動跳轉帶入姓名與照片)</span>
+                      <span>建立副檔明細紀錄（自動帶入姓名與照片）</span>
                     </button>
                   )}
 
@@ -3680,10 +5008,10 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                     <button
                       type="button"
                       onClick={() => handleStartWorkflow(drawerItem)}
-                      className="w-full py-2.5 px-4 bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+                      className="w-full py-2.5 px-4 bg-amber-600 hover:bg-amber-500 text-white text-xs sm:text-sm font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer shadow-sm"
                     >
                       <Play className="w-4 h-4" />
-                      <span>開始推進狀態 (自動打卡開始時間)</span>
+                      <span>開始推進狀態（自動打卡開始時間）</span>
                     </button>
                   )}
 
@@ -3691,20 +5019,21 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                     <button
                       type="button"
                       onClick={() => handleOpenCheckoutModal(drawerItem)}
-                      className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+                      className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer shadow-sm"
                     >
                       <DollarSign className="w-4 h-4" />
                       <span>
-                        {drawerAmountKey ? '結帳完成 (算入今日與本月營收)' : '確認完成此項追蹤紀錄'}
+                        {drawerAmountKey ? '結帳完成（算入今日與本月營收）' : '確認完成此項副檔紀錄'}
                       </span>
                     </button>
                   )}
 
-                  <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl bg-slate-50/70">
+                  {/* Structured Field Cards (24-Theme Adaptive) */}
+                  <div className="divide-y divide-slate-800/80 border border-slate-800 rounded-xl bg-slate-950/90 overflow-hidden">
                     {drawerItem.fieldsDisplay.map((f) => (
                       <div key={f.label} className="px-3.5 py-2.5 flex flex-col gap-0.5">
-                        <span className="text-[11px] font-semibold text-slate-500">{f.label}</span>
-                        <span className="text-sm text-slate-900 break-words">{f.value}</span>
+                        <span className="text-[11px] font-semibold text-slate-400">{f.label}</span>
+                        <span className="text-sm font-medium text-slate-100 break-words">{f.value}</span>
                       </div>
                     ))}
                   </div>
@@ -3735,7 +5064,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                             });
                           }
                         }}
-                        className="w-full py-2.5 px-4 bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold rounded-xl flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+                        className="w-full py-2.5 px-4 bg-teal-600 hover:bg-teal-500 text-white text-xs sm:text-sm font-semibold rounded-xl flex items-center justify-center gap-2 cursor-pointer shadow-sm"
                       >
                         <UserPlus className="w-4 h-4" />
                         <span>一鍵帶入推薦新會員開通 AI 軟體 1+1</span>
@@ -3745,7 +5074,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                   <button
                     type="button"
                     onClick={handleEnterEdit}
-                    className="w-full py-3 px-4 bg-[#065fd4] hover:bg-blue-700 text-white text-sm font-bold rounded-xl flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+                    className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold rounded-xl flex items-center justify-center gap-2 shadow-sm cursor-pointer"
                   >
                     <Edit3 className="w-4 h-4" />
                     <span>
@@ -3757,11 +5086,11 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                 </div>
               )}
 
-              {/* EDIT / CREATE MODE (100% Dynamic Form Driven by SYS_CONFIG) */}
+              {/* EDIT / CREATE MODE (100% Dynamic Form Driven by SYS_CONFIG, Unified AI選單 Format) */}
               {(drawerMode === 'edit' || drawerMode === 'create') && (
                 <div className="flex-1 flex flex-col space-y-3">
                   {formPhotoUrl && (
-                    <div className="rounded-xl overflow-hidden border-2 border-slate-200 shadow-sm bg-slate-900">
+                    <div className="rounded-xl overflow-hidden border border-slate-800 shadow-sm bg-slate-950">
                       <img
                         src={upgradeHdPhotoUrl(formPhotoUrl, 1200)}
                         alt="預覽圖片"
@@ -3775,8 +5104,8 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
 
                   {drawerMode === 'create' && (
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">
-                        資料類型模組
+                      <label className="block text-xs font-bold text-slate-300 mb-1">
+                        資料類型模組（主檔／副檔）
                       </label>
                       <select
                         value={formTargetSys}
@@ -3786,7 +5115,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                           setCustomSelectWriteMode({});
                           setFormValues(buildDefaultFormValues(next));
                         }}
-                        className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#065fd4]"
+                        className="w-full border border-slate-800 rounded-xl px-3 py-2 text-sm bg-slate-950 text-slate-100 focus:outline-none focus:border-emerald-500"
                       >
                         {unlockedModuleKeys.map((k) => {
                           const c = resolveSysConf(k);
@@ -3806,13 +5135,13 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                   <button
                     type="button"
                     onClick={() => setFormDrawerExpanded((v) => !v)}
-                    className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl flex items-center justify-between text-sm font-bold text-slate-700 cursor-pointer"
+                    className="w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between text-xs sm:text-sm font-bold text-slate-200 cursor-pointer"
                   >
                     <span>動態模組表單欄位（下拉亦可手寫）</span>
                     {formDrawerExpanded ? (
-                      <ChevronUp className="w-4 h-4 text-slate-500" />
+                      <ChevronUp className="w-4 h-4 text-slate-400" />
                     ) : (
-                      <ChevronDown className="w-4 h-4 text-slate-500" />
+                      <ChevronDown className="w-4 h-4 text-slate-400" />
                     )}
                   </button>
 
@@ -3863,7 +5192,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                         return (
                           <div key={field.id} className={colSpanClass}>
                             <div className="flex items-center justify-between gap-1 mb-1">
-                              <label className="block text-xs font-semibold text-slate-600 truncate">
+                              <label className="block text-xs font-semibold text-slate-300 truncate">
                                 {field.label}
                               </label>
                               {field.type === 'select' && (
@@ -3875,7 +5204,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                                       [selectCompositeKey]: !prev[selectCompositeKey],
                                     }));
                                   }}
-                                  className="text-[11px] font-semibold text-[#065fd4] hover:underline inline-flex items-center gap-0.5 shrink-0 cursor-pointer whitespace-nowrap"
+                                  className="text-[11px] font-semibold text-sky-400 hover:underline inline-flex items-center gap-0.5 shrink-0 cursor-pointer whitespace-nowrap"
                                 >
                                   <Pencil className="w-3 h-3" />
                                   <span>{isManualWriteMode ? '切回選單' : '手寫自訂'}</span>
@@ -3897,9 +5226,9 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                                         [field.id]: e.target.value,
                                       }))
                                     }
-                                    className="w-full border border-[#065fd4] rounded-xl px-3 py-2 text-sm bg-blue-50/30 focus:outline-none focus:ring-2 focus:ring-[#065fd4]/20"
+                                    className="w-full border border-emerald-500 rounded-xl px-3 py-2 text-sm bg-slate-950 text-slate-100 placeholder:text-slate-500 focus:outline-none"
                                   />
-                                  <p className="text-[10px] text-slate-500">
+                                  <p className="text-[10px] text-slate-400">
                                     儲存後將自動記住此選項，下次可直接下拉點選
                                   </p>
                                 </div>
@@ -3924,7 +5253,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                                       [field.id]: picked,
                                     }));
                                   }}
-                                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white focus:outline-none focus:border-[#065fd4]"
+                                  className="w-full border border-slate-800 rounded-xl px-3 py-2 text-sm bg-slate-950 text-slate-100 focus:outline-none focus:border-emerald-500"
                                 >
                                   {val && !mergedSelectOpts.includes(val) && (
                                     <option value={val}>{val}</option>
@@ -3949,7 +5278,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                                     [field.id]: e.target.value,
                                   }))
                                 }
-                                className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-[#065fd4]"
+                                className="w-full border border-slate-800 rounded-xl px-3 py-2 text-sm bg-slate-950 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
                               />
                             ) : (
                               <input
@@ -3961,7 +5290,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                                     [field.id]: e.target.value,
                                   }))
                                 }
-                                className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-[#065fd4]"
+                                className="w-full border border-slate-800 rounded-xl px-3 py-2 text-sm bg-slate-950 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
                               />
                             )}
                           </div>
@@ -3969,7 +5298,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                       })}
 
                       <div className="col-span-12">
-                        <label className="block text-xs font-semibold text-slate-600 mb-1">
+                        <label className="block text-xs font-semibold text-slate-300 mb-1">
                           照片連結 URL（或使用下方相機／相簿自動壓縮上傳）
                         </label>
                         <input
@@ -3977,29 +5306,29 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                           value={formPhotoUrl}
                           onChange={(e) => setFormPhotoUrl(e.target.value)}
                           placeholder="https://..."
-                          className="w-full border border-slate-300 rounded-xl px-3 py-2 text-xs font-mono focus:outline-none focus:border-[#065fd4]"
+                          className="w-full border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono bg-slate-950 text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500"
                         />
                       </div>
                     </div>
                   )}
 
                   {/* Sticky Drawer Bottom Action Toolbar */}
-                  <div className="sticky bottom-0 mt-auto pt-3 pb-1 bg-white border-t border-slate-200 space-y-2">
+                  <div className="sticky bottom-0 mt-auto pt-3 pb-1 bg-slate-900 border-t border-slate-800 space-y-2">
                     <div className="grid grid-cols-2 gap-2">
                       <button
                         type="button"
                         onClick={() => cameraInputRef.current?.click()}
-                        className="py-2.5 rounded-xl bg-[#e91e63] hover:bg-pink-700 text-white text-xs font-semibold flex flex-col items-center justify-center gap-1 cursor-pointer shadow-xs"
+                        className="py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-rose-400 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                       >
-                        <Camera className="w-5 h-5" />
+                        <Camera className="w-4 h-4" />
                         <span>開啟相機</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
-                        className="py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-200 text-slate-800 text-xs font-semibold flex flex-col items-center justify-center gap-1 cursor-pointer shadow-xs"
+                        className="py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
                       >
-                        <FolderOpen className="w-5 h-5 text-slate-600" />
+                        <FolderOpen className="w-4 h-4 text-sky-400" />
                         <span>相簿上傳</span>
                       </button>
                     </div>
@@ -4008,7 +5337,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                       <button
                         type="button"
                         onClick={() => handleSaveDrawer(false)}
-                        className="py-3 rounded-xl bg-[#065fd4] hover:bg-blue-700 text-white text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+                        className="py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
                       >
                         <Send className="w-4 h-4" />
                         <span>一般儲存</span>
@@ -4016,7 +5345,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                       <button
                         type="button"
                         onClick={() => handleSaveDrawer(true)}
-                        className="py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+                        className="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
                       >
                         <Zap className="w-4 h-4" />
                         <span>存檔並續增</span>
@@ -4030,43 +5359,43 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
         </div>
       )}
 
-      {/* ================= INLINE CHECKOUT CONFIRMATION MODAL (Zero window.prompt) ================= */}
+      {/* ================= INLINE CHECKOUT CONFIRMATION MODAL (Unified Theme Format) ================= */}
       {checkoutModalItem && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-200 space-y-4">
+        <div className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="bg-slate-900 rounded-2xl max-w-sm w-full p-5 shadow-2xl border border-slate-800 space-y-4 text-slate-100">
             <div className="flex items-center justify-between">
-              <h4 className="font-bold text-base text-slate-900 flex items-center gap-2">
-                <DollarSign className="w-5 h-5 text-emerald-600" />
+              <h4 className="font-bold text-base text-slate-100 flex items-center gap-2">
+                <DollarSign className="w-5 h-5 text-emerald-400" />
                 <span>結帳完成打卡 ({checkoutModalItem.id})</span>
               </h4>
               <button
                 type="button"
                 onClick={() => setCheckoutModalItem(null)}
-                className="w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 cursor-pointer"
+                className="w-8 h-8 rounded-lg hover:bg-slate-800 flex items-center justify-center text-slate-400 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-xs text-slate-700 space-y-1">
+            <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-slate-300 space-y-1">
               <div>
-                對象／品項：<span className="font-bold text-slate-900">{checkoutModalItem.title}</span>
+                對象／品項：<span className="font-bold text-slate-100">{checkoutModalItem.title}</span>
               </div>
               <div>
-                完成時間打卡：<span className="font-mono text-[#065fd4]">{getCurrentDateTimeStr().replace('T', ' ')}</span>
+                完成時間打卡：<span className="font-mono text-sky-400">{getCurrentDateTimeStr().replace('T', ' ')}</span>
               </div>
             </div>
 
             {findAmountFieldId(resolveSysConf(checkoutModalItem.sysType)) && (
               <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
+                <label className="block text-xs font-bold text-slate-300 mb-1">
                   請確認實收金額 (NTD) — 將立即算入今日與本月營收
                 </label>
                 <input
                   type="number"
                   value={checkoutAmountInput}
                   onChange={(e) => setCheckoutAmountInput(e.target.value)}
-                  className="w-full border border-slate-300 rounded-xl px-3.5 py-2.5 text-lg font-mono font-bold text-slate-900 focus:outline-none focus:border-emerald-600"
+                  className="w-full border border-slate-800 bg-slate-950 rounded-xl px-3.5 py-2.5 text-lg font-mono font-bold text-slate-100 focus:outline-none focus:border-emerald-500"
                 />
               </div>
             )}
@@ -4075,14 +5404,14 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
               <button
                 type="button"
                 onClick={() => setCheckoutModalItem(null)}
-                className="py-2.5 rounded-xl border border-slate-300 text-slate-700 text-sm font-semibold hover:bg-slate-50 cursor-pointer"
+                className="py-2.5 rounded-xl border border-slate-800 bg-slate-950 text-slate-300 text-sm font-semibold hover:bg-slate-800 cursor-pointer"
               >
                 取消
               </button>
               <button
                 type="button"
                 onClick={handleConfirmCheckout}
-                className="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold cursor-pointer shadow-sm"
+                className="py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold cursor-pointer shadow-sm"
               >
                 確認結帳完成
               </button>
@@ -4838,6 +6167,235 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
           </div>
         </div>
       )}
+
+      {/* ================= FLOATING 24-COLOR PALETTE (CRUD MODE ONLY) ================= */}
+      {crudMode && crudPaletteOpen && onChangePortalTheme && (
+        <div className="fixed bottom-4 right-4 z-50 w-[300px] max-w-[calc(100vw-2rem)] rounded-2xl bg-slate-900/98 border border-amber-500/70 shadow-2xl p-3.5 space-y-2.5 text-slate-100">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
+            <div className="flex items-center gap-2 text-xs font-bold text-amber-300">
+              <Palette className="w-4 h-4" />
+              <span>24 色背景主題：{activeThemeMeta.label}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCrudPaletteOpen(false)}
+              aria-label="關閉調色盤"
+              className="p-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div>
+            <div className="text-[10px] font-bold text-slate-400 mb-1.5">深色系（12 色）</div>
+            <div className="grid grid-cols-6 gap-1.5">
+              {darkThemeList.map((t) => {
+                const selected = t.id === portalThemeId;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    title={t.label}
+                    onClick={() => onChangePortalTheme(t.id)}
+                    className={`h-7 rounded-lg border flex items-center justify-center cursor-pointer ${
+                      selected
+                        ? 'border-emerald-400 ring-2 ring-emerald-400/50'
+                        : 'border-slate-700 hover:border-slate-500'
+                    }`}
+                    style={{ backgroundColor: t.canvasHex }}
+                  >
+                    {selected && <Check className="w-3.5 h-3.5 text-white" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div>
+            <div className="text-[10px] font-bold text-slate-400 mb-1.5">淺色系（12 色）</div>
+            <div className="grid grid-cols-6 gap-1.5">
+              {lightThemeList.map((t) => {
+                const selected = t.id === portalThemeId;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    title={t.label}
+                    onClick={() => onChangePortalTheme(t.id)}
+                    className={`h-7 rounded-lg border flex items-center justify-center cursor-pointer ${
+                      selected
+                        ? 'border-emerald-600 ring-2 ring-emerald-500/40'
+                        : 'border-slate-400/60 hover:border-slate-300'
+                    }`}
+                    style={{ backgroundColor: t.canvasHex }}
+                  >
+                    {selected && <Check className="w-3.5 h-3.5 text-slate-900" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= PASSWORD-PROTECTED CRUD UNLOCK MODAL ================= */}
+      {crudPasswordModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="頁面修改密碼驗證"
+          className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-black/65 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl p-5 space-y-4 text-slate-100">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Lock className="w-4 h-4 text-amber-400" />
+                <h3 className="text-sm font-bold">解鎖頁面修改（CRUD）模式</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCrudPasswordModalOpen(false)}
+                aria-label="關閉視窗"
+                className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              輸入管理密碼即可編輯標題、24 色底色、自訂個人需求、更換職業系統與拖移選單順序；修改後按「存檔並返回」即可回到乾淨畫面。（預設密碼：8888）
+            </p>
+            <input
+              type="password"
+              value={crudPasswordInput}
+              onChange={(e) => {
+                setCrudPasswordInput(e.target.value);
+                setCrudPasswordError(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleVerifyCrudPassword();
+              }}
+              placeholder="請輸入密碼（預設 8888）"
+              autoFocus
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-100 focus:outline-none focus:border-amber-500"
+            />
+            {crudPasswordError && (
+              <div className="text-xs text-rose-400 font-semibold">{crudPasswordError}</div>
+            )}
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setCrudPasswordModalOpen(false)}
+                className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={handleVerifyCrudPassword}
+                className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold cursor-pointer"
+              >
+                確認解鎖
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= CHANGE CRUD PASSCODE MODAL ================= */}
+      {crudChangePassModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="變更頁面修改密碼"
+          className="fixed inset-0 z-[130] flex items-center justify-center p-4 bg-black/65 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-sm rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl p-5 space-y-4 text-slate-100">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-emerald-400" />
+                <h3 className="text-sm font-bold">變更「頁面修改」密碼</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCrudChangePassModalOpen(false)}
+                aria-label="關閉視窗"
+                className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <input
+              type="password"
+              value={crudNewPassInput}
+              onChange={(e) => setCrudNewPassInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') handleSaveNewCrudPasscode();
+              }}
+              placeholder="輸入新密碼（至少 4 碼）"
+              autoFocus
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-100 focus:outline-none focus:border-emerald-500"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCrudChangePassModalOpen(false)}
+                className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold cursor-pointer"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={crudNewPassInput.trim().length < 4}
+                onClick={() => {
+                  handleSaveNewCrudPasscode();
+                  showToast('已更新頁面修改密碼！');
+                }}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+              >
+                儲存新密碼
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
+  );
+
+  if (!unifiedTopBar) {
+    return workspaceCardContent;
+  }
+
+  return (
+    <>
+      <MemberMinimalTopBar
+        {...unifiedTopBar}
+        workspaceBar={{
+          activeSys,
+          totalCount: sysCounts.ALL || 0,
+          todoCount: sysCounts.TODO_T || 0,
+          overdueTodoCount,
+          bookingCount: sysCounts.BOOKING || 0,
+          cloudTabCount: cloudVault.sheetTabs.length,
+          searchOpen: mobileSearchOpen,
+          hasSearchTerm: searchTerm.length > 0,
+          shareMode,
+          canCreate: !(activeModulePerm && !activeModulePerm.canCreate),
+          rightDrawerOpen: mobileSidebarOpen,
+          aiMenuOpen: aiQuickMenuOpen,
+          onSelectSys: handleUnifiedSelectSys,
+          onToggleAiMenu: () => setAiQuickMenuOpen((v) => !v),
+          onOpenCloud: () => setCloudModalOpen(true),
+          onToggleSearch: () => setMobileSearchOpen((v) => !v),
+          onToggleShareMode: handleToggleShareMode,
+          onCreateRecord: () => openDrawerCreate(),
+          onToggleRightDrawer: () => setMobileSidebarOpen((v) => !v),
+        }}
+      />
+      <main
+        className={`ais-app-main flex-1 ${
+          fullWidth ? 'max-w-none' : 'max-w-7xl'
+        } w-full mx-auto px-2.5 sm:px-5 lg:px-6 pt-3 pb-10`}
+      >
+        {workspaceCardContent}
+      </main>
+    </>
   );
 };

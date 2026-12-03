@@ -18,6 +18,7 @@ import {
   CheckCircle2,
   Clock,
   Ban,
+  Gift,
 } from 'lucide-react';
 import type {
   BreakfastSystemApprovalStatus,
@@ -38,8 +39,10 @@ import {
   type HqDbOverviewData,
 } from '../services/confidentialApiClient';
 import {
+  getBreakfastMemberLifecycle,
   getBreakfastPaymentMethodLabel,
   getBreakfastPlanOption,
+  type BreakfastMemberLifecycle,
 } from './BreakfastPlanOrderCard';
 
 interface HqDatabaseAdminViewProps {
@@ -48,15 +51,19 @@ interface HqDatabaseAdminViewProps {
 }
 
 type DbTab = 'members' | 'breakfast_approvals' | 'monoline' | 'binary' | 'audit';
+type BreakfastFilterKey = 'ALL' | BreakfastMemberLifecycle;
 
-const BREAKFAST_APPROVAL_META: Record<
-  BreakfastSystemApprovalStatus,
+const BREAKFAST_LIFECYCLE_META: Record<
+  BreakfastMemberLifecycle,
   { label: string; colorClass: string; order: number }
 > = {
   PENDING: { label: '待核定申請', colorClass: 'text-amber-300 bg-amber-500/15 border-amber-500/40', order: 0 },
-  APPROVED: { label: '已核定開通', colorClass: 'text-emerald-300 bg-emerald-500/15 border-emerald-500/40', order: 1 },
-  REJECTED: { label: '已退回申請', colorClass: 'text-rose-300 bg-rose-500/15 border-rose-500/40', order: 2 },
-  NONE: { label: '尚未核定', colorClass: 'text-slate-400 bg-slate-800/70 border-slate-700', order: 3 },
+  TRIAL_ACTIVE: { label: '30 天體驗中', colorClass: 'text-sky-300 bg-sky-500/15 border-sky-500/40', order: 1 },
+  TRIAL_EXPIRED: { label: '體驗已到期', colorClass: 'text-rose-300 bg-rose-500/15 border-rose-500/40', order: 2 },
+  PAID_ACTIVE: { label: '正式付費中', colorClass: 'text-emerald-300 bg-emerald-500/15 border-emerald-500/40', order: 3 },
+  PAID_EXPIRED: { label: '正式已到期', colorClass: 'text-orange-300 bg-orange-500/15 border-orange-500/40', order: 4 },
+  REJECTED: { label: '已退回申請', colorClass: 'text-rose-300 bg-rose-500/15 border-rose-500/40', order: 5 },
+  NONE: { label: '尚未申請', colorClass: 'text-slate-400 bg-slate-800/70 border-slate-700', order: 6 },
 };
 
 const NODE_STATUS_LABELS: Record<NodeStatus, { label: string; colorClass: string }> = {
@@ -114,7 +121,7 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
   const [syncingSheet, setSyncingSheet] = useState(false);
   const [saving, setSaving] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [breakfastFilter, setBreakfastFilter] = useState<'ALL' | BreakfastSystemApprovalStatus>('ALL');
+  const [breakfastFilter, setBreakfastFilter] = useState<BreakfastFilterKey>('ALL');
   const [approvingMid, setApprovingMid] = useState<string | null>(null);
   const [overview, setOverview] = useState<HqDbOverviewData | null>(null);
   const [feedback, setFeedback] = useState<{
@@ -241,10 +248,14 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
 
     setApprovingMid(m.mid);
     setFeedback(null);
+    const paidPlanCode =
+      m.breakfastPlanCode && m.breakfastPlanCode !== 'TRIAL_30D'
+        ? m.breakfastPlanCode
+        : 'MONTHLY_500';
     const res = await apiHqSetMemberBreakfastApproval(m.mid, {
       status,
       shopName: m.breakfastShopName,
-      planCode: m.breakfastPlanCode,
+      planCode: paidPlanCode,
     });
     setApprovingMid(null);
 
@@ -448,24 +459,39 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
   const breakfastStats = useMemo(() => {
     const list: Member[] = overview?.members || [];
     let pending = 0;
-    let approved = 0;
+    let trialActive = 0;
+    let trialExpired = 0;
+    let paidActive = 0;
+    let paidExpired = 0;
     let rejected = 0;
     for (const m of list) {
-      const st = m.breakfastSystemStatus || 'NONE';
-      if (st === 'PENDING' || Boolean(m.breakfastRenewalPending)) pending += 1;
-      if (st === 'APPROVED') approved += 1;
-      else if (st === 'REJECTED') rejected += 1;
+      const lc = getBreakfastMemberLifecycle(m).lifecycle;
+      if (lc === 'PENDING' || Boolean(m.breakfastRenewalPending)) pending += 1;
+      if (lc === 'TRIAL_ACTIVE') trialActive += 1;
+      else if (lc === 'TRIAL_EXPIRED') trialExpired += 1;
+      else if (lc === 'PAID_ACTIVE') paidActive += 1;
+      else if (lc === 'PAID_EXPIRED') paidExpired += 1;
+      else if (lc === 'REJECTED') rejected += 1;
     }
-    return { pending, approved, rejected, total: list.length };
+    return {
+      pending,
+      trialActive,
+      trialExpired,
+      paidActive,
+      paidExpired,
+      approved: trialActive + paidActive,
+      rejected,
+      total: list.length,
+    };
   }, [overview]);
 
   const filteredBreakfastMembers = useMemo(() => {
     const list: Member[] = overview?.members || [];
     const matched = list.filter((m) => {
-      const st: BreakfastSystemApprovalStatus = m.breakfastSystemStatus || 'NONE';
+      const lc = getBreakfastMemberLifecycle(m).lifecycle;
       if (breakfastFilter === 'PENDING') {
-        if (st !== 'PENDING' && !m.breakfastRenewalPending) return false;
-      } else if (breakfastFilter !== 'ALL' && st !== breakfastFilter) {
+        if (lc !== 'PENDING' && !m.breakfastRenewalPending) return false;
+      } else if (breakfastFilter !== 'ALL' && lc !== breakfastFilter) {
         return false;
       }
       if (!normalizedQuery) return true;
@@ -485,10 +511,10 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
     return [...matched].sort((a, b) => {
       const orderA = a.breakfastRenewalPending
         ? 0
-        : BREAKFAST_APPROVAL_META[a.breakfastSystemStatus || 'NONE'].order;
+        : BREAKFAST_LIFECYCLE_META[getBreakfastMemberLifecycle(a).lifecycle].order;
       const orderB = b.breakfastRenewalPending
         ? 0
-        : BREAKFAST_APPROVAL_META[b.breakfastSystemStatus || 'NONE'].order;
+        : BREAKFAST_LIFECYCLE_META[getBreakfastMemberLifecycle(b).lifecycle].order;
       if (orderA !== orderB) return orderA - orderB;
       return a.mid.localeCompare(b.mid);
     });
@@ -689,7 +715,7 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
                   filteredMembers.map((m) => {
                     const isProtected = m.mid === GLOBAL_BOUNDARIES.FLAGSHIP_SPONSOR_MID;
                     const bfStatus: BreakfastSystemApprovalStatus = m.breakfastSystemStatus || 'NONE';
-                    const bfMeta = BREAKFAST_APPROVAL_META[bfStatus];
+                    const bfMeta = BREAKFAST_LIFECYCLE_META[getBreakfastMemberLifecycle(m).lifecycle];
                     const isBusy = approvingMid === m.mid;
                     return (
                       <tr key={m.mid} className="hover:bg-slate-800/40 transition-colors">
@@ -785,8 +811,11 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
                 {(
                   [
                     { id: 'ALL', label: `全部會員 (${breakfastStats.total})` },
-                    { id: 'PENDING', label: `待核定申請 (${breakfastStats.pending})` },
-                    { id: 'APPROVED', label: `已核定開通 (${breakfastStats.approved})` },
+                    { id: 'PENDING', label: `待核定 / 續約 (${breakfastStats.pending})` },
+                    { id: 'TRIAL_ACTIVE', label: `30 天體驗中 (${breakfastStats.trialActive})` },
+                    { id: 'TRIAL_EXPIRED', label: `體驗已到期 (${breakfastStats.trialExpired})` },
+                    { id: 'PAID_ACTIVE', label: `正式付費 (${breakfastStats.paidActive})` },
+                    { id: 'PAID_EXPIRED', label: `正式已到期 (${breakfastStats.paidExpired})` },
                     { id: 'REJECTED', label: `已退回 (${breakfastStats.rejected})` },
                     { id: 'NONE', label: '尚未申請' },
                   ] as const
@@ -806,7 +835,7 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
                 ))}
               </div>
               <div className="text-[11px] text-slate-400">
-                會員須經總部核定後，方可開啟專屬早餐店 POS 系統
+                區分「30 天體驗中 / 體驗已到期 / 正式付費」追蹤成交
               </div>
             </div>
 
@@ -817,7 +846,7 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
                     <th className="py-3 px-4 font-semibold whitespace-nowrap">會員編號</th>
                     <th className="py-3 px-4 font-semibold whitespace-nowrap">姓名 / 手機</th>
                     <th className="py-3 px-4 font-semibold whitespace-nowrap">門市、方案與付款對帳</th>
-                    <th className="py-3 px-4 font-semibold whitespace-nowrap">核定狀態</th>
+                    <th className="py-3 px-4 font-semibold whitespace-nowrap">體驗 / 正式狀態</th>
                     <th className="py-3 px-4 font-semibold whitespace-nowrap">申請 / 效期紀錄</th>
                     <th className="py-3 px-4 font-semibold text-right whitespace-nowrap">總部核定操作</th>
                   </tr>
@@ -832,7 +861,9 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
                   ) : (
                     filteredBreakfastMembers.map((m) => {
                       const st: BreakfastSystemApprovalStatus = m.breakfastSystemStatus || 'NONE';
-                      const meta = BREAKFAST_APPROVAL_META[st];
+                      const lcInfo = getBreakfastMemberLifecycle(m);
+                      const lc = lcInfo.lifecycle;
+                      const meta = BREAKFAST_LIFECYCLE_META[lc];
                       const isBusy = approvingMid === m.mid;
                       const planMeta = getBreakfastPlanOption(m.breakfastPlanCode);
                       const hasOrderMeta = Boolean(
@@ -862,9 +893,13 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
                               <div className="text-[11px] text-amber-300 mt-0.5 truncate">
                                 {planMeta.shortTitle}（NT${' '}
                                 {(m.breakfastPlanAmountNtd ?? planMeta.priceNtd).toLocaleString()}）
-                                {' · '}
-                                {getBreakfastPaymentMethodLabel(m.breakfastPaymentMethod)}
-                                {m.breakfastPaymentRef ? ` · 對帳碼:${m.breakfastPaymentRef}` : ''}
+                                {m.breakfastPlanCode !== 'TRIAL_30D' && (
+                                  <>
+                                    {' · '}
+                                    {getBreakfastPaymentMethodLabel(m.breakfastPaymentMethod)}
+                                    {m.breakfastPaymentRef ? ` · 對帳碼:${m.breakfastPaymentRef}` : ''}
+                                  </>
+                                )}
                               </div>
                             )}
                             {m.breakfastApprovalNote ? (
@@ -880,19 +915,26 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
                               <span
                                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] font-semibold ${meta.colorClass}`}
                               >
-                                {st === 'APPROVED' ? (
+                                {lc === 'PAID_ACTIVE' ? (
                                   <CheckCircle2 className="w-3 h-3" />
-                                ) : st === 'PENDING' ? (
+                                ) : lc === 'TRIAL_ACTIVE' ? (
+                                  <Gift className="w-3 h-3" />
+                                ) : lc === 'PENDING' ? (
                                   <Clock className="w-3 h-3" />
-                                ) : st === 'REJECTED' ? (
+                                ) : lc === 'TRIAL_EXPIRED' || lc === 'PAID_EXPIRED' || lc === 'REJECTED' ? (
                                   <Ban className="w-3 h-3" />
                                 ) : null}
-                                <span>{meta.label}</span>
+                                <span>
+                                  {meta.label}
+                                  {(lc === 'TRIAL_ACTIVE' || lc === 'PAID_ACTIVE') && m.breakfastExpiresAt
+                                    ? ` · 剩 ${lcInfo.remainingDays} 天`
+                                    : ''}
+                                </span>
                               </span>
                               {m.breakfastRenewalPending && (
                                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-amber-500/50 bg-amber-500/15 text-amber-300 text-[10px] font-semibold">
                                   <Clock className="w-2.5 h-2.5" />
-                                  <span>續約付款待確認</span>
+                                  <span>{lcInfo.isTrial ? '轉正式付款待確認' : '續約付款待確認'}</span>
                                 </span>
                               )}
                             </div>
@@ -900,8 +942,17 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
                           <td className="py-3 px-4 font-mono tabular-nums text-[11px] text-slate-400 whitespace-nowrap">
                             {m.breakfastExpiresAt ? (
                               <div>
-                                <div className="text-emerald-300">
-                                  到期：{formatTwDate(m.breakfastExpiresAt)}
+                                <div
+                                  className={
+                                    lcInfo.isExpired
+                                      ? 'text-rose-400 font-semibold'
+                                      : lcInfo.isTrial
+                                        ? 'text-sky-300'
+                                        : 'text-emerald-300'
+                                  }
+                                >
+                                  {lcInfo.isExpired ? '已到期：' : '到期：'}
+                                  {formatTwDate(m.breakfastExpiresAt)}
                                 </div>
                                 {m.breakfastApprovedBy && (
                                   <div className="text-slate-500">
@@ -928,7 +979,7 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
                           </td>
                           <td className="py-3 px-4 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-1.5">
-                              {st !== 'APPROVED' && (
+                              {(st !== 'APPROVED' || lc === 'TRIAL_ACTIVE' || lc === 'TRIAL_EXPIRED' || lc === 'PAID_EXPIRED') && !m.breakfastRenewalPending && (
                                 <button
                                   type="button"
                                   disabled={isBusy}
@@ -936,7 +987,13 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
                                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50 transition-colors cursor-pointer"
                                 >
                                   <CheckCircle2 className="w-3.5 h-3.5" />
-                                  <span>{isBusy ? '處理中...' : '確認收款核定'}</span>
+                                  <span>
+                                    {isBusy
+                                      ? '處理中...'
+                                      : lc === 'TRIAL_ACTIVE' || lc === 'TRIAL_EXPIRED'
+                                        ? '核定轉正式付費'
+                                        : '確認收款核定'}
+                                  </span>
                                 </button>
                               )}
                               {st === 'APPROVED' && m.breakfastRenewalPending && (
@@ -947,7 +1004,13 @@ export const HqDatabaseAdminView: React.FC<HqDatabaseAdminViewProps> = ({
                                   className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-bold disabled:opacity-50 transition-colors cursor-pointer"
                                 >
                                   <CheckCircle2 className="w-3.5 h-3.5" />
-                                  <span>{isBusy ? '處理中...' : `確認續約 (+${planMeta.days}天)`}</span>
+                                  <span>
+                                    {isBusy
+                                      ? '處理中...'
+                                      : lcInfo.isTrial
+                                        ? `確認轉正式 (+${planMeta.days}天)`
+                                        : `確認續約 (+${planMeta.days}天)`}
+                                  </span>
                                 </button>
                               )}
                               {st === 'PENDING' && (

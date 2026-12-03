@@ -26,6 +26,7 @@ import {
   Activity,
   Download,
   Package,
+  UtensilsCrossed,
 } from 'lucide-react';
 import { UserRole } from '../types/erp';
 import {
@@ -43,6 +44,7 @@ import {
   GasHydrationStatusRemote,
   apiDownloadHqGasCode,
   apiDownloadHqProjectZip,
+  apiDownloadStandaloneBreakfastPosZip,
   apiFetchHqGasCode,
   apiGetHqGasBridge,
   apiSaveAndTestHqGasBridge,
@@ -166,6 +168,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
   } | null>(null);
   const [hydrationFeedback, setHydrationFeedback] = useState<GasHydrationStatusRemote | null>(null);
   const [zipDownloading, setZipDownloading] = useState<boolean>(false);
+  const [breakfastZipDownloading, setBreakfastZipDownloading] = useState<boolean>(false);
   const [gsDownloading, setGsDownloading] = useState<boolean>(false);
   const [gsCopying, setGsCopying] = useState<boolean>(false);
   const [gsCopied, setGsCopied] = useState<boolean>(false);
@@ -421,7 +424,26 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     }
     setZipFeedback({
       ok: true,
-      message: `已下載最新版完整專案壓縮檔 (erp-saas-system.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，已內含最新版 Code.gs v3.0 與開機歡迎圖檔)！解壓縮後即可透過 GitHub Desktop 上傳至 Private 倉庫並部署到 Render。`,
+      message: `已下載最新版完整專案壓縮檔 (erp-saas-system.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，已內含最新版 Code.gs v3.2 防照片遺失強化版與所有最新 4:3 圖卡資源)！解壓縮後即可透過 GitHub Desktop 上傳至 Private 倉庫並部署到 Render。`,
+    });
+  };
+
+  const handleDownloadBreakfastTemplateZip = async () => {
+    if (!isHqStaff || breakfastZipDownloading) return;
+    setBreakfastZipDownloading(true);
+    setZipFeedback(null);
+    const res = await apiDownloadStandaloneBreakfastPosZip();
+    setBreakfastZipDownloading(false);
+    if (!res.ok) {
+      setZipFeedback({
+        ok: false,
+        message: res.error || '無法下載獨立早餐店 POS 客製樣本，請確認已登入總部帳號。',
+      });
+      return;
+    }
+    setZipFeedback({
+      ok: true,
+      message: `已下載獨立早餐店 POS 客製樣本 (breakfast-pos-standalone-template.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，已完全抽離總部 ERP)！解壓後推上 GitHub 並在 Google AI Studio 選「Import from GitHub」，即可在 My Apps 建立全新獨立專案自由客製。`,
     });
   };
 
@@ -441,7 +463,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     setZipFeedback({
       ok: true,
       message:
-        '已下載最新版 Code.gs（v3.0 正式上線潔淨版 · 含 HD 高畫質照片與 10 大模組同步）！請貼入 Google Apps Script 並建立新版本部署。',
+        '已下載最新版 Code.gs（v3.2 防照片遺失強化版 · 含活動/通訊錄照片雙重備援、跨裝置同步與 10 大模組同步）！請貼入 Google Apps Script 並建立新版本部署。',
     });
   };
 
@@ -853,7 +875,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                       <span>最新版專案壓縮檔 (.zip) ＆ 最新版 Code.gs (.gs)</span>
                     </div>
                     <p className="text-[11px] text-slate-300 leading-relaxed">
-                      一鍵下載最新版完整專案壓縮檔（已內含最新版 Code.gs v3.0、HD 高畫質設定與開機歡迎圖檔，並排除敏感金鑰與龐大套件），亦可單獨下載最新 Code.gs 貼入 Google Apps Script 部署。
+                      一鍵下載最新版完整專案壓縮檔（已內含最新版 Code.gs v3.2 防照片遺失強化版、最新 4:3 圖卡與開機歡迎圖檔，並排除敏感金鑰與龐大套件），亦可單獨下載最新 Code.gs 貼入 Google Apps Script 部署。
                     </p>
                   </div>
 
@@ -861,8 +883,23 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <button
                         type="button"
+                        onClick={handleDownloadBreakfastTemplateZip}
+                        disabled={breakfastZipDownloading || zipDownloading || gsDownloading || gsCopying}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs cursor-pointer transition-colors shadow-lg shrink-0 disabled:opacity-60"
+                      >
+                        <UtensilsCrossed
+                          className={`w-4 h-4 ${breakfastZipDownloading ? 'animate-bounce' : ''}`}
+                        />
+                        <span>
+                          {breakfastZipDownloading
+                            ? '正在打包獨立樣本...'
+                            : '下載獨立早餐店 POS 客製樣本 (.zip)'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={handleDownloadProjectZip}
-                        disabled={zipDownloading || gsDownloading || gsCopying}
+                        disabled={zipDownloading || breakfastZipDownloading || gsDownloading || gsCopying}
                         className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs cursor-pointer transition-colors shadow-lg shrink-0 disabled:opacity-60"
                       >
                         <Download className={`w-4 h-4 ${zipDownloading ? 'animate-bounce' : ''}`} />
@@ -873,7 +910,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                       <button
                         type="button"
                         onClick={handleDownloadGasCode}
-                        disabled={gsDownloading || zipDownloading || gsCopying}
+                        disabled={gsDownloading || breakfastZipDownloading || zipDownloading || gsCopying}
                         className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer transition-colors shadow-lg shrink-0 disabled:opacity-60"
                       >
                         <Code2 className={`w-4 h-4 ${gsDownloading ? 'animate-bounce' : ''}`} />
@@ -882,7 +919,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                       <button
                         type="button"
                         onClick={handleCopyGasCode}
-                        disabled={gsCopying || zipDownloading || gsDownloading}
+                        disabled={gsCopying || breakfastZipDownloading || zipDownloading || gsDownloading}
                         className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs cursor-pointer transition-colors shadow-lg shrink-0 disabled:opacity-60"
                       >
                         {gsCopied ? (

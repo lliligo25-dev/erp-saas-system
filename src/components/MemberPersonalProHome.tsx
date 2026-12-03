@@ -35,6 +35,11 @@ import {
   MEMBER_WORKSPACE_META_UPDATED_EVENT,
   setMemberProfessionRaw,
 } from '../services/memberFiveStarConfig';
+import {
+  MemberAiMenuCardGrid,
+  resolveAiModuleCoverImage,
+  type AiMenuVisualCardItem,
+} from './MemberAiMenuCardGrid';
 
 export type ProfessionKey =
   | 'TCM_THERAPIST'
@@ -359,6 +364,13 @@ interface MemberPersonalProHomeProps {
   sysCounts: Record<string, number>;
   overdueTodoCount: number;
   cloudTabCount: number;
+  crudMode?: boolean;
+  customWelcomeTitle?: string;
+  customWelcomeSubtitle?: string;
+  onChangeCustomTexts?: (patch: {
+    welcomeTitle?: string;
+    welcomeSubtitle?: string;
+  }) => void;
   onEnterModule: (sysKey: string, ensureBaseKey?: string) => void;
   onTogglePersonalPack: (baseKey: string) => void;
   onEnsurePackUnlocked: (baseKey: string) => void;
@@ -376,6 +388,10 @@ export const MemberPersonalProHome: React.FC<MemberPersonalProHomeProps> = ({
   sysCounts,
   overdueTodoCount,
   cloudTabCount,
+  crudMode = false,
+  customWelcomeTitle,
+  customWelcomeSubtitle,
+  onChangeCustomTexts,
   onEnterModule,
   onTogglePersonalPack,
   onEnsurePackUnlocked,
@@ -388,6 +404,7 @@ export const MemberPersonalProHome: React.FC<MemberPersonalProHomeProps> = ({
   const [selectedProfessionKey, setSelectedProfessionKey] = useState<ProfessionKey | null>(() =>
     loadMemberProfession(memberMid, memberName)
   );
+  const [homeMode, setHomeMode] = useState<'personal' | 'professional'>('personal');
   const [showProfessionPicker, setShowProfessionPicker] = useState<boolean>(false);
   const [showPersonalCustomize, setShowPersonalCustomize] = useState<boolean>(false);
 
@@ -395,6 +412,15 @@ export const MemberPersonalProHome: React.FC<MemberPersonalProHomeProps> = ({
     const loaded = loadMemberProfession(memberMid, memberName);
     setSelectedProfessionKey(loaded);
   }, [memberMid, memberName]);
+
+  useEffect(() => {
+    if (!crudMode) {
+      setShowPersonalCustomize(false);
+      if (selectedProfessionKey) {
+        setShowProfessionPicker(false);
+      }
+    }
+  }, [crudMode, selectedProfessionKey]);
 
   useEffect(() => {
     const normMid = memberMid.trim().toUpperCase();
@@ -408,8 +434,6 @@ export const MemberPersonalProHome: React.FC<MemberPersonalProHomeProps> = ({
     return () => window.removeEventListener(MEMBER_WORKSPACE_META_UPDATED_EVENT, onMetaUpdated);
   }, [memberMid, memberName]);
 
-  // If the member already has a default/selected profession (e.g. 李永吉 -> 傳統理療師系統),
-  // make sure its primary industry pack is unlocked silently so records & sheet tabs are ready.
   useEffect(() => {
     if (!selectedProfessionKey) return;
     const def = MEMBER_PROFESSION_CATALOG.find((p) => p.key === selectedProfessionKey);
@@ -530,392 +554,488 @@ export const MemberPersonalProHome: React.FC<MemberPersonalProHomeProps> = ({
   const breakfastStatusMeta =
     breakfastApprovalStatus === 'APPROVED'
       ? {
-          badge: '已核定開通',
-          badgeClass: 'text-emerald-700 bg-emerald-50 border-emerald-200',
+          badge: memberRecord?.breakfastIsTrial ? '30天體驗中' : '已核定開通',
+          badgeClass: memberRecord?.breakfastIsTrial
+            ? 'text-sky-300 bg-sky-950/70 border-sky-500/40'
+            : 'text-emerald-300 bg-emerald-950/70 border-emerald-500/40',
           cta: '進入專屬早餐店系統',
         }
       : breakfastApprovalStatus === 'PENDING'
         ? {
             badge: '總部核定中',
-            badgeClass: 'text-amber-700 bg-amber-50 border-amber-200',
+            badgeClass: 'text-amber-300 bg-amber-950/70 border-amber-500/40',
             cta: '查看早餐店核定進度',
           }
         : breakfastApprovalStatus === 'REJECTED'
           ? {
               badge: '未通過 · 可重提',
-              badgeClass: 'text-rose-700 bg-rose-50 border-rose-200',
+              badgeClass: 'text-rose-300 bg-rose-950/70 border-rose-500/40',
               cta: '重新申請核定早餐店系統',
             }
           : {
-              badge: '需總部核定',
-              badgeClass: 'text-slate-600 bg-slate-100 border-slate-200',
-              cta: '申請核定早餐店系統',
+              badge: '免費體驗30天',
+              badgeClass: 'text-sky-300 bg-sky-950/70 border-sky-500/40',
+              cta: '進入 / 免費體驗早餐店系統',
             };
 
+  const personalVisualCards = useMemo<AiMenuVisualCardItem[]>(() => {
+    const categoryMeta: Record<
+      string,
+      { category: string; subTag: string; secondarySys?: string; secondaryPrefix?: string }
+    > = {
+      CONTACT: {
+        category: '通訊錄',
+        subTag: '聯絡主檔',
+        secondarySys: 'CONTACT_T',
+        secondaryPrefix: '聯繫紀錄',
+      },
+      EVENT: {
+        category: '活動花絮',
+        subTag: '相簿紀錄',
+        secondarySys: 'EVENT_T',
+        secondaryPrefix: '花絮明細',
+      },
+      BOOKING: { category: '個人預約', subTag: '時段排程' },
+      TODO: { category: '待辦任務', subTag: '拖曳看板' },
+      GROCERY: {
+        category: '食材庫存',
+        subTag: 'FIFO 效期',
+        secondarySys: 'GROCERY_T',
+        secondaryPrefix: '進出紀錄',
+      },
+      ELDER: {
+        category: '長輩關懷',
+        subTag: '訪視追蹤',
+        secondarySys: 'ELDER_T',
+        secondaryPrefix: '關懷紀錄',
+      },
+    };
+
+    const moduleCards: AiMenuVisualCardItem[] = personalModules.map((mod) => {
+      const meta = categoryMeta[mod.baseKey] || { category: '私人日常', subTag: 'AI 模組' };
+      const secondaryCount = meta.secondarySys ? sysCounts[meta.secondarySys] || 0 : 0;
+      return {
+        id: `personal-${mod.targetSys}`,
+        category: meta.category,
+        subTag: meta.subTag,
+        title: mod.label,
+        desc: mod.desc,
+        countLabel: `${mod.count} 筆`,
+        actionHint: '點擊進入',
+        imageUrl: resolveAiModuleCoverImage(mod.baseKey),
+        primaryLabel: '進入',
+        secondaryLabel:
+          meta.secondarySys && meta.secondaryPrefix
+            ? `${meta.secondaryPrefix} (${secondaryCount})`
+            : undefined,
+        alertText: mod.alertText,
+        onPrimaryClick: () => onEnterModule(mod.targetSys, mod.baseKey),
+        onSecondaryClick: meta.secondarySys
+          ? () => onEnterModule(meta.secondarySys!, mod.baseKey)
+          : undefined,
+      };
+    });
+
+    const serviceCards: AiMenuVisualCardItem[] = [
+      {
+        id: 'personal-all-feed',
+        category: '系統服務',
+        subTag: '全模組總覽',
+        title: '全部資料總覽',
+        desc: '集中檢視全部模組紀錄明細',
+        countLabel: `${sysCounts.ALL || 0} 筆`,
+        actionHint: '點擊檢視',
+        imageUrl: resolveAiModuleCoverImage('ALL'),
+        primaryLabel: '開啟',
+        onPrimaryClick: onOpenAllFeed,
+      },
+      {
+        id: 'personal-org-tree',
+        category: '系統服務',
+        subTag: '1+1 雙軌',
+        title: '我的組織網矩陣',
+        desc: '雙軌安置與直推名單查詢',
+        countLabel: '組織網',
+        actionHint: '點擊進入',
+        imageUrl: resolveAiModuleCoverImage('ATOMY'),
+        primaryLabel: '查看',
+        onPrimaryClick: onOpenOrgTree,
+      },
+      {
+        id: 'personal-order-store',
+        category: '系統服務',
+        subTag: '加購與續約',
+        title: 'AI 軟體訂購中心',
+        desc: '30 天體驗與行業模組開通',
+        countLabel: '30天體驗',
+        actionHint: '點擊前往',
+        imageUrl: resolveAiModuleCoverImage('ORDER_STORE'),
+        primaryLabel: '前往',
+        highlight: true,
+        onPrimaryClick: onOpenOrderStore,
+      },
+      {
+        id: 'personal-cloud-sheet',
+        category: '系統服務',
+        subTag: '雲端同步',
+        title: `專屬雲端試算表`,
+        desc: '個人獨立 Google 雲端資料庫',
+        countLabel: `${cloudTabCount} 頁`,
+        actionHint: '點擊檢視',
+        imageUrl: resolveAiModuleCoverImage('PRODUCT'),
+        primaryLabel: '開啟',
+        onPrimaryClick: onOpenCloudSheet,
+      },
+    ];
+
+    return [...moduleCards, ...serviceCards];
+  }, [
+    personalModules,
+    sysCounts,
+    cloudTabCount,
+    onEnterModule,
+    onOpenAllFeed,
+    onOpenOrgTree,
+    onOpenOrderStore,
+    onOpenCloudSheet,
+  ]);
+
+  const proVisualCards = useMemo<AiMenuVisualCardItem[]>(() => {
+    const cards: AiMenuVisualCardItem[] = [];
+
+    if (selectedProfession) {
+      selectedProfession.shortcuts.forEach((sc, idx) => {
+        const count = sc.isBreakfastApp
+          ? null
+          : sc.targetSys === 'BOOKING'
+            ? sysCounts.BOOKING || 0
+            : sysCounts[sc.targetSys] || 0;
+        const catName = sc.isBreakfastApp
+          ? '早餐店POS'
+          : sc.targetSys === 'BOOKING'
+            ? '預約排程'
+            : sc.targetSys.endsWith('_T')
+              ? '流水明細'
+              : sc.targetSys.endsWith('_M')
+                ? '專業主檔'
+                : selectedProfession.shortName;
+        cards.push({
+          id: `pro-${selectedProfession.key}-${sc.targetSys}-${idx}`,
+          category: catName,
+          subTag: selectedProfession.shortName,
+          title: sc.label,
+          desc: sc.desc,
+          countLabel: count !== null ? `${count} 筆` : breakfastStatusMeta.badge,
+          actionHint: '點擊進入',
+          imageUrl: resolveAiModuleCoverImage(sc.baseKey),
+          primaryLabel: sc.isBreakfastApp ? '開啟' : '進入',
+          highlight: Boolean(sc.isBreakfastApp),
+          onPrimaryClick: () => handleOpenShortcut(sc),
+        });
+      });
+
+      if (!selectedProfession.isBreakfastApp && onOpenBreakfastSystem) {
+        cards.push({
+          id: 'pro-breakfast-pos',
+          category: '早餐店POS',
+          subTag: '餐飲門市專屬',
+          title: '專屬早餐店 POS 系統',
+          desc: '桌邊掃碼點餐、菜單編輯與廚房出餐看板',
+          countLabel: breakfastStatusMeta.badge,
+          actionHint: '點擊進入',
+          imageUrl: resolveAiModuleCoverImage('BREAKFAST'),
+          primaryLabel: '進入',
+          highlight: true,
+          onPrimaryClick: onOpenBreakfastSystem,
+        });
+      }
+    }
+
+    cards.push(
+      {
+        id: 'pro-all-feed',
+        category: '系統服務',
+        subTag: '全模組總覽',
+        title: '全部資料總覽',
+        desc: '檢視全部模組主檔與流水明細',
+        countLabel: `${sysCounts.ALL || 0} 筆`,
+        actionHint: '點擊檢視',
+        imageUrl: resolveAiModuleCoverImage('ALL'),
+        primaryLabel: '開啟',
+        onPrimaryClick: onOpenAllFeed,
+      },
+      {
+        id: 'pro-order-store',
+        category: '系統服務',
+        subTag: '加購與續約',
+        title: 'AI 軟體訂購中心',
+        desc: '開通更多行業專業 AI 軟體模組',
+        countLabel: '30天體驗',
+        actionHint: '點擊前往',
+        imageUrl: resolveAiModuleCoverImage('ORDER_STORE'),
+        primaryLabel: '前往',
+        highlight: true,
+        onPrimaryClick: onOpenOrderStore,
+      }
+    );
+
+    return cards;
+  }, [
+    selectedProfession,
+    sysCounts,
+    breakfastStatusMeta.badge,
+    onOpenBreakfastSystem,
+    onOpenAllFeed,
+    onOpenOrderStore,
+  ]);
+
   return (
-    <div className="p-4 sm:p-6 lg:p-8 max-w-6xl mx-auto w-full space-y-6">
-      {/* Greeting Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-slate-200">
-        <div className="space-y-1">
-          <div className="text-xs text-slate-500">
-            <span>會員專屬首頁</span>
-            <span className="mx-2 text-slate-300">·</span>
-            <span className="font-mono text-slate-600">{memberMid}</span>
-            <span className="mx-2 text-slate-300">·</span>
-            <span>私人與專業雙入口分流</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-            您好，{memberName}
-          </h1>
-          <p className="text-xs sm:text-sm text-slate-600">
-            請直接點選下方「私人」或「專業」卡片進入對應的 AI 軟體工作區，各行業皆可隨時依職業自由挑選。
-          </p>
-        </div>
+    <div className="p-3 sm:p-5 lg:p-6 max-w-6xl mx-auto w-full space-y-4">
+      {/* PRIMARY DUAL BUTTONS: 私人 / 專業 */}
+      <div className="grid grid-cols-2 gap-3">
+        <button
+          type="button"
+          onClick={() => setHomeMode('personal')}
+          aria-pressed={homeMode === 'personal'}
+          className={`h-14 sm:h-16 px-4 rounded-2xl border flex items-center justify-center gap-2.5 text-base sm:text-lg font-bold transition-all cursor-pointer ${
+            homeMode === 'personal'
+              ? 'bg-sky-600 border-sky-400 text-white shadow-lg shadow-sky-950/40'
+              : 'bg-slate-900/90 hover:bg-slate-800 border-slate-800 text-slate-300'
+          }`}
+        >
+          <User className="w-5 h-5 shrink-0" />
+          <span>私人</span>
+          <span
+            className={`text-xs font-mono hidden sm:inline ${
+              homeMode === 'personal' ? 'text-sky-100' : 'text-slate-400'
+            }`}
+          >
+            ({personalModules.length})
+          </span>
+        </button>
 
         <button
           type="button"
-          onClick={onOpenAllFeed}
-          className="self-start sm:self-auto px-4 py-2 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-xs font-semibold text-slate-700 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+          onClick={() => setHomeMode('professional')}
+          aria-pressed={homeMode === 'professional'}
+          className={`h-14 sm:h-16 px-4 rounded-2xl border flex items-center justify-center gap-2.5 text-base sm:text-lg font-bold transition-all cursor-pointer ${
+            homeMode === 'professional'
+              ? 'bg-amber-600 border-amber-400 text-white shadow-lg shadow-amber-950/40'
+              : 'bg-slate-900/90 hover:bg-slate-800 border-slate-800 text-slate-300'
+          }`}
         >
-          檢視全部資料總覽
+          <ProIcon className="w-5 h-5 shrink-0" />
+          <span>專業</span>
+          {selectedProfession && (
+            <span
+              className={`text-xs font-semibold hidden sm:inline truncate max-w-[160px] ${
+                homeMode === 'professional' ? 'text-amber-100' : 'text-slate-400'
+              }`}
+            >
+              · {selectedProfession.shortName}
+            </span>
+          )}
         </button>
       </div>
 
-      {/* TWO PRIMARY FOCAL ENTRY CARDS: 私人 vs 專業 */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
-        {/* ================= CARD 1: 私人 (Personal Life & Daily Needs) ================= */}
-        <section className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-col justify-between space-y-6 shadow-xs">
-          <div className="space-y-5">
-            <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-100">
-              <div className="flex items-center gap-3.5">
-                <div className="w-12 h-12 rounded-xl bg-sky-600 text-white flex items-center justify-center shrink-0">
-                  <User className="w-6 h-6" />
-                </div>
-                <div>
-                  <div className="text-xs text-sky-700 font-semibold">
+      {/* ================= TAB 1: 私人 (Breakfast-POS-Style AI Visual Menu Cards) ================= */}
+      {homeMode === 'personal' && (
+        <div className="space-y-3.5">
+          {crudMode && showPersonalCustomize && (
+            <div className="p-3.5 rounded-2xl bg-slate-900 border border-amber-500/50 space-y-2.5">
+              <div className="text-xs font-bold text-slate-200">
+                勾選您日常需要的私人 AI 系統（通訊錄與活動花絮為標配）
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                {PERSONAL_OPTIONAL_PACKS.map((opt) => {
+                  const active = unlockedPacks.includes(opt.baseKey);
+                  return (
+                    <button
+                      key={opt.baseKey}
+                      type="button"
+                      onClick={() => onTogglePersonalPack(opt.baseKey)}
+                      className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer flex items-start gap-2 ${
+                        active
+                          ? 'bg-sky-950/60 border-sky-500/70 text-slate-100'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`mt-0.5 w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
+                          active
+                            ? 'bg-sky-600 border-sky-500 text-white'
+                            : 'border-slate-600 bg-slate-900'
+                        }`}
+                      >
+                        {active && <Check className="w-3 h-3" />}
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold truncate">{opt.title}</div>
+                        <div className="text-[11px] text-slate-400 truncate">{opt.desc}</div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <MemberAiMenuCardGrid
+            items={personalVisualCards}
+            searchPlaceholder="快搜私人 AI 選單..."
+            headerLeft={
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-8 h-8 rounded-lg bg-sky-600 text-white flex items-center justify-center shrink-0">
+                  <User className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-slate-100 truncate">
+                    私人 AI 選單圖卡
+                  </div>
+                  <div className="text-[11px] text-sky-400 font-medium truncate">
                     個人日常需求 · {personalModules.length} 項已啟用
                   </div>
-                  <h2 className="text-xl font-bold text-slate-900 mt-0.5">私人</h2>
                 </div>
               </div>
+            }
+            headerRight={
+              crudMode ? (
+                <button
+                  type="button"
+                  onClick={() => setShowPersonalCustomize((v) => !v)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-950/70 hover:bg-amber-900/70 border border-amber-500/60 text-amber-300 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                  <span>{showPersonalCustomize ? '完成設定' : '自訂個人需求'}</span>
+                </button>
+              ) : undefined
+            }
+          />
+        </div>
+      )}
 
-              <button
-                type="button"
-                onClick={() => setShowPersonalCustomize((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-              >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
-                <span>{showPersonalCustomize ? '完成設定' : '自訂個人需求'}</span>
-              </button>
-            </div>
-
-            {showPersonalCustomize && (
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
-                <div className="text-xs font-bold text-slate-800">
-                  勾選您日常需要的私人 AI 系統（通訊錄與活動花絮為標配）
+      {/* ================= TAB 2: 專業 (Breakfast-POS-Style AI Visual Menu Cards) ================= */}
+      {homeMode === 'professional' && (
+        <div className="space-y-3.5">
+          {/* Industry Profession Picker Grid (when choosing or modifying) */}
+          {(showProfessionPicker || !selectedProfession) && (
+            <div className="p-4 rounded-2xl bg-slate-900 border border-amber-500/50 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs sm:text-sm font-bold text-slate-100">
+                  請選擇您的職業／行業專屬 AI 軟體系統：
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {PERSONAL_OPTIONAL_PACKS.map((opt) => {
-                    const active = unlockedPacks.includes(opt.baseKey);
-                    return (
-                      <button
-                        key={opt.baseKey}
-                        type="button"
-                        onClick={() => onTogglePersonalPack(opt.baseKey)}
-                        className={`p-2.5 rounded-lg border text-left transition-colors cursor-pointer flex items-start gap-2 ${
-                          active
-                            ? 'bg-sky-50 border-sky-400 text-slate-900'
-                            : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
-                        }`}
-                      >
-                        <span
-                          className={`mt-0.5 w-4 h-4 rounded flex items-center justify-center shrink-0 border ${
-                            active
-                              ? 'bg-sky-600 border-sky-600 text-white'
-                              : 'border-slate-300 bg-white'
-                          }`}
-                        >
-                          {active && <Check className="w-3 h-3" />}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold truncate">{opt.title}</div>
-                          <div className="text-[11px] text-slate-500 truncate">{opt.desc}</div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Personal Module Quick-Enter Rows */}
-            <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
-              {personalModules.map((mod) => {
-                const IconComp = mod.icon;
-                return (
+                {selectedProfession && (
                   <button
-                    key={mod.targetSys}
                     type="button"
-                    onClick={() => onEnterModule(mod.targetSys, mod.baseKey)}
-                    className="w-full px-4 py-3.5 bg-white hover:bg-sky-50/70 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
+                    onClick={() => setShowProfessionPicker(false)}
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 cursor-pointer"
                   >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <IconComp className="w-4 h-4 text-sky-600 shrink-0" />
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                          <span className="truncate">{mod.label}</span>
-                          {mod.alertText && (
-                            <span className="text-[11px] font-semibold text-rose-600 shrink-0">
-                              · {mod.alertText}
-                            </span>
-                          )}
-                        </div>
-                        <div className="text-xs text-slate-500 truncate">{mod.desc}</div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-xs font-mono tabular-nums text-slate-500">
-                        {mod.count} 筆
-                      </span>
-                      <ArrowRight className="w-4 h-4 text-slate-400" />
-                    </div>
+                    收合
                   </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="pt-2">
-            <button
-              type="button"
-              onClick={() => onEnterModule('CONTACT_M', 'CONTACT')}
-              className="w-full py-3 px-4 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition-colors cursor-pointer"
-            >
-              <span>進入私人工作區</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </div>
-        </section>
-
-        {/* ================= CARD 2: 專業 (Profession / Industry Dedicated AI System) ================= */}
-        <section className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-col justify-between space-y-6 shadow-xs">
-          <div className="space-y-5">
-            <div className="flex items-start justify-between gap-3 pb-4 border-b border-slate-100">
-              <div className="flex items-center gap-3.5">
-                <div className="w-12 h-12 rounded-xl bg-amber-600 text-white flex items-center justify-center shrink-0">
-                  <ProIcon className="w-6 h-6" />
-                </div>
-                <div>
-                  <div className="text-xs text-amber-700 font-semibold">
-                    {selectedProfession
-                      ? `${
-                          memberMid.trim().toUpperCase() === 'A-00064' && selectedProfession.key === 'TCM_THERAPIST'
-                            ? '預設已綁定 · '
-                            : ''
-                        }${selectedProfession.title} · ${selectedProfession.industryTag}`
-                      : '尚未選定職業 · 支援 8 大行業專屬系統'}
-                  </div>
-                  <h2 className="text-xl font-bold text-slate-900 mt-0.5">專業</h2>
-                </div>
+                )}
               </div>
-
-              <button
-                type="button"
-                onClick={() => setShowProfessionPicker((v) => !v)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-              >
-                <Briefcase className="w-3.5 h-3.5" />
-                <span>
-                  {showProfessionPicker
-                    ? '收合行業選單'
-                    : selectedProfession
-                      ? '更換職業系統'
-                      : '選擇我的職業'}
-                </span>
-              </button>
-            </div>
-
-            {/* Industry Profession Picker Grid */}
-            {(showProfessionPicker || !selectedProfession) && (
-              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                <div className="text-xs font-bold text-slate-800">
-                  請選擇您的職業／行業專屬 AI 軟體系統（選擇後立即綁定至您的「專業」首頁卡片）：
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {MEMBER_PROFESSION_CATALOG.map((prof) => {
-                    const PIcon = getProfessionIcon(prof.key);
-                    const isSelected = selectedProfessionKey === prof.key;
-                    return (
-                      <button
-                        key={prof.key}
-                        type="button"
-                        onClick={() => handleChooseProfession(prof)}
-                        className={`p-3 rounded-lg border text-left transition-colors cursor-pointer flex items-start gap-2.5 ${
-                          isSelected
-                            ? 'bg-amber-50 border-amber-500 text-slate-900'
-                            : 'bg-white border-slate-200 text-slate-700 hover:border-amber-300'
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                {MEMBER_PROFESSION_CATALOG.map((prof) => {
+                  const PIcon = getProfessionIcon(prof.key);
+                  const isSelected = selectedProfessionKey === prof.key;
+                  return (
+                    <button
+                      key={prof.key}
+                      type="button"
+                      onClick={() => handleChooseProfession(prof)}
+                      className={`p-3 rounded-xl border text-left transition-colors cursor-pointer flex items-start gap-2.5 ${
+                        isSelected
+                          ? 'bg-amber-950/60 border-amber-500 text-slate-100'
+                          : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-amber-500/60'
+                      }`}
+                    >
+                      <PIcon
+                        className={`w-4 h-4 shrink-0 mt-0.5 ${
+                          isSelected ? 'text-amber-400' : 'text-slate-400'
                         }`}
-                      >
-                        <PIcon
-                          className={`w-4 h-4 shrink-0 mt-0.5 ${
-                            isSelected ? 'text-amber-700' : 'text-slate-500'
-                          }`}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center justify-between gap-1.5">
-                            <div className="text-xs font-bold truncate">{prof.title}</div>
-                            {prof.isBreakfastApp && (
-                              <span
-                                className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap shrink-0 ${breakfastStatusMeta.badgeClass}`}
-                              >
-                                {breakfastApprovalStatus === 'APPROVED' ? (
-                                  <CheckCircle2 className="w-2.5 h-2.5" />
-                                ) : breakfastApprovalStatus === 'PENDING' ? (
-                                  <Clock className="w-2.5 h-2.5" />
-                                ) : (
-                                  <Lock className="w-2.5 h-2.5" />
-                                )}
-                                <span>{breakfastStatusMeta.badge}</span>
-                              </span>
-                            )}
-                          </div>
-                          <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                            {prof.industryTag}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Active Profession Summary & Direct Entry Shortcuts */}
-            {selectedProfession && !showProfessionPicker && (
-              <div className="space-y-4">
-                <p className="text-xs text-slate-600 leading-relaxed">
-                  {selectedProfession.summary}
-                </p>
-
-                <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
-                  {selectedProfession.shortcuts.map((sc) => {
-                    const count = sc.isBreakfastApp
-                      ? null
-                      : sc.targetSys === 'BOOKING'
-                        ? sysCounts.BOOKING || 0
-                        : sysCounts[sc.targetSys] || 0;
-                    return (
-                      <button
-                        key={sc.targetSys}
-                        type="button"
-                        onClick={() => handleOpenShortcut(sc)}
-                        className="w-full px-4 py-3.5 bg-white hover:bg-amber-50/70 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
-                      >
-                        <div className="min-w-0">
-                          <div className="text-sm font-semibold text-slate-900 truncate">
-                            {sc.label}
-                          </div>
-                          <div className="text-xs text-slate-500 truncate">{sc.desc}</div>
-                        </div>
-
-                        <div className="flex items-center gap-2 shrink-0">
-                          {count !== null ? (
-                            <span className="text-xs font-mono tabular-nums text-slate-500">
-                              {count} 筆
-                            </span>
-                          ) : (
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-1.5">
+                          <div className="text-xs font-bold truncate">{prof.title}</div>
+                          {prof.isBreakfastApp && (
                             <span
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-semibold whitespace-nowrap ${breakfastStatusMeta.badgeClass}`}
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded border text-[10px] font-semibold whitespace-nowrap shrink-0 ${breakfastStatusMeta.badgeClass}`}
                             >
                               {breakfastApprovalStatus === 'APPROVED' ? (
-                                <CheckCircle2 className="w-3 h-3" />
+                                <CheckCircle2 className="w-2.5 h-2.5" />
                               ) : breakfastApprovalStatus === 'PENDING' ? (
-                                <Clock className="w-3 h-3" />
+                                <Clock className="w-2.5 h-2.5" />
                               ) : (
-                                <Lock className="w-3 h-3" />
+                                <Lock className="w-2.5 h-2.5" />
                               )}
                               <span>{breakfastStatusMeta.badge}</span>
                             </span>
                           )}
-                          <ArrowRight className="w-4 h-4 text-slate-400" />
                         </div>
-                      </button>
-                    );
-                  })}
+                        <div className="text-[11px] text-slate-400 truncate mt-0.5">
+                          {prof.industryTag}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <MemberAiMenuCardGrid
+            items={proVisualCards}
+            searchPlaceholder="快搜專業 AI 選單..."
+            headerLeft={
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-8 h-8 rounded-lg bg-amber-600 text-white flex items-center justify-center shrink-0">
+                  <ProIcon className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-slate-100 truncate">
+                    {selectedProfession ? selectedProfession.title : '專業 AI 選單圖卡'}
+                  </div>
+                  <div className="text-[11px] text-amber-400 font-medium truncate">
+                    {selectedProfession
+                      ? selectedProfession.industryTag
+                      : '尚未選定職業 · 支援 8 大行業系統'}
+                  </div>
                 </div>
               </div>
-            )}
-          </div>
-
-          <div className="pt-2">
-            <button
-              type="button"
-              onClick={handleEnterPrimaryProfession}
-              className="w-full py-3 px-4 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition-colors cursor-pointer"
-            >
-              <span>
-                {selectedProfession
-                  ? selectedProfession.isBreakfastApp
-                    ? breakfastStatusMeta.cta
-                    : `進入${selectedProfession.shortName}`
-                  : '立即挑選我的專業系統'}
-              </span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </div>
-        </section>
-      </div>
-
-      {/* Quiet Secondary Account Utilities Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
-        <button
-          type="button"
-          onClick={onOpenOrgTree}
-          className="px-4 py-3 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Network className="w-4 h-4 text-indigo-600 shrink-0" />
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-slate-900 truncate">我的組織網矩陣</div>
-              <div className="text-[11px] text-slate-500 truncate">雙軌安置與直推名單</div>
-            </div>
-          </div>
-          <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenOrderStore}
-          className="px-4 py-3 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <ShoppingBag className="w-4 h-4 text-amber-600 shrink-0" />
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-slate-900 truncate">AI 軟體訂購中心</div>
-              <div className="text-[11px] text-slate-500 truncate">管理續約與加購行業模組</div>
-            </div>
-          </div>
-          <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-        </button>
-
-        <button
-          type="button"
-          onClick={onOpenCloudSheet}
-          className="px-4 py-3 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <FolderOpen className="w-4 h-4 text-emerald-600 shrink-0" />
-            <div className="min-w-0">
-              <div className="text-xs font-bold text-slate-900 truncate">
-                專屬雲端試算表 ({cloudTabCount} 頁)
+            }
+            headerRight={
+              <div className="flex items-center gap-2">
+                {(crudMode || !selectedProfession) && (
+                  <button
+                    type="button"
+                    onClick={() => setShowProfessionPicker((v) => !v)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-950/70 hover:bg-amber-900/70 border border-amber-500/60 text-amber-300 text-xs font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                  >
+                    <Briefcase className="w-3.5 h-3.5" />
+                    <span>
+                      {showProfessionPicker
+                        ? '收合行業選單'
+                        : selectedProfession
+                          ? '更換職業系統'
+                          : '選擇我的職業'}
+                    </span>
+                  </button>
+                )}
+                {selectedProfession && (
+                  <button
+                    type="button"
+                    onClick={handleEnterPrimaryProfession}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                  >
+                    <span>進入主系統</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </div>
-              <div className="text-[11px] text-slate-500 truncate">個人獨立雲端資料庫</div>
-            </div>
-          </div>
-          <ArrowRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-        </button>
-      </div>
+            }
+          />
+        </div>
+      )}
     </div>
   );
 };

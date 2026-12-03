@@ -9,7 +9,7 @@ export type NodeType = 'MONOLINE' | 'BINARY_ROOT' | 'BINARY_HQ_POOL' | 'BINARY_M
 
 export type BreakfastSystemApprovalStatus = 'NONE' | 'PENDING' | 'APPROVED' | 'REJECTED';
 
-export type BreakfastPlanCode = 'MONTHLY_500' | 'SETUP_PLUS_MONTHLY' | 'ANNUAL_6000';
+export type BreakfastPlanCode = 'TRIAL_30D' | 'MONTHLY_500' | 'SETUP_PLUS_MONTHLY' | 'ANNUAL_6000';
 
 export type BreakfastPaymentMethod =
   | 'BANK_TRANSFER'
@@ -44,13 +44,16 @@ export interface Member {
   cloudSpreadsheetUrl?: string;  // Google 試算表專屬連結
   breakfastSystemStatus?: BreakfastSystemApprovalStatus; // 早餐店系統核定狀態
   breakfastShopName?: string;        // 會員申請／核定之早餐店名稱
-  breakfastPlanCode?: BreakfastPlanCode;           // 訂購方案代碼 (月租500/代打+首月/年繳6000)
+  breakfastPlanCode?: BreakfastPlanCode;           // 訂購方案代碼 (30天免費體驗/月租500/代打+首月/年繳6000)
   breakfastPlanAmountNtd?: number;                 // 伺服器核定方案金額 (NTD)
   breakfastPaymentMethod?: BreakfastPaymentMethod; // 付款方式
   breakfastPaymentRef?: string;                    // 匯款帳號後五碼或對帳編號
   breakfastOrderId?: string;                       // 早餐店系統訂單編號
-  breakfastExpiresAt?: string;                     // 核定開通／續約授權到期日
-  breakfastRenewalPending?: boolean;               // 已開通會員是否送出續約付款待總部確認
+  breakfastExpiresAt?: string;                     // 核定開通／體驗／續約授權到期日
+  breakfastRenewalPending?: boolean;               // 已開通會員是否送出續約／轉正付款待總部確認
+  breakfastIsTrial?: boolean;                      // 目前是否為 30 天免費體驗授權
+  breakfastTrialUsed?: boolean;                    // 是否已使用過每會員限一次的 30 天免費體驗
+  breakfastTrialStartedAt?: string;                // 30 天免費體驗開通時間
   breakfastAppliedAt?: string;       // 會員送出核定申請／下單時間
   breakfastApprovedAt?: string;      // 總部核定／審核時間
   breakfastApprovedBy?: string;      // 核定總部人員

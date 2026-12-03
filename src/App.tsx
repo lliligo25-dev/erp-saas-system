@@ -6,13 +6,21 @@
 import React, { Suspense, lazy, useState, useEffect } from 'react';
 import { erpEngine } from './services/erpEngine';
 import {
+  apiDownloadStandaloneBreakfastPosZip,
   apiGetSession,
   apiLogout,
+  apiMemberRefreshBreakfastStatus,
+  apiPublishBreakfastPosMasterDefault,
   apiQrLogin,
   ScopedBootstrapPayload,
 } from './services/confidentialApiClient';
 import { AuthSession, SystemStats, UserRole } from './types/erp';
 import { Header, NavItem } from './components/Header';
+import { MemberMinimalTopBar } from './components/MemberMinimalTopBar';
+import {
+  BREAKFAST_POS_THEMES,
+  type BreakfastPosThemeId,
+} from './services/breakfastPosEngine';
 import { RoleLoginPortal } from './components/RoleLoginPortal';
 import { PublicJoinFormView } from './components/PublicJoinFormView';
 import { RegistrationSimulator } from './components/RegistrationSimulator';
@@ -26,6 +34,7 @@ import { MemberFiveStarWorkspace } from './components/MemberFiveStarWorkspace';
 import { SoftwareOrderSystemView } from './components/SoftwareOrderSystemView';
 import { BreakfastShopSystemView } from './components/BreakfastShopSystemView';
 import { BreakfastMemberApprovalGate } from './components/BreakfastMemberApprovalGate';
+import { getBreakfastMemberLifecycle } from './components/BreakfastPlanOrderCard';
 import { ViewportToolbar, ViewportMode } from './components/ViewportToolbar';
 import {
   PublicShareDeployModal,
@@ -204,6 +213,31 @@ export default function App() {
     open: boolean;
     tab: ShareDeployModalTab;
   }>({ open: false, tab: 'share' });
+  const [breakfastTemplateExporting, setBreakfastTemplateExporting] = useState(false);
+  const [publishingBreakfastDefault, setPublishingBreakfastDefault] = useState(false);
+  const [showBreakfastUpgradeGate, setShowBreakfastUpgradeGate] = useState(false);
+  const [memberBgTheme, setMemberBgTheme] = useState<BreakfastPosThemeId>(() => {
+    try {
+      const saved = localStorage.getItem('member_portal_bg_theme_v1');
+      if (saved && BREAKFAST_POS_THEMES.some((t) => t.id === saved)) {
+        return saved as BreakfastPosThemeId;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return 'midnight';
+  });
+  const [memberCrudModeActive, setMemberCrudModeActive] = useState(false);
+  const [memberCrudToggleTick, setMemberCrudToggleTick] = useState(0);
+  const [memberWorkspaceDrawerTick, setMemberWorkspaceDrawerTick] = useState(0);
+  const handleSelectMemberBgTheme = (themeId: BreakfastPosThemeId) => {
+    setMemberBgTheme(themeId);
+    try {
+      localStorage.setItem('member_portal_bg_theme_v1', themeId);
+    } catch {
+      // ignore storage errors
+    }
+  };
   const [fontPrefs, setFontPrefs] = useState<FontPreferences>(() => {
     const initial = loadFontPreferences();
     applyFontPreferencesToDocument(initial);
@@ -221,6 +255,22 @@ export default function App() {
     window.addEventListener(FONT_UPDATED_EVENT, onFontUpdated);
     return () => window.removeEventListener(FONT_UPDATED_EVENT, onFontUpdated);
   }, []);
+
+  // 會員開啟早餐店系統時，即時向伺服器核對 30 天體驗／正式授權效期，到期自動鎖回訂購頁
+  useEffect(() => {
+    if (!showBreakfastPortal || session?.role !== 'MEMBER') return;
+    let cancelled = false;
+    (async () => {
+      const res = await apiMemberRefreshBreakfastStatus();
+      if (!cancelled && res.ok && res.bootstrap) {
+        erpEngine.hydrateFromServer(res.bootstrap);
+        setStats(erpEngine.getStats());
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [showBreakfastPortal, session?.role, session?.userId]);
 
   const handleChangeFontPrefs = (next: FontPreferences) => {
     setFontPrefs(next);
@@ -486,20 +536,50 @@ export default function App() {
     const isMobilePreview = viewportMode === 'mobile';
     const currentMemberRecord =
       session?.role === 'MEMBER' ? erpEngine.getMemberById(session.userId) : undefined;
+    const breakfastLifecycle =
+      session?.role === 'MEMBER'
+        ? getBreakfastMemberLifecycle(currentMemberRecord)
+        : null;
     const isMemberNeedingApproval =
-      session?.role === 'MEMBER' &&
-      currentMemberRecord?.breakfastSystemStatus !== 'APPROVED';
+      session?.role === 'MEMBER' && !breakfastLifecycle?.hasActiveAccess;
+    const shouldShowGate = isMemberNeedingApproval || showBreakfastUpgradeGate;
 
-    const breakfastContent = isMemberNeedingApproval ? (
+    const trialExpiresLabel = currentMemberRecord?.breakfastExpiresAt
+      ? new Intl.DateTimeFormat('zh-TW', {
+          timeZone: 'Asia/Taipei',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(new Date(currentMemberRecord.breakfastExpiresAt))
+      : '';
+
+    const breakfastTrialBanner =
+      session?.role === 'MEMBER' &&
+      breakfastLifecycle?.lifecycle === 'TRIAL_ACTIVE'
+        ? {
+            remainingDays: breakfastLifecycle.remainingDays,
+            expiresAtLabel: trialExpiresLabel || '30 天後',
+            renewalPending: Boolean(currentMemberRecord?.breakfastRenewalPending),
+            onUpgradeClick: () => setShowBreakfastUpgradeGate(true),
+          }
+        : null;
+
+    const breakfastContent = shouldShowGate && session?.role === 'MEMBER' ? (
       <>
         <LineInAppBanner />
         <BreakfastMemberApprovalGate
           memberMid={session.userId}
           memberName={currentMemberRecord?.name || session.displayName}
+          canReturnToPos={!isMemberNeedingApproval}
+          onReturnToPos={() => setShowBreakfastUpgradeGate(false)}
           onApprovedUnlocked={() => {
+            setShowBreakfastUpgradeGate(false);
             refreshStats();
           }}
-          onExitToMain={() => setShowBreakfastPortal(false)}
+          onExitToMain={() => {
+            setShowBreakfastUpgradeGate(false);
+            setShowBreakfastPortal(false);
+          }}
         />
       </>
     ) : (
@@ -511,10 +591,60 @@ export default function App() {
           }
           initialTableLabel={initialPortalInfo.breakfastTable}
           initialTab={initialPortalInfo.breakfastTab}
-          onExitToMain={() => setShowBreakfastPortal(false)}
+          onExitToMain={() => {
+            setShowBreakfastUpgradeGate(false);
+            setShowBreakfastPortal(false);
+          }}
           exitLabel={session ? '返回管理工作台' : '返回統一登入中心'}
           onOpenSettingsDrawer={() => setMobileDrawerOpen((v) => !v)}
           settingsDrawerOpen={mobileDrawerOpen}
+          trialBanner={breakfastTrialBanner}
+          standaloneExporting={breakfastTemplateExporting}
+          onExportStandaloneTemplate={
+            session?.role === 'HQ_STAFF'
+              ? async () => {
+                  if (breakfastTemplateExporting) {
+                    return { ok: true };
+                  }
+                  setBreakfastTemplateExporting(true);
+                  const res = await apiDownloadStandaloneBreakfastPosZip();
+                  setBreakfastTemplateExporting(false);
+                  if (!res.ok) {
+                    return {
+                      ok: false,
+                      message: res.error || '下載獨立早餐店 POS 客製樣本失敗，請確認已登入總部帳號。',
+                    };
+                  }
+                  return {
+                    ok: true,
+                    message: `已下載獨立早餐店 POS 客製樣本 (breakfast-pos-standalone-template.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''})！上傳至 GitHub 後即可在 Google AI Studio「My Apps」匯入成為全新獨立專案。`,
+                  };
+                }
+              : undefined
+          }
+          publishingMasterDefault={publishingBreakfastDefault}
+          onPublishMasterDefault={
+            session?.role === 'HQ_STAFF'
+              ? async (snapshot) => {
+                  if (publishingBreakfastDefault) {
+                    return { ok: true };
+                  }
+                  setPublishingBreakfastDefault(true);
+                  const res = await apiPublishBreakfastPosMasterDefault(snapshot);
+                  setPublishingBreakfastDefault(false);
+                  if (!res.ok) {
+                    return {
+                      ok: false,
+                      message: res.error || '取代開機初始值失敗，請確認已登入總部帳號。',
+                    };
+                  }
+                  return {
+                    ok: true,
+                    message: `已成功將目前早餐店完整設定（共 ${snapshot.menu.length} 道餐點、${snapshot.menuCategories.length} 個分類、${snapshot.ingredients.length} 項原物料）取代為開機初始值！所有新購買會員開機與匯出獨立樣本都將直接呈現此畫面。`,
+                  };
+                }
+              : undefined
+          }
         />
       </>
     );
@@ -885,28 +1015,87 @@ export default function App() {
   const isFullBleed = viewportMode === 'fullscreen';
   const isMobileMode = viewportMode === 'mobile';
 
+  const isMemberRole = session.role === 'MEMBER';
+  const activeMemberTheme =
+    BREAKFAST_POS_THEMES.find((t) => t.id === memberBgTheme) || BREAKFAST_POS_THEMES[0];
+
+  const isMemberFiveStarUnified = isMemberRole && currentTab === 'member_fivestar';
+
+  const memberUnifiedTopBarProps = {
+    session,
+    currentTab,
+    onSelectTab: setCurrentTab,
+    onOpenSettingsDrawer: () => setMobileDrawerOpen((v) => !v),
+    onOpenWorkspaceDrawer: () => {
+      if (currentTab !== 'member_fivestar') {
+        setCurrentTab('member_fivestar');
+      }
+      setMemberWorkspaceDrawerTick((n) => n + 1);
+    },
+    onOpenBreakfastSystem: () => setShowBreakfastPortal(true),
+    onLogout: handleLogout,
+    activeThemeId: memberBgTheme,
+    onSelectTheme: handleSelectMemberBgTheme,
+    crudModeActive: memberCrudModeActive,
+    onRequestToggleCrud: () => {
+      if (currentTab !== 'member_fivestar') {
+        setCurrentTab('member_fivestar');
+      }
+      setMemberCrudToggleTick((n) => n + 1);
+    },
+  };
+
   const authScrollContent = (
     <>
       <LineInAppBanner />
-      {/* Top Bar strictly obeying 3-Zone Contract & Mobile Left Drawer */}
-      <Header
-        session={session}
-        navItems={navItems}
-        currentTab={currentTab}
-        onSelectTab={setCurrentTab}
-        onLogout={handleLogout}
-        fullWidth={isFullBleed}
-        lockedPortalRole={lockedPortalRole}
-        onOpenMobileDrawer={() => setMobileDrawerOpen((v) => !v)}
-        mobileDrawerOpen={mobileDrawerOpen}
-        isMobileMode={isMobileMode}
-      />
+      {isMemberFiveStarUnified ? (
+        <MemberFiveStarWorkspace
+          memberMid={session.userId}
+          initialOrgNodeId={focusMemberOrgNodeId}
+          portalThemeId={memberBgTheme}
+          onChangePortalTheme={handleSelectMemberBgTheme}
+          externalCrudToggleTick={memberCrudToggleTick}
+          externalDrawerOpenTick={memberWorkspaceDrawerTick}
+          onCrudModeChange={setMemberCrudModeActive}
+          onNodesChanged={refreshStats}
+          onNavigateToPortal={() => setCurrentTab('member_portal')}
+          onNavigateToBooking={() => setCurrentTab('booking_system')}
+          onOpenBreakfastSystem={() => setShowBreakfastPortal(true)}
+          onNavigateToRegisterWithClient={(client) => {
+            setPrefillRegClient(client);
+            setCurrentTab('registration');
+          }}
+          unifiedTopBar={memberUnifiedTopBarProps}
+          fullWidth={isFullBleed}
+        />
+      ) : (
+        <>
+          {isMemberRole ? (
+            <MemberMinimalTopBar {...memberUnifiedTopBarProps} />
+          ) : (
+            <Header
+              session={session}
+              navItems={navItems}
+              currentTab={currentTab}
+              onSelectTab={setCurrentTab}
+              onLogout={handleLogout}
+              fullWidth={isFullBleed}
+              lockedPortalRole={lockedPortalRole}
+              onOpenMobileDrawer={() => setMobileDrawerOpen((v) => !v)}
+              mobileDrawerOpen={mobileDrawerOpen}
+              isMobileMode={isMobileMode}
+            />
+          )}
 
-      <main
-        className={`ais-app-main flex-1 ${
-          isFullBleed ? 'max-w-none' : 'max-w-7xl'
-        } w-full mx-auto px-4 sm:px-6 lg:px-8 py-8`}
-      >
+          <main
+            className={`ais-app-main flex-1 ${
+              isFullBleed ? 'max-w-none' : 'max-w-7xl'
+            } w-full mx-auto ${
+              isMemberRole
+                ? 'px-2.5 sm:px-5 lg:px-6 pt-3 pb-10'
+                : 'px-4 sm:px-6 lg:px-8 py-8'
+            }`}
+          >
         {/* ================= ROLE 1: HQ STAFF PORTAL (FULL ADMIN ACCESS · LAZY LOADED) ================= */}
         {session.role === 'HQ_STAFF' && (
           <Suspense
@@ -1066,6 +1255,11 @@ export default function App() {
               <MemberFiveStarWorkspace
                 memberMid={session.userId}
                 initialOrgNodeId={focusMemberOrgNodeId}
+                portalThemeId={memberBgTheme}
+                onChangePortalTheme={handleSelectMemberBgTheme}
+                externalCrudToggleTick={memberCrudToggleTick}
+                externalDrawerOpenTick={memberWorkspaceDrawerTick}
+                onCrudModeChange={setMemberCrudModeActive}
                 onNodesChanged={refreshStats}
                 onNavigateToPortal={() => setCurrentTab('member_portal')}
                 onNavigateToBooking={() => setCurrentTab('booking_system')}
@@ -1167,6 +1361,8 @@ export default function App() {
           </>
         )}
       </main>
+        </>
+      )}
 
       {/* Scoped Footer */}
       <footer className="border-t border-slate-800/80 bg-slate-900/50 py-6 pb-16 sm:pb-6 text-xs text-slate-400">
@@ -1257,21 +1453,29 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
-      <ViewportToolbar
-        mode={viewportMode}
-        isNativeFullscreen={isNativeFullscreen}
-        onSelectMode={handleSelectViewportMode}
-        fontPrefs={fontPrefs}
-        onChangeFontPrefs={handleChangeFontPrefs}
-        onOpenShareModal={() => setShareDeployModal({ open: true, tab: 'share' })}
-        onOpenDeployModal={() => setShareDeployModal({ open: true, tab: 'deploy' })}
-        onOpenBreakfastSystem={
-          lockedPortalRole === 'STORE' || lockedPortalRole === 'CENTER'
-            ? undefined
-            : () => setShowBreakfastPortal(true)
-        }
-      />
+    <div
+      data-pos-theme={isMemberRole ? memberBgTheme : undefined}
+      data-pos-mode={isMemberRole ? (activeMemberTheme.isLight ? 'light' : 'dark') : undefined}
+      className={`${
+        isMemberRole ? 'member-theme-root ' : ''
+      }min-h-screen bg-slate-950 text-slate-100 flex flex-col`}
+    >
+      {!isMemberRole && (
+        <ViewportToolbar
+          mode={viewportMode}
+          isNativeFullscreen={isNativeFullscreen}
+          onSelectMode={handleSelectViewportMode}
+          fontPrefs={fontPrefs}
+          onChangeFontPrefs={handleChangeFontPrefs}
+          onOpenShareModal={() => setShareDeployModal({ open: true, tab: 'share' })}
+          onOpenDeployModal={() => setShareDeployModal({ open: true, tab: 'deploy' })}
+          onOpenBreakfastSystem={
+            lockedPortalRole === 'STORE' || lockedPortalRole === 'CENTER'
+              ? undefined
+              : () => setShowBreakfastPortal(true)
+          }
+        />
+      )}
 
       {isMobileMode ? (
         <MobileDeviceShell

@@ -21,12 +21,13 @@ import {
 } from 'lucide-react';
 import {
   BreakfastIngredient,
-  DEFAULT_INGREDIENT_CATEGORIES,
-  DEFAULT_INGREDIENT_UNITS,
   POS_STORAGE_KEYS,
   StockMovementRecord,
   StockMovementType,
   exportPosCsvDownload,
+  getInitialPosIngCategories,
+  getInitialPosSuppliers,
+  getInitialPosUnits,
   loadEditableStringList,
   writePosStorage,
 } from '../services/breakfastPosEngine';
@@ -97,7 +98,7 @@ export const BreakfastPosInventoryTab: React.FC<BreakfastPosInventoryTabProps> =
     loadEditableStringList(
       POS_STORAGE_KEYS.ING_CATEGORIES_LIST,
       POS_STORAGE_KEYS.CUSTOM_ING_CATEGORIES,
-      DEFAULT_INGREDIENT_CATEGORIES
+      getInitialPosIngCategories()
     )
   );
   const [suppliersList, setSuppliersList] = useState<string[]>(() => {
@@ -107,14 +108,14 @@ export const BreakfastPosInventoryTab: React.FC<BreakfastPosInventoryTabProps> =
     return loadEditableStringList(
       POS_STORAGE_KEYS.SUPPLIERS_LIST,
       POS_STORAGE_KEYS.CUSTOM_SUPPLIERS,
-      baseSuppliers.length > 0 ? baseSuppliers : ['大發早點食材行']
+      getInitialPosSuppliers(baseSuppliers.length > 0 ? baseSuppliers : ['大發早點食材行'])
     );
   });
   const [unitsList, setUnitsList] = useState<string[]>(() =>
     loadEditableStringList(
       POS_STORAGE_KEYS.UNITS_LIST,
       POS_STORAGE_KEYS.CUSTOM_UNITS,
-      DEFAULT_INGREDIENT_UNITS
+      getInitialPosUnits()
     )
   );
 

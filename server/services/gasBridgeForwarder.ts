@@ -291,54 +291,66 @@ export async function fetchGasHydrationState(): Promise<{
 export async function forwardErpEventToGas(
   gasAction: string,
   data: Record<string, any>
-): Promise<void> {
-  if (!bridgeState.autoSyncEnabled || !bridgeState.gasWebAppUrl) return;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
+): Promise<boolean> {
+  if (!bridgeState.autoSyncEnabled || !bridgeState.gasWebAppUrl) return false;
 
-  try {
-    const res = await fetch(bridgeState.gasWebAppUrl, {
-      method: 'POST',
-      redirect: 'follow',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action: gasAction, data }),
-      signal: controller.signal,
-    });
-    const text = await res.text();
-    clearTimeout(timer);
+  const maxAttempts = 2;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25000);
 
-    let ok = res.ok;
-    let msg = `已同步 ${gasAction} 至 GAS Google Sheets`;
     try {
-      const parsed = JSON.parse(text);
-      if (parsed && parsed.success === false) {
-        ok = false;
-        msg = parsed.error || `GAS 拒絕動作 ${gasAction}`;
+      const res = await fetch(bridgeState.gasWebAppUrl, {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: gasAction, data }),
+        signal: controller.signal,
+      });
+      const text = await res.text();
+      clearTimeout(timer);
+
+      let ok = res.ok;
+      let msg = `已同步 ${gasAction} 至 GAS Google Sheets`;
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed && parsed.success === false) {
+          ok = false;
+          msg = parsed.error || `GAS 拒絕動作 ${gasAction}`;
+        }
+      } catch {
+        if (/<!doctype|<html/i.test(text)) {
+          ok = false;
+          msg = `GAS 尚未支援 doPost(${gasAction})，請更新 Code.gs 後建立新版本部署`;
+        }
       }
-    } catch {
-      if (/<!doctype|<html/i.test(text)) {
-        ok = false;
-        msg = `GAS 尚未支援 doPost(${gasAction})，請更新 Code.gs 後建立新版本部署`;
+
+      if (ok || attempt === maxAttempts) {
+        bridgeState.lastSyncStatus = {
+          ok,
+          action: gasAction,
+          message: msg,
+          timestamp: new Date().toISOString(),
+        };
+        saveState();
+        return ok;
+      }
+    } catch (err: any) {
+      clearTimeout(timer);
+      if (attempt === maxAttempts) {
+        bridgeState.lastSyncStatus = {
+          ok: false,
+          action: gasAction,
+          message: `非同步寫入 GAS 失敗：${err?.message || '逾時'}`,
+          timestamp: new Date().toISOString(),
+        };
+        saveState();
+        return false;
       }
     }
-
-    bridgeState.lastSyncStatus = {
-      ok,
-      action: gasAction,
-      message: msg,
-      timestamp: new Date().toISOString(),
-    };
-    saveState();
-  } catch (err: any) {
-    clearTimeout(timer);
-    bridgeState.lastSyncStatus = {
-      ok: false,
-      action: gasAction,
-      message: `非同步寫入 GAS 失敗：${err?.message || '逾時'}`,
-      timestamp: new Date().toISOString(),
-    };
-    saveState();
+    await new Promise((r) => setTimeout(r, 1200));
   }
+  return false;
 }
 
 export async function sendHqDbMutationToGas(

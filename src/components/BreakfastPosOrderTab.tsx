@@ -33,10 +33,7 @@ import {
   BreakfastMenuCategory,
   BreakfastPosMenuItem,
   KitchenStation,
-  POS_DINING_TABLES,
-  POS_MENU_CATEGORIES,
   POS_PAYMENT_METHODS,
-  POS_QUICK_MODIFIERS,
   POS_STORAGE_KEYS,
   PosHeldOrder,
   PosOrderLine,
@@ -45,6 +42,10 @@ import {
   PosPaymentMethod,
   calculateDishFoodCost,
   getDishStockWarning,
+  getInitialMobilePhotoCols,
+  getInitialPosMenuCategories,
+  getInitialPosModifiers,
+  getInitialPosTables,
   loadEditableStringList,
   readPosStorage,
   writePosStorage,
@@ -173,7 +174,7 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
     loadEditableStringList(
       POS_STORAGE_KEYS.MENU_CATEGORIES_LIST,
       POS_STORAGE_KEYS.CUSTOM_MENU_CATEGORIES,
-      POS_MENU_CATEGORIES
+      getInitialPosMenuCategories()
     )
   );
   const [modifiersList, setModifiersList] = useState<
@@ -190,7 +191,7 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
       []
     );
     const merged: Array<{ label: string; extra: number; enabled?: boolean }> = [
-      ...POS_QUICK_MODIFIERS.map((m) => ({ label: m.label, extra: m.extra, enabled: true })),
+      ...getInitialPosModifiers(),
     ];
     for (const item of legacyCustom) {
       if (!merged.some((m) => m.label === item.label)) {
@@ -203,7 +204,7 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
     loadEditableStringList(
       POS_STORAGE_KEYS.TABLES_LIST,
       POS_STORAGE_KEYS.CUSTOM_TABLES,
-      POS_DINING_TABLES
+      getInitialPosTables()
     )
   );
 
@@ -311,13 +312,16 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
 
   const hideRightTabBar = false;
   const [mobilePhotoCols, setMobilePhotoCols] = useState<1 | 2>(() => {
-    const saved = readPosStorage<number>('breakfast_pos_mobile_photo_cols_v1', 2);
+    const saved = readPosStorage<number>(
+      POS_STORAGE_KEYS.MOBILE_PHOTO_COLS,
+      getInitialMobilePhotoCols()
+    );
     return saved === 1 ? 1 : 2;
   });
 
   const handleSetMobilePhotoCols = (cols: 1 | 2) => {
     setMobilePhotoCols(cols);
-    writePosStorage('breakfast_pos_mobile_photo_cols_v1', cols);
+    writePosStorage(POS_STORAGE_KEYS.MOBILE_PHOTO_COLS, cols);
   };
 
   // Quick Menu Self-Typing Drawer

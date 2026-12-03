@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Clock,
   CreditCard,
+  Gift,
   Lock,
   RefreshCw,
   Send,
@@ -27,6 +28,7 @@ import {
   apiHqSetMemberBreakfastApproval,
   apiMemberApplyBreakfastSystem,
   apiMemberRefreshBreakfastStatus,
+  apiMemberStartBreakfastTrial,
 } from '../services/confidentialApiClient';
 
 export interface BreakfastPlanOption {
@@ -104,7 +106,102 @@ export const BREAKFAST_PAYMENT_METHOD_OPTIONS: Array<{
   },
 ];
 
+export const BREAKFAST_TRIAL_PLAN_OPTION: BreakfastPlanOption = {
+  code: 'TRIAL_30D',
+  title: '免費體驗 30 天方案',
+  shortTitle: '免費體驗 30 天',
+  priceNtd: 0,
+  periodLabel: '/ 30 天（每會員限一次）',
+  days: 30,
+  summary:
+    '免審核一鍵開通完整早餐店 POS 範本，體驗期滿 30 天自動轉回付費方案，試用期間打好的菜單與資料完整保留。',
+  highlight: '免費體驗',
+};
+
+export type BreakfastMemberLifecycle =
+  | 'NONE'
+  | 'PENDING'
+  | 'TRIAL_ACTIVE'
+  | 'TRIAL_EXPIRED'
+  | 'PAID_ACTIVE'
+  | 'PAID_EXPIRED'
+  | 'REJECTED';
+
+export function getBreakfastMemberLifecycle(m?: Member | null): {
+  lifecycle: BreakfastMemberLifecycle;
+  hasActiveAccess: boolean;
+  isTrial: boolean;
+  trialUsed: boolean;
+  isExpired: boolean;
+  remainingDays: number;
+} {
+  const status: BreakfastSystemApprovalStatus = m?.breakfastSystemStatus || 'NONE';
+  const isTrial = Boolean(m?.breakfastIsTrial || m?.breakfastPlanCode === 'TRIAL_30D');
+  const trialUsed = Boolean(
+    m?.breakfastTrialUsed || m?.breakfastTrialStartedAt || m?.breakfastPlanCode === 'TRIAL_30D'
+  );
+  const expMs = m?.breakfastExpiresAt ? new Date(m.breakfastExpiresAt).getTime() : 0;
+  const nowMs = Date.now();
+  const isExpired = Boolean(expMs && !isNaN(expMs) && expMs <= nowMs);
+  const remainingDays =
+    expMs && !isNaN(expMs) ? Math.max(0, Math.ceil((expMs - nowMs) / 86_400_000)) : 30;
+
+  if (status === 'APPROVED') {
+    if (isExpired) {
+      return {
+        lifecycle: isTrial ? 'TRIAL_EXPIRED' : 'PAID_EXPIRED',
+        hasActiveAccess: false,
+        isTrial,
+        trialUsed,
+        isExpired: true,
+        remainingDays: 0,
+      };
+    }
+    return {
+      lifecycle: isTrial ? 'TRIAL_ACTIVE' : 'PAID_ACTIVE',
+      hasActiveAccess: true,
+      isTrial,
+      trialUsed,
+      isExpired: false,
+      remainingDays,
+    };
+  }
+  if (status === 'PENDING') {
+    return {
+      lifecycle: 'PENDING',
+      hasActiveAccess: false,
+      isTrial: false,
+      trialUsed,
+      isExpired,
+      remainingDays: 0,
+    };
+  }
+  if (status === 'REJECTED') {
+    return {
+      lifecycle: 'REJECTED',
+      hasActiveAccess: false,
+      isTrial: false,
+      trialUsed,
+      isExpired,
+      remainingDays: 0,
+    };
+  }
+  return {
+    lifecycle: 'NONE',
+    hasActiveAccess: false,
+    isTrial: false,
+    trialUsed,
+    isExpired: false,
+    remainingDays: 0,
+  };
+}
+
+export function isBreakfastMemberAccessActive(m?: Member | null): boolean {
+  return getBreakfastMemberLifecycle(m).hasActiveAccess;
+}
+
 export function getBreakfastPlanOption(code?: BreakfastPlanCode | null): BreakfastPlanOption {
+  if (code === 'TRIAL_30D') return BREAKFAST_TRIAL_PLAN_OPTION;
   return (
     BREAKFAST_PLAN_OPTIONS.find((p) => p.code === code) || BREAKFAST_PLAN_OPTIONS[0]
   );
@@ -136,7 +233,7 @@ function getExpiryRemainingLabel(expiresAt?: string | null): { days: number; lab
   if (!expiresAt) return { days: 30, label: '已核定啟用中' };
   const diff = new Date(expiresAt).getTime() - Date.now();
   const days = Math.ceil(diff / 86_400_000);
-  if (days <= 0) return { days: 0, label: '授權已到期（建議續約）' };
+  if (days <= 0) return { days: 0, label: '授權已到期（請選擇方案續用）' };
   return { days, label: `剩餘 ${days} 天` };
 }
 
@@ -168,7 +265,9 @@ export const BreakfastPlanOrderCard: React.FC<BreakfastPlanOrderCardProps> = ({
   );
   const [shopName, setShopName] = useState<string>(initialMember?.breakfastShopName || '');
   const [planCode, setPlanCode] = useState<BreakfastPlanCode>(
-    initialMember?.breakfastPlanCode || 'MONTHLY_500'
+    initialMember?.breakfastPlanCode && initialMember.breakfastPlanCode !== 'TRIAL_30D'
+      ? initialMember.breakfastPlanCode
+      : 'MONTHLY_500'
   );
   const [paymentMethod, setPaymentMethod] = useState<BreakfastPaymentMethod>(
     initialMember?.breakfastPaymentMethod || 'BANK_TRANSFER'
@@ -182,6 +281,16 @@ export const BreakfastPlanOrderCard: React.FC<BreakfastPlanOrderCardProps> = ({
   const [renewalPending, setRenewalPending] = useState<boolean>(
     Boolean(initialMember?.breakfastRenewalPending)
   );
+  const [isTrial, setIsTrial] = useState<boolean>(
+    Boolean(initialMember?.breakfastIsTrial || initialMember?.breakfastPlanCode === 'TRIAL_30D')
+  );
+  const [trialUsed, setTrialUsed] = useState<boolean>(
+    Boolean(
+      initialMember?.breakfastTrialUsed ||
+        initialMember?.breakfastTrialStartedAt ||
+        initialMember?.breakfastPlanCode === 'TRIAL_30D'
+    )
+  );
   const [appliedAt, setAppliedAt] = useState<string | null>(
     initialMember?.breakfastAppliedAt || null
   );
@@ -191,7 +300,11 @@ export const BreakfastPlanOrderCard: React.FC<BreakfastPlanOrderCardProps> = ({
   const [approvedBy, setApprovedBy] = useState<string | null>(
     initialMember?.breakfastApprovedBy || null
   );
-  const [showRenewalForm, setShowRenewalForm] = useState(false);
+  const [showRenewalForm, setShowRenewalForm] = useState(
+    mode === 'gate' &&
+      Boolean(initialMember?.breakfastIsTrial || initialMember?.breakfastPlanCode === 'TRIAL_30D')
+  );
+  const [startingTrial, setStartingTrial] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [checking, setChecking] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
@@ -199,23 +312,36 @@ export const BreakfastPlanOrderCard: React.FC<BreakfastPlanOrderCardProps> = ({
   const syncFromMemberRecord = (m?: Member) => {
     setStatus(m?.breakfastSystemStatus || 'NONE');
     setShopName(m?.breakfastShopName || '');
-    setPlanCode(m?.breakfastPlanCode || 'MONTHLY_500');
+    setPlanCode(
+      m?.breakfastPlanCode && m.breakfastPlanCode !== 'TRIAL_30D'
+        ? m.breakfastPlanCode
+        : 'MONTHLY_500'
+    );
     setPaymentMethod(m?.breakfastPaymentMethod || 'BANK_TRANSFER');
-    setPaymentRef(m?.breakfastPaymentRef || '');
+    setPaymentRef(m?.breakfastPaymentRef === 'FREE-TRIAL-30D' ? '' : m?.breakfastPaymentRef || '');
     setNote(m?.breakfastApprovalNote || '');
     setOrderId(m?.breakfastOrderId || null);
     setExpiresAt(m?.breakfastExpiresAt || null);
     setRenewalPending(Boolean(m?.breakfastRenewalPending));
+    setIsTrial(Boolean(m?.breakfastIsTrial || m?.breakfastPlanCode === 'TRIAL_30D'));
+    setTrialUsed(
+      Boolean(
+        m?.breakfastTrialUsed || m?.breakfastTrialStartedAt || m?.breakfastPlanCode === 'TRIAL_30D'
+      )
+    );
     setAppliedAt(m?.breakfastAppliedAt || null);
     setApprovedAt(m?.breakfastApprovedAt || null);
     setApprovedBy(m?.breakfastApprovedBy || null);
   };
 
   useEffect(() => {
-    syncFromMemberRecord(erpEngine.getMemberById(memberMid));
-    setShowRenewalForm(false);
+    const m = erpEngine.getMemberById(memberMid);
+    syncFromMemberRecord(m);
+    setShowRenewalForm(
+      mode === 'gate' && Boolean(m?.breakfastIsTrial || m?.breakfastPlanCode === 'TRIAL_30D')
+    );
     setFeedback(null);
-  }, [memberMid]);
+  }, [memberMid, mode]);
 
   const handleRefreshStatus = async (silent = false) => {
     if (isHqAdminView) {
@@ -237,38 +363,54 @@ export const BreakfastPlanOrderCard: React.FC<BreakfastPlanOrderCardProps> = ({
       onStatusSynced?.();
     }
     const nextStatus: BreakfastSystemApprovalStatus = res.status || 'NONE';
+    const nextIsExpired = Boolean(res.isExpired);
+    const nextHasActiveAccess =
+      res.hasActiveAccess !== undefined
+        ? Boolean(res.hasActiveAccess)
+        : nextStatus === 'APPROVED' && !nextIsExpired;
+
     setStatus(nextStatus);
     if (res.shopName) setShopName(res.shopName);
-    if (res.planCode) setPlanCode(res.planCode);
+    if (res.planCode && res.planCode !== 'TRIAL_30D') setPlanCode(res.planCode);
     if (res.paymentMethod) setPaymentMethod(res.paymentMethod);
-    if (res.paymentRef !== undefined) setPaymentRef(res.paymentRef || '');
+    if (res.paymentRef !== undefined) {
+      setPaymentRef(res.paymentRef === 'FREE-TRIAL-30D' ? '' : res.paymentRef || '');
+    }
     if (res.orderId !== undefined) setOrderId(res.orderId || null);
     if (res.expiresAt !== undefined) setExpiresAt(res.expiresAt || null);
     if (res.renewalPending !== undefined) setRenewalPending(Boolean(res.renewalPending));
+    if (res.isTrial !== undefined) setIsTrial(Boolean(res.isTrial));
+    if (res.trialUsed !== undefined) setTrialUsed(Boolean(res.trialUsed));
     if (res.appliedAt !== undefined) setAppliedAt(res.appliedAt || null);
     if (res.approvedAt !== undefined) setApprovedAt(res.approvedAt || null);
     if (res.approvedBy !== undefined) setApprovedBy(res.approvedBy || null);
     if (res.note !== undefined) setNote(res.note || '');
 
-    if (nextStatus === 'APPROVED') {
-      onApprovedUnlocked?.();
+    if (nextHasActiveAccess) {
       if (!silent) {
         setFeedback({
           ok: true,
           text: res.renewalPending
-            ? '系統已開通使用中，您的續約付款單正待總部確認延長授權天數。'
-            : '總部已完成核定開通！您現在可以直接進入專屬早餐店 POS 系統。',
+            ? '系統目前使用中，您的升級／續約付款單正待總部確認延長正式效期。'
+            : res.isTrial
+              ? '目前正在 30 天免費體驗期間，您可以隨時進入早餐店 POS 系統，或提前升級月租 500 元方案。'
+              : '總部已完成核定開通！您現在可以直接進入專屬早餐店 POS 系統。',
         });
+      }
+      if (!res.isTrial) {
+        onApprovedUnlocked?.();
       }
     } else if (!silent) {
       setFeedback({
         ok: true,
         text:
-          nextStatus === 'PENDING'
-            ? '您的購買／核定訂單已送達總部，請待總部確認收款並於「早餐店核定」一鍵開通。'
-            : nextStatus === 'REJECTED'
-              ? '本次申請未通過，您可以修改方案或付款對帳碼後重新送出訂單。'
-              : '尚未購買開通早餐店月租 500 元系統，請選擇下方方案並送出訂單。',
+          nextIsExpired
+            ? '您的免費體驗或授權效期已到期，您編輯的菜單與資料皆完整保留，請選擇下方月租 500 元或年繳方案續用。'
+            : nextStatus === 'PENDING'
+              ? '您的購買／核定訂單已送達總部，請待總部確認收款並於「早餐店核定」一鍵開通。'
+              : nextStatus === 'REJECTED'
+                ? '本次申請未通過，您可以修改方案或付款對帳碼後重新送出訂單。'
+                : '尚未開通早餐店系統，您可以先一鍵「免費體驗 30 天」，或直接選擇付費方案下單。',
       });
     }
   };
@@ -279,14 +421,44 @@ export const BreakfastPlanOrderCard: React.FC<BreakfastPlanOrderCardProps> = ({
     }
   }, [memberMid, isHqAdminView]);
 
+  const handleStartFreeTrial = async () => {
+    if (startingTrial || isHqAdminView) return;
+    setStartingTrial(true);
+    setFeedback(null);
+    const res = await apiMemberStartBreakfastTrial({
+      shopName: shopName.trim() || `${memberName}早餐店`,
+    });
+    setStartingTrial(false);
+    if (!res.ok) {
+      setFeedback({ ok: false, text: res.error || '無法開通 30 天免費體驗，請稍後再試' });
+      return;
+    }
+    if (res.bootstrap) {
+      erpEngine.hydrateFromServer(res.bootstrap);
+      onStatusSynced?.();
+    }
+    if (res.member) {
+      syncFromMemberRecord(res.member);
+    }
+    setFeedback({
+      ok: true,
+      text: '已立即為您開通 30 天免費體驗！正在載入專屬早餐店 POS 系統範本...',
+    });
+    onApprovedUnlocked?.();
+  };
+
   const selectedPlan = getBreakfastPlanOption(planCode);
   const selectedPayOption =
     BREAKFAST_PAYMENT_METHOD_OPTIONS.find((m) => m.code === paymentMethod) ||
     BREAKFAST_PAYMENT_METHOD_OPTIONS[0];
 
+  const expiryInfo = getExpiryRemainingLabel(expiresAt);
+  const isExpired = Boolean(expiresAt && expiryInfo.days <= 0);
+  const hasActiveAccess = status === 'APPROVED' && !isExpired;
+
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
-    const isRenewal = status === 'APPROVED';
+    const isRenewal = hasActiveAccess;
 
     if (paymentMethod === 'BANK_TRANSFER' && !paymentRef.trim()) {
       setFeedback({
@@ -368,8 +540,8 @@ export const BreakfastPlanOrderCard: React.FC<BreakfastPlanOrderCardProps> = ({
 
   const isLight = theme === 'light';
   const isGate = mode === 'gate';
-  const showForm = status !== 'APPROVED' || showRenewalForm;
-  const expiryInfo = getExpiryRemainingLabel(expiresAt);
+  const showForm = !hasActiveAccess || showRenewalForm;
+  const canStartFreeTrial = !isHqAdminView && !trialUsed && !hasActiveAccess;
 
   const containerCls = isGate
     ? 'space-y-5'
@@ -401,30 +573,30 @@ export const BreakfastPlanOrderCard: React.FC<BreakfastPlanOrderCardProps> = ({
                     isLight ? 'text-slate-900' : 'text-white'
                   }`}
                 >
-                  專屬早餐店 POS 智慧系統 · 月租 500 元購買／續約專區
+                  專屬早餐店 POS 智慧系統 · 免費體驗 30 天 / 月租 500 元
                 </h3>
                 <span className="px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-500/40 text-amber-400 text-[11px] font-bold whitespace-nowrap">
                   獨立POS · 1×5 閉環分紅
                 </span>
               </div>
               <p className={`text-xs leading-relaxed ${isLight ? 'text-slate-600' : 'text-slate-300'}`}>
-                支援手機掃碼點餐、老闆自建菜單、廚房出餐看板、結帳日結與進銷存。選擇方案填寫付款資訊送單後，由總部確認收款即刻核定開通。
+                支援手機掃碼點餐、老闆自建菜單、廚房出餐看板、結帳日結與進銷存。新會員可先免審核一鍵免費體驗 30 天，滿期自動保留全部菜單資料並轉正式方案。
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {status === 'APPROVED' && onOpenBreakfastSystem && (
+            {hasActiveAccess && onOpenBreakfastSystem && (
               <button
                 type="button"
                 onClick={onOpenBreakfastSystem}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition-colors whitespace-nowrap cursor-pointer"
               >
-                <span>進入早餐店 POS 系統</span>
+                <span>{isTrial ? '進入早餐店系統（體驗中）' : '進入早餐店 POS 系統'}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             )}
-            {status === 'APPROVED' && (
+            {hasActiveAccess && (
               <button
                 type="button"
                 onClick={() => setShowRenewalForm((v) => !v)}
@@ -435,15 +607,113 @@ export const BreakfastPlanOrderCard: React.FC<BreakfastPlanOrderCardProps> = ({
                 }`}
               >
                 <CreditCard className="w-3.5 h-3.5" />
-                <span>{showRenewalForm ? '收合續約下單' : '月租 500 元續約'}</span>
+                <span>
+                  {showRenewalForm
+                    ? '收合訂購表單'
+                    : isTrial
+                      ? '升級正式月租 500 元'
+                      : '月租 500 元續約'}
+                </span>
               </button>
             )}
           </div>
         </div>
       )}
 
-      {/* Current Order / Approval Status Banner */}
-      {status === 'APPROVED' ? (
+      {/* One-Click 30-Day Free Trial Activation Card (Once per member, instant unlock without HQ wait) */}
+      {canStartFreeTrial && (
+        <div
+          className={`p-4 sm:p-5 rounded-xl border-2 flex flex-col sm:flex-row sm:items-center justify-between gap-4 ${
+            isLight
+              ? 'bg-emerald-50 border-emerald-400 text-emerald-950'
+              : 'bg-emerald-950/40 border-emerald-500/70 text-emerald-50'
+          }`}
+        >
+          <div className="flex items-start gap-3 min-w-0">
+            <span className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/50 text-emerald-400 flex items-center justify-center shrink-0">
+              <Gift className="w-5 h-5" />
+            </span>
+            <div className="space-y-1 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-extrabold">
+                  免費體驗 30 天早餐店 POS 範本（免審核・立即開通）
+                </span>
+                <span className="px-2 py-0.5 rounded bg-emerald-500 text-slate-950 text-[10px] font-extrabold whitespace-nowrap">
+                  每會員限一次 · NT$ 0
+                </span>
+              </div>
+              <p className={`text-xs leading-relaxed ${isLight ? 'text-emerald-900/80' : 'text-emerald-100/85'}`}>
+                按下即刻載入總部設定好的完整早餐店菜單、照片與進銷存系統。第 30 天到期後自動切回付費方案，試用期間打好的菜單與資料全部完整保留！
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={startingTrial}
+            onClick={() => void handleStartFreeTrial()}
+            className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 text-xs font-extrabold whitespace-nowrap shrink-0 transition-colors cursor-pointer shadow-lg"
+          >
+            <Gift className="w-4 h-4" />
+            <span>{startingTrial ? '正在開通 30 天體驗...' : '立即免費體驗 30 天'}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Current Order / Approval / Trial / Expiry Status Banner */}
+      {hasActiveAccess && isTrial ? (
+        <div
+          className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+            isLight
+              ? 'bg-sky-50 border-sky-300 text-sky-950'
+              : 'bg-sky-950/40 border-sky-500/60 text-sky-100'
+          }`}
+        >
+          <div className="flex items-start gap-3 min-w-0">
+            <Gift className="w-5 h-5 text-sky-400 shrink-0 mt-0.5" />
+            <div className="space-y-1 text-xs min-w-0">
+              <div className="font-bold text-sm flex flex-wrap items-center gap-2">
+                <span>免費體驗 30 天啟用中</span>
+                <span className="px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 text-[11px] font-mono">
+                  {expiryInfo.label}
+                </span>
+                {renewalPending && (
+                  <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-500/40 text-amber-300 text-[11px]">
+                    轉正式方案訂單待總部核定中
+                  </span>
+                )}
+              </div>
+              <div className={isLight ? 'text-slate-700' : 'text-slate-300'}>
+                體驗門市：<span className="font-semibold">{shopName || `${memberName}早餐店`}</span>
+                {expiresAt && (
+                  <>
+                    {' · '}體驗到期：<span className="font-mono">{formatTwTime(expiresAt)}</span>
+                  </>
+                )}
+              </div>
+              <div className={isLight ? 'text-slate-600 text-[11px]' : 'text-slate-400 text-[11px]'}>
+                期滿將自動切回月租 500 元 / 年繳 6,000 元購買畫面，您試用期間修改的菜單與資料皆完整保留；現在提前升級還會保留剩餘體驗天數並疊加正式效期。
+              </div>
+            </div>
+          </div>
+
+          {!isHqAdminView && (
+            <button
+              type="button"
+              disabled={checking}
+              onClick={() => void handleRefreshStatus(false)}
+              className={`inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold shrink-0 cursor-pointer ${
+                isLight
+                  ? 'bg-white border-sky-300 text-sky-800 hover:bg-sky-100'
+                  : 'bg-slate-900 border-slate-700 text-slate-200 hover:bg-slate-800'
+              }`}
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${checking ? 'animate-spin' : ''}`} />
+              <span>同步最新狀態</span>
+            </button>
+          )}
+        </div>
+      ) : hasActiveAccess ? (
         <div
           className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
             isLight
@@ -455,7 +725,7 @@ export const BreakfastPlanOrderCard: React.FC<BreakfastPlanOrderCardProps> = ({
             <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
             <div className="space-y-1 text-xs min-w-0">
               <div className="font-bold text-sm flex flex-wrap items-center gap-2">
-                <span>已核定開通專屬早餐店 POS 系統</span>
+                <span>已核定開通正式版早餐店 POS 系統</span>
                 <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[11px] font-mono">
                   {expiryInfo.label}
                 </span>
@@ -498,6 +768,25 @@ export const BreakfastPlanOrderCard: React.FC<BreakfastPlanOrderCardProps> = ({
               <span>同步最新效期</span>
             </button>
           )}
+        </div>
+      ) : status === 'APPROVED' && isExpired ? (
+        <div className="p-4 rounded-xl bg-rose-950/40 border border-rose-500/70 flex items-start gap-3">
+          <Lock className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+          <div className="space-y-1 text-xs min-w-0">
+            <div className="font-bold text-rose-200 text-sm">
+              {isTrial
+                ? '30 天免費體驗已到期 · 已自動切回付費續用方案'
+                : '早餐店系統授權已到期 · 請選擇續約方案重新開通'}
+            </div>
+            <div className="text-rose-100/90 leading-relaxed">
+              您先前編輯好的所有菜單、照片、分類、附屬加料與原物料資料皆已完整保留！請選擇下方「月租 500 元」或「年繳 6,000 元」方案送單，總部核定後即可無縫繼續營業。
+            </div>
+            {expiresAt && (
+              <div className="text-slate-400 font-mono text-[11px]">
+                到期時間：{formatTwTime(expiresAt)}（每會員限免費體驗一次）
+              </div>
+            )}
+          </div>
         </div>
       ) : status === 'PENDING' ? (
         <div
@@ -563,8 +852,10 @@ export const BreakfastPlanOrderCard: React.FC<BreakfastPlanOrderCardProps> = ({
         >
           <Lock className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
           <div className="text-xs leading-relaxed">
-            <span className="font-bold">尚未購買開通：</span>
-            請在下方選擇「月租 500 元」或年繳／代打菜單方案並填寫付款資訊送出，總部對帳核定後即刻開通完整早餐店 POS 系統。
+            <span className="font-bold">尚未購買正式方案：</span>
+            {trialUsed
+              ? '您已使用過 30 天免費體驗，請在下方選擇「月租 500 元」或年繳／代打菜單方案並填寫付款資訊送出，總部核定後即刻開通。'
+              : '您可以先點擊上方「立即免費體驗 30 天」直接試用，或於下方直接選擇「月租 500 元」／年繳方案送總部核定開通。'}
           </div>
         </div>
       )}
@@ -717,8 +1008,10 @@ export const BreakfastPlanOrderCard: React.FC<BreakfastPlanOrderCardProps> = ({
                   ? '送出訂單中...'
                   : isHqAdminView
                     ? `總部直接核定開通（${selectedPlan.shortTitle} · +${selectedPlan.days}天）`
-                    : status === 'APPROVED'
-                      ? `送出續約訂單 NT$ ${selectedPlan.priceNtd.toLocaleString()}（+${selectedPlan.days}天）`
+                    : hasActiveAccess
+                      ? isTrial
+                        ? `送出升級正式方案 NT$ ${selectedPlan.priceNtd.toLocaleString()}（+${selectedPlan.days}天）`
+                        : `送出續約訂單 NT$ ${selectedPlan.priceNtd.toLocaleString()}（+${selectedPlan.days}天）`
                       : status === 'PENDING'
                         ? `更新訂單資料（NT$ ${selectedPlan.priceNtd.toLocaleString()}）`
                         : `立即下單 NT$ ${selectedPlan.priceNtd.toLocaleString()} 並送總部核定`}

@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { BREAKFAST_POS_MASTER_DEFAULT } from '../data/breakfastPosMasterDefault';
+
 export type BreakfastMenuCategory = string;
 
 export type KitchenStation = 'GRILL' | 'DRINK';
@@ -631,6 +633,9 @@ export const POS_STORAGE_KEYS = {
   CRUD_PASSCODE: 'breakfast_pos_crud_passcode_v1',
   SHOP_NAME: 'breakfast_pos_shop_name_v1',
   CUSTOM_TEXTS: 'breakfast_pos_custom_texts_v1',
+  MOBILE_PHOTO_COLS: 'breakfast_pos_mobile_photo_cols_v1',
+  MASTER_VERSION: 'breakfast_pos_master_version_v1',
+  LOCAL_CUSTOMIZED: 'breakfast_pos_local_customized_v1',
 } as const;
 
 export const DEFAULT_CRUD_PASSCODE = '8888';
@@ -660,20 +665,25 @@ export const DEFAULT_POS_CUSTOM_TEXTS: BreakfastPosCustomTexts = {
 };
 
 export function loadBreakfastPosCustomTexts(): BreakfastPosCustomTexts {
+  const base = BREAKFAST_POS_MASTER_DEFAULT?.customTexts || DEFAULT_POS_CUSTOM_TEXTS;
   const saved = readPosStorage<Partial<BreakfastPosCustomTexts>>(
     POS_STORAGE_KEYS.CUSTOM_TEXTS,
     {}
   );
   return {
-    systemTitle: saved.systemTitle?.trim() || DEFAULT_POS_CUSTOM_TEXTS.systemTitle,
-    orderBannerTitle: saved.orderBannerTitle?.trim() || DEFAULT_POS_CUSTOM_TEXTS.orderBannerTitle,
-    orderBannerHint: saved.orderBannerHint?.trim() || DEFAULT_POS_CUSTOM_TEXTS.orderBannerHint,
-    receiptSubtitle: saved.receiptSubtitle?.trim() || DEFAULT_POS_CUSTOM_TEXTS.receiptSubtitle,
-    tabPos: saved.tabPos?.trim() || DEFAULT_POS_CUSTOM_TEXTS.tabPos,
-    tabKitchen: saved.tabKitchen?.trim() || DEFAULT_POS_CUSTOM_TEXTS.tabKitchen,
-    tabCheckout: saved.tabCheckout?.trim() || DEFAULT_POS_CUSTOM_TEXTS.tabCheckout,
-    tabInventory: saved.tabInventory?.trim() || DEFAULT_POS_CUSTOM_TEXTS.tabInventory,
-    tabPlans: saved.tabPlans?.trim() || DEFAULT_POS_CUSTOM_TEXTS.tabPlans,
+    systemTitle: saved.systemTitle?.trim() || base.systemTitle || DEFAULT_POS_CUSTOM_TEXTS.systemTitle,
+    orderBannerTitle:
+      saved.orderBannerTitle?.trim() || base.orderBannerTitle || DEFAULT_POS_CUSTOM_TEXTS.orderBannerTitle,
+    orderBannerHint:
+      saved.orderBannerHint?.trim() || base.orderBannerHint || DEFAULT_POS_CUSTOM_TEXTS.orderBannerHint,
+    receiptSubtitle:
+      saved.receiptSubtitle?.trim() || base.receiptSubtitle || DEFAULT_POS_CUSTOM_TEXTS.receiptSubtitle,
+    tabPos: saved.tabPos?.trim() || base.tabPos || DEFAULT_POS_CUSTOM_TEXTS.tabPos,
+    tabKitchen: saved.tabKitchen?.trim() || base.tabKitchen || DEFAULT_POS_CUSTOM_TEXTS.tabKitchen,
+    tabCheckout: saved.tabCheckout?.trim() || base.tabCheckout || DEFAULT_POS_CUSTOM_TEXTS.tabCheckout,
+    tabInventory:
+      saved.tabInventory?.trim() || base.tabInventory || DEFAULT_POS_CUSTOM_TEXTS.tabInventory,
+    tabPlans: saved.tabPlans?.trim() || base.tabPlans || DEFAULT_POS_CUSTOM_TEXTS.tabPlans,
   };
 }
 
@@ -916,3 +926,248 @@ export function exportPosCsvDownload(filename: string, rows: string[][]): void {
   a.click();
   URL.revokeObjectURL(url);
 }
+
+export interface BreakfastPosModifierOption {
+  label: string;
+  extra: number;
+  enabled?: boolean;
+}
+
+export interface BreakfastPosMasterSnapshot {
+  version: string;
+  updatedAt: string;
+  shopName: string;
+  customTexts: BreakfastPosCustomTexts;
+  bgTheme: BreakfastPosThemeId;
+  menu: BreakfastPosMenuItem[];
+  ingredients: BreakfastIngredient[];
+  menuCategories: string[];
+  modifiers: BreakfastPosModifierOption[];
+  tables: string[];
+  ingCategories: string[];
+  suppliers: string[];
+  units: string[];
+  mobilePhotoCols: 1 | 2;
+}
+
+export function getBakedInMasterDefault(): BreakfastPosMasterSnapshot | null {
+  return BREAKFAST_POS_MASTER_DEFAULT;
+}
+
+export function getInitialPosShopName(): string {
+  return BREAKFAST_POS_MASTER_DEFAULT?.shopName || '晨光手作早餐店';
+}
+
+export function getInitialPosMenuItems(): BreakfastPosMenuItem[] {
+  return BREAKFAST_POS_MASTER_DEFAULT?.menu && BREAKFAST_POS_MASTER_DEFAULT.menu.length > 0
+    ? BREAKFAST_POS_MASTER_DEFAULT.menu
+    : DEFAULT_POS_MENU_ITEMS;
+}
+
+export function getInitialPosIngredients(): BreakfastIngredient[] {
+  return BREAKFAST_POS_MASTER_DEFAULT?.ingredients &&
+    BREAKFAST_POS_MASTER_DEFAULT.ingredients.length > 0
+    ? BREAKFAST_POS_MASTER_DEFAULT.ingredients
+    : DEFAULT_BREAKFAST_INGREDIENTS;
+}
+
+export function getInitialPosBgTheme(): BreakfastPosThemeId {
+  const candidate = BREAKFAST_POS_MASTER_DEFAULT?.bgTheme;
+  return candidate && BREAKFAST_POS_THEMES.some((t) => t.id === candidate)
+    ? candidate
+    : 'midnight';
+}
+
+export function getInitialPosMenuCategories(): string[] {
+  return BREAKFAST_POS_MASTER_DEFAULT?.menuCategories &&
+    BREAKFAST_POS_MASTER_DEFAULT.menuCategories.length > 0
+    ? BREAKFAST_POS_MASTER_DEFAULT.menuCategories
+    : POS_MENU_CATEGORIES;
+}
+
+export function getInitialPosModifiers(): BreakfastPosModifierOption[] {
+  if (
+    BREAKFAST_POS_MASTER_DEFAULT?.modifiers &&
+    BREAKFAST_POS_MASTER_DEFAULT.modifiers.length > 0
+  ) {
+    return BREAKFAST_POS_MASTER_DEFAULT.modifiers.map((m) => ({
+      label: m.label,
+      extra: m.extra,
+      enabled: m.enabled !== false,
+    }));
+  }
+  return POS_QUICK_MODIFIERS.map((m) => ({ label: m.label, extra: m.extra, enabled: true }));
+}
+
+export function getInitialPosTables(): string[] {
+  return BREAKFAST_POS_MASTER_DEFAULT?.tables && BREAKFAST_POS_MASTER_DEFAULT.tables.length > 0
+    ? BREAKFAST_POS_MASTER_DEFAULT.tables
+    : POS_DINING_TABLES;
+}
+
+export function getInitialPosIngCategories(): string[] {
+  return BREAKFAST_POS_MASTER_DEFAULT?.ingCategories &&
+    BREAKFAST_POS_MASTER_DEFAULT.ingCategories.length > 0
+    ? BREAKFAST_POS_MASTER_DEFAULT.ingCategories
+    : DEFAULT_INGREDIENT_CATEGORIES;
+}
+
+export function getInitialPosUnits(): string[] {
+  return BREAKFAST_POS_MASTER_DEFAULT?.units && BREAKFAST_POS_MASTER_DEFAULT.units.length > 0
+    ? BREAKFAST_POS_MASTER_DEFAULT.units
+    : DEFAULT_INGREDIENT_UNITS;
+}
+
+export function getInitialPosSuppliers(fallbackSuppliers: string[]): string[] {
+  if (
+    BREAKFAST_POS_MASTER_DEFAULT?.suppliers &&
+    BREAKFAST_POS_MASTER_DEFAULT.suppliers.length > 0
+  ) {
+    return BREAKFAST_POS_MASTER_DEFAULT.suppliers;
+  }
+  return fallbackSuppliers;
+}
+
+export function getInitialMobilePhotoCols(): 1 | 2 {
+  return BREAKFAST_POS_MASTER_DEFAULT?.mobilePhotoCols === 1 ? 1 : 2;
+}
+
+export function isLocalPosCustomized(): boolean {
+  return readPosStorage<boolean>(POS_STORAGE_KEYS.LOCAL_CUSTOMIZED, false);
+}
+
+export function markLocalPosCustomized(customized = true): void {
+  writePosStorage(POS_STORAGE_KEYS.LOCAL_CUSTOMIZED, customized);
+}
+
+export function getAppliedMasterVersion(): string {
+  return readPosStorage<string>(POS_STORAGE_KEYS.MASTER_VERSION, '');
+}
+
+/** 收集目前瀏覽器已完成修改的早餐店 POS 完整設定（不含即時點餐／掛單／流水帳，讓新會員開機乾淨一致） */
+export function collectCurrentBreakfastMasterSnapshot(overrides?: {
+  shopName?: string;
+  customTexts?: BreakfastPosCustomTexts;
+  bgTheme?: BreakfastPosThemeId;
+  menu?: BreakfastPosMenuItem[];
+  ingredients?: BreakfastIngredient[];
+}): BreakfastPosMasterSnapshot {
+  const now = new Date().toISOString();
+  const menu =
+    overrides?.menu ?? readPosStorage<BreakfastPosMenuItem[]>(POS_STORAGE_KEYS.MENU, getInitialPosMenuItems());
+  const ingredients =
+    overrides?.ingredients ??
+    readPosStorage<BreakfastIngredient[]>(POS_STORAGE_KEYS.INGREDIENTS, getInitialPosIngredients());
+  const shopName = (
+    overrides?.shopName ?? readPosStorage<string>(POS_STORAGE_KEYS.SHOP_NAME, getInitialPosShopName())
+  ).trim() || '晨光手作早餐店';
+  const customTexts = overrides?.customTexts ?? loadBreakfastPosCustomTexts();
+  const savedTheme =
+    overrides?.bgTheme ?? readPosStorage<string>(POS_STORAGE_KEYS.BG_THEME, getInitialPosBgTheme());
+  const bgTheme: BreakfastPosThemeId = BREAKFAST_POS_THEMES.some((t) => t.id === savedTheme)
+    ? (savedTheme as BreakfastPosThemeId)
+    : 'midnight';
+
+  const menuCategories = loadEditableStringList(
+    POS_STORAGE_KEYS.MENU_CATEGORIES_LIST,
+    POS_STORAGE_KEYS.CUSTOM_MENU_CATEGORIES,
+    getInitialPosMenuCategories()
+  );
+
+  const savedModifiersV2 = readPosStorage<BreakfastPosModifierOption[] | null>(
+    POS_STORAGE_KEYS.MODIFIERS_LIST,
+    null
+  );
+  let modifiers: BreakfastPosModifierOption[];
+  if (savedModifiersV2 && savedModifiersV2.length > 0) {
+    modifiers = savedModifiersV2.map((m) => ({
+      label: m.label,
+      extra: Number(m.extra) || 0,
+      enabled: m.enabled !== false,
+    }));
+  } else {
+    const legacyCustom = readPosStorage<Array<{ label: string; extra: number }>>(
+      POS_STORAGE_KEYS.CUSTOM_MODIFIERS,
+      []
+    );
+    const merged = [...getInitialPosModifiers()];
+    for (const item of legacyCustom) {
+      if (!merged.some((m) => m.label === item.label)) {
+        merged.push({ label: item.label, extra: Number(item.extra) || 0, enabled: true });
+      }
+    }
+    modifiers = merged;
+  }
+
+  const tables = loadEditableStringList(
+    POS_STORAGE_KEYS.TABLES_LIST,
+    POS_STORAGE_KEYS.CUSTOM_TABLES,
+    getInitialPosTables()
+  );
+
+  const ingCategories = loadEditableStringList(
+    POS_STORAGE_KEYS.ING_CATEGORIES_LIST,
+    POS_STORAGE_KEYS.CUSTOM_ING_CATEGORIES,
+    getInitialPosIngCategories()
+  );
+
+  const baseSuppliers = Array.from(new Set(ingredients.map((i) => i.supplier).filter(Boolean)));
+  const suppliers = loadEditableStringList(
+    POS_STORAGE_KEYS.SUPPLIERS_LIST,
+    POS_STORAGE_KEYS.CUSTOM_SUPPLIERS,
+    getInitialPosSuppliers(baseSuppliers.length > 0 ? baseSuppliers : ['大發早點食材行'])
+  );
+
+  const units = loadEditableStringList(
+    POS_STORAGE_KEYS.UNITS_LIST,
+    POS_STORAGE_KEYS.CUSTOM_UNITS,
+    getInitialPosUnits()
+  );
+
+  const savedCols = readPosStorage<number>(
+    POS_STORAGE_KEYS.MOBILE_PHOTO_COLS,
+    getInitialMobilePhotoCols()
+  );
+  const mobilePhotoCols: 1 | 2 = savedCols === 1 ? 1 : 2;
+
+  return {
+    version: now,
+    updatedAt: now,
+    shopName,
+    customTexts,
+    bgTheme,
+    menu,
+    ingredients,
+    menuCategories,
+    modifiers,
+    tables,
+    ingCategories,
+    suppliers,
+    units,
+    mobilePhotoCols,
+  };
+}
+
+/** 將總部發布的開機初始值套用至本機設定（新會員開機或手動同步套用） */
+export function applyBreakfastMasterSnapshotToStorage(
+  snapshot: BreakfastPosMasterSnapshot,
+  options?: { clearLocalCustomized?: boolean }
+): void {
+  writePosStorage(POS_STORAGE_KEYS.SHOP_NAME, snapshot.shopName);
+  saveBreakfastPosCustomTexts(snapshot.customTexts);
+  writePosStorage(POS_STORAGE_KEYS.BG_THEME, snapshot.bgTheme);
+  writePosStorage(POS_STORAGE_KEYS.MENU, snapshot.menu);
+  writePosStorage(POS_STORAGE_KEYS.INGREDIENTS, snapshot.ingredients);
+  writePosStorage(POS_STORAGE_KEYS.MENU_CATEGORIES_LIST, snapshot.menuCategories);
+  writePosStorage(POS_STORAGE_KEYS.MODIFIERS_LIST, snapshot.modifiers);
+  writePosStorage(POS_STORAGE_KEYS.TABLES_LIST, snapshot.tables);
+  writePosStorage(POS_STORAGE_KEYS.ING_CATEGORIES_LIST, snapshot.ingCategories);
+  writePosStorage(POS_STORAGE_KEYS.SUPPLIERS_LIST, snapshot.suppliers);
+  writePosStorage(POS_STORAGE_KEYS.UNITS_LIST, snapshot.units);
+  writePosStorage(POS_STORAGE_KEYS.MOBILE_PHOTO_COLS, snapshot.mobilePhotoCols === 1 ? 1 : 2);
+  writePosStorage(POS_STORAGE_KEYS.MASTER_VERSION, snapshot.version || snapshot.updatedAt || '');
+  if (options?.clearLocalCustomized) {
+    writePosStorage(POS_STORAGE_KEYS.LOCAL_CUSTOMIZED, false);
+  }
+}
+

@@ -33,7 +33,14 @@ import {
   updateGasBridgeConfig,
   type GasHydrationStatus,
 } from './server/services/gasBridgeForwarder.ts';
-import { buildProjectSourceZip } from './server/services/projectZipExporter.ts';
+import {
+  buildProjectSourceZip,
+  buildStandaloneBreakfastPosZip,
+} from './server/services/projectZipExporter.ts';
+import {
+  loadBreakfastMasterTemplate,
+  saveBreakfastMasterTemplate,
+} from './server/services/breakfastMasterTemplateStore.ts';
 import type { AuthSession, UserRole } from './src/types/erp.ts';
 
 const PORT = Number(process.env.PORT || 3000);
@@ -247,8 +254,8 @@ function sanitizePhotoUrl(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
   if (!trimmed) return '';
-  if (trimmed.length > 250_000) return '';
-  if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) {
+  if (trimmed.length > 300_000) return '';
+  if (/^data:image\/(jpeg|jpg|png|webp|gif);base64,[A-Za-z0-9+/=\s]+$/i.test(trimmed)) {
     return trimmed.replace(/\s+/g, '');
   }
   if (trimmed.length <= 2048) {
@@ -729,6 +736,50 @@ async function startServer() {
     }
   });
 
+  // 4a-3. HQ-Only Standalone Breakfast POS Custom Template Project ZIP Export
+  app.get('/api/hq/download-breakfast-pos-zip', requireHqRole, (_req, res) => {
+    try {
+      const { buffer, fileCount } = buildStandaloneBreakfastPosZip(process.cwd());
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader(
+        'Content-Disposition',
+        'attachment; filename="breakfast-pos-standalone-template.zip"'
+      );
+      res.setHeader('X-Exported-File-Count', String(fileCount));
+      res.setHeader('Content-Length', String(buffer.length));
+      res.send(buffer);
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || '產生獨立早餐店 POS 樣本壓縮檔失敗' });
+    }
+  });
+
+  // 4a-4. Breakfast POS Master Initial Default (Public Read for Fresh Member Boot + HQ Write to Override Initial Values)
+  app.get('/api/breakfast-pos/master-default', (_req, res) => {
+    try {
+      const template = loadBreakfastMasterTemplate(process.cwd());
+      res.json({ ok: true, template });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || '讀取早餐店開機初始值失敗' });
+    }
+  });
+
+  app.post('/api/hq/breakfast-pos/master-default', requireHqRole, (req, res) => {
+    try {
+      const result = saveBreakfastMasterTemplate(req.body?.template ?? req.body, process.cwd());
+      if (!result.ok) {
+        res.status(400).json({ ok: false, error: result.error });
+        return;
+      }
+      res.json({
+        ok: true,
+        template: result.snapshot,
+        bakedToSource: result.bakedToSource,
+      });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || '儲存早餐店開機初始值失敗' });
+    }
+  });
+
   // 4b. HQ-Only Server-to-GAS /exec Bidirectional Bridge Config & Live Ping
   app.get('/api/hq/gas-bridge', requireHqRole, (_req, res) => {
     res.json({ ok: true, state: getGasBridgeState() });
@@ -832,6 +883,14 @@ async function startServer() {
       res.status(404).json({ ok: false, error: '找不到會員資料' });
       return;
     }
+    const nowMs = Date.now();
+    const expMs = member.breakfastExpiresAt ? new Date(member.breakfastExpiresAt).getTime() : 0;
+    const isExpired = Boolean(expMs && expMs <= nowMs);
+    const isTrial = Boolean(member.breakfastIsTrial || member.breakfastPlanCode === 'TRIAL_30D');
+    const trialUsed = Boolean(
+      member.breakfastTrialUsed || member.breakfastTrialStartedAt || member.breakfastPlanCode === 'TRIAL_30D'
+    );
+    const hasActiveAccess = member.breakfastSystemStatus === 'APPROVED' && !isExpired;
     res.json({
       ok: true,
       status: member.breakfastSystemStatus || 'NONE',
@@ -843,12 +902,49 @@ async function startServer() {
       orderId: member.breakfastOrderId || null,
       expiresAt: member.breakfastExpiresAt || null,
       renewalPending: Boolean(member.breakfastRenewalPending),
+      isTrial,
+      trialUsed,
+      trialStartedAt: member.breakfastTrialStartedAt || null,
+      isExpired,
+      hasActiveAccess,
       appliedAt: member.breakfastAppliedAt || null,
       approvedAt: member.breakfastApprovedAt || null,
       approvedBy: member.breakfastApprovedBy || null,
       note: member.breakfastApprovalNote || '',
       bootstrap: serverErpEngine.getScopedBootstrap(session),
     });
+  });
+
+  app.post('/api/member/breakfast-system/start-trial', requireAuth, verifyHqMutationOrigin, async (req: AuthedRequest, res) => {
+    const session = req.erpSession!;
+    if (session.role !== 'MEMBER') {
+      res.status(403).json({ ok: false, error: '此免費體驗開通端點僅限已登入會員本人使用' });
+      return;
+    }
+    await ensureHydratedBeforeRead();
+    try {
+      const body = (req.body || {}) as { shopName?: unknown };
+      const { member, alreadyActive, trialStarted } = serverErpEngine.memberStartBreakfastTrial(
+        session.userId,
+        { shopName: body.shopName }
+      );
+      const bootstrap = serverErpEngine.getScopedBootstrap(session);
+      res.json({
+        ok: true,
+        alreadyActive,
+        trialStarted,
+        status: member.breakfastSystemStatus || 'APPROVED',
+        isTrial: Boolean(member.breakfastIsTrial || member.breakfastPlanCode === 'TRIAL_30D'),
+        trialUsed: true,
+        trialStartedAt: member.breakfastTrialStartedAt || null,
+        expiresAt: member.breakfastExpiresAt || null,
+        hasActiveAccess: true,
+        member,
+        bootstrap,
+      });
+    } catch (err: any) {
+      res.status(400).json({ ok: false, error: err?.message || '無法開通 30 天免費體驗' });
+    }
   });
 
   app.post('/api/member/breakfast-system/apply', requireAuth, verifyHqMutationOrigin, async (req: AuthedRequest, res) => {
@@ -1034,7 +1130,7 @@ async function startServer() {
   });
 
   // 5. Server-Authoritative ERP Action Sync (Strict RBAC + Origin/Header CSRF Guard enforced)
-  app.post('/api/erp/sync-action', requireAuth, verifyHqMutationOrigin, (req: AuthedRequest, res) => {
+  app.post('/api/erp/sync-action', requireAuth, verifyHqMutationOrigin, async (req: AuthedRequest, res) => {
     const session = req.erpSession!;
     const { action, payload } = (req.body || {}) as {
       action?: string;
@@ -1395,25 +1491,29 @@ async function startServer() {
           });
         }
       } else if ((action === 'addContact' || action === 'updateContact') && result) {
-        void forwardErpEventToGas('upsertCrmRecord', {
+        const gasP = forwardErpEventToGas('upsertCrmRecord', {
           sysType: 'CONTACT_M',
           record: result,
         });
+        await Promise.race([gasP, new Promise<void>((r) => setTimeout(r, 3500))]);
       } else if ((action === 'addContactTracking' || action === 'updateContactTracking') && result) {
-        void forwardErpEventToGas('upsertCrmRecord', {
+        const gasP = forwardErpEventToGas('upsertCrmRecord', {
           sysType: 'CONTACT_T',
           record: result,
         });
+        await Promise.race([gasP, new Promise<void>((r) => setTimeout(r, 3500))]);
       } else if ((action === 'addEvent' || action === 'updateEvent') && result) {
-        void forwardErpEventToGas('upsertCrmRecord', {
+        const gasP = forwardErpEventToGas('upsertCrmRecord', {
           sysType: 'EVENT_M',
           record: result,
         });
+        await Promise.race([gasP, new Promise<void>((r) => setTimeout(r, 3500))]);
       } else if ((action === 'addEventTracking' || action === 'updateEventTracking') && result) {
-        void forwardErpEventToGas('upsertCrmRecord', {
+        const gasP = forwardErpEventToGas('upsertCrmRecord', {
           sysType: 'EVENT_T',
           record: result,
         });
+        await Promise.race([gasP, new Promise<void>((r) => setTimeout(r, 3500))]);
       }
 
       const bootstrap = serverErpEngine.getScopedBootstrap(session);
@@ -1449,7 +1549,7 @@ async function startServer() {
     });
   });
 
-  app.post('/api/member/workspace/:mid/record', requireAuth, verifyHqMutationOrigin, (req: AuthedRequest, res) => {
+  app.post('/api/member/workspace/:mid/record', requireAuth, verifyHqMutationOrigin, async (req: AuthedRequest, res) => {
     const session = req.erpSession!;
     const targetMid = sanitizePublicText(req.params.mid, 24).toUpperCase();
     if (!canAccessMemberWorkspace(session, targetMid)) {
@@ -1469,12 +1569,19 @@ async function startServer() {
     }
     try {
       const saved = serverErpEngine.upsertMemberWorkspaceRecord(targetMid, sysType, safeRecord);
-      void forwardErpEventToGas('upsertWorkspaceRecord', {
+      let gasSynced = false;
+      const gasPromise = forwardErpEventToGas('upsertWorkspaceRecord', {
         memberMid: targetMid,
         sysType,
         record: saved,
+      }).then((ok) => {
+        gasSynced = ok;
       });
-      res.json({ ok: true, sysType, record: saved, syncedAt: new Date().toISOString() });
+      await Promise.race([
+        gasPromise,
+        new Promise<void>((resolve) => setTimeout(resolve, 3500)),
+      ]);
+      res.json({ ok: true, sysType, record: saved, gasSynced, syncedAt: new Date().toISOString() });
     } catch (err: any) {
       res.status(400).json({ ok: false, error: err?.message || '儲存工作區資料失敗' });
     }

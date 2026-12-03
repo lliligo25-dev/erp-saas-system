@@ -39,6 +39,11 @@ const BREAKFAST_PLAN_SPECS: Record<
   BreakfastPlanCode,
   { amountNtd: number; days: number; label: string }
 > = {
+  TRIAL_30D: {
+    amountNtd: 0,
+    days: 30,
+    label: '免費體驗 30 天（每會員限一次）',
+  },
   MONTHLY_500: {
     amountNtd: 500,
     days: 30,
@@ -2566,6 +2571,7 @@ export class ERPEngine {
   }
 
   public addContact(record: {
+    id?: string;
     name: string;
     phone: string;
     tel?: string;
@@ -2579,8 +2585,18 @@ export class ERPEngine {
     monolineNodeId?: string;
     binaryNodeId?: string;
   }): ContactMasterRecord {
-    this.currentContactCounter += 1;
-    const id = `CM-${String(this.currentContactCounter).padStart(5, '0')}`;
+    const requestedId = typeof record.id === 'string' ? record.id.trim().toUpperCase() : '';
+    let id = '';
+    if (/^CM-\d{1,8}$/.test(requestedId) && !this.contacts.has(requestedId)) {
+      id = requestedId;
+      const num = parseInt(requestedId.replace(/^CM-/, ''), 10);
+      if (!isNaN(num) && num > this.currentContactCounter) {
+        this.currentContactCounter = num;
+      }
+    } else {
+      this.currentContactCounter += 1;
+      id = `CM-${String(this.currentContactCounter).padStart(5, '0')}`;
+    }
     const newContact: ContactMasterRecord = {
       id,
       status: record.status || '開通AI軟體1+1',
@@ -2623,6 +2639,7 @@ export class ERPEngine {
   }
 
   public addContactTracking(record: {
+    id?: string;
     name: string;
     contactDate?: string;
     contactMethod?: string;
@@ -2634,8 +2651,18 @@ export class ERPEngine {
     memberMid?: string;
     ownerMid?: string;
   }): ContactTrackingRecord {
-    this.currentTrackingCounter += 1;
-    const id = `CT-${String(this.currentTrackingCounter).padStart(5, '0')}`;
+    const requestedId = typeof record.id === 'string' ? record.id.trim().toUpperCase() : '';
+    let id = '';
+    if (/^CT-\d{1,8}$/.test(requestedId) && !this.contactTrackings.has(requestedId)) {
+      id = requestedId;
+      const num = parseInt(requestedId.replace(/^CT-/, ''), 10);
+      if (!isNaN(num) && num > this.currentTrackingCounter) {
+        this.currentTrackingCounter = num;
+      }
+    } else {
+      this.currentTrackingCounter += 1;
+      id = `CT-${String(this.currentTrackingCounter).padStart(5, '0')}`;
+    }
     const newTracking: ContactTrackingRecord = {
       id,
       status: record.status || '已完成',
@@ -2677,6 +2704,7 @@ export class ERPEngine {
   }
 
   public addEvent(record: {
+    id?: string;
     eventTheme: string;
     date: string;
     location: string;
@@ -2686,8 +2714,18 @@ export class ERPEngine {
     photoUrl?: string;
     status?: string;
   }): EventMasterRecord {
-    this.currentEventCounter += 1;
-    const id = `EM-${String(this.currentEventCounter).padStart(5, '0')}`;
+    const requestedId = typeof record.id === 'string' ? record.id.trim().toUpperCase() : '';
+    let id = '';
+    if (/^EM-\d{1,8}$/.test(requestedId) && !this.events.has(requestedId)) {
+      id = requestedId;
+      const num = parseInt(requestedId.replace(/^EM-/, ''), 10);
+      if (!isNaN(num) && num > this.currentEventCounter) {
+        this.currentEventCounter = num;
+      }
+    } else {
+      this.currentEventCounter += 1;
+      id = `EM-${String(this.currentEventCounter).padStart(5, '0')}`;
+    }
     const newEvent: EventMasterRecord = {
       id,
       status: record.status || '報名中',
@@ -2723,6 +2761,7 @@ export class ERPEngine {
   }
 
   public addEventTracking(record: {
+    id?: string;
     eventTheme: string;
     photoTitle: string;
     shootLocation: string;
@@ -2731,8 +2770,18 @@ export class ERPEngine {
     status?: string;
     eventId?: string;
   }): EventTrackingRecord {
-    this.currentEventTrackingCounter += 1;
-    const id = `ET-${String(this.currentEventTrackingCounter).padStart(5, '0')}`;
+    const requestedId = typeof record.id === 'string' ? record.id.trim().toUpperCase() : '';
+    let id = '';
+    if (/^ET-\d{1,8}$/.test(requestedId) && !this.eventTrackings.has(requestedId)) {
+      id = requestedId;
+      const num = parseInt(requestedId.replace(/^ET-/, ''), 10);
+      if (!isNaN(num) && num > this.currentEventTrackingCounter) {
+        this.currentEventTrackingCounter = num;
+      }
+    } else {
+      this.currentEventTrackingCounter += 1;
+      id = `ET-${String(this.currentEventTrackingCounter).padStart(5, '0')}`;
+    }
     const newHighlight: EventTrackingRecord = {
       id,
       status: record.status || '公開發布',
@@ -3933,8 +3982,15 @@ export class ERPEngine {
           line: String(row?.line ?? existing?.line ?? '').trim(),
           email: String(row?.email ?? existing?.email ?? '').trim(),
           address: String(row?.address ?? existing?.address ?? '').trim(),
-          photoUrl:
-            String(row?.photoUrl || existing?.photoUrl || '').trim() || DEFAULT_SHEET_PHOTO_URL,
+          photoUrl: (() => {
+            const remoteP = String(row?.photoUrl || '').trim();
+            const existingP = String(existing?.photoUrl || '').trim();
+            const isReal = (u: string) =>
+              Boolean(u) && u !== DEFAULT_SHEET_PHOTO_URL && !u.includes('images.unsplash.com');
+            if (isReal(remoteP)) return remoteP;
+            if (isReal(existingP)) return existingP;
+            return remoteP || existingP || DEFAULT_SHEET_PHOTO_URL;
+          })(),
           updatedAt: parseIso(row?.updatedAt),
           memberMid: String(row?.memberMid || '').trim().toUpperCase() || existing?.memberMid,
           ownerMid: String(row?.ownerMid || '').trim().toUpperCase() || existing?.ownerMid,
@@ -3977,8 +4033,15 @@ export class ERPEngine {
           contactMethod: String(row?.contactMethod || existing?.contactMethod || '線上開通').trim(),
           discussionContent: String(row?.discussionContent || existing?.discussionContent || '').trim(),
           nextStepPlan: String(row?.nextStepPlan || existing?.nextStepPlan || '').trim(),
-          photoUrl:
-            String(row?.photoUrl || existing?.photoUrl || '').trim() || DEFAULT_SHEET_PHOTO_URL,
+          photoUrl: (() => {
+            const remoteP = String(row?.photoUrl || '').trim();
+            const existingP = String(existing?.photoUrl || '').trim();
+            const isReal = (u: string) =>
+              Boolean(u) && u !== DEFAULT_SHEET_PHOTO_URL && !u.includes('images.unsplash.com');
+            if (isReal(remoteP)) return remoteP;
+            if (isReal(existingP)) return existingP;
+            return remoteP || existingP || DEFAULT_SHEET_PHOTO_URL;
+          })(),
           updatedAt: parseIso(row?.updatedAt),
           contactId: existing?.contactId,
           memberMid: String(row?.memberMid || '').trim().toUpperCase() || existing?.memberMid,
@@ -4008,7 +4071,15 @@ export class ERPEngine {
           budget: row?.budget !== undefined && row?.budget !== '' ? row.budget : (existing?.budget ?? 0),
           leader: String(row?.leader || existing?.leader || '').trim(),
           notes: String(row?.notes ?? existing?.notes ?? '').trim(),
-          photoUrl: String(row?.photoUrl || existing?.photoUrl || '').trim() || DEFAULT_SHEET_PHOTO_URL,
+          photoUrl: (() => {
+            const remoteP = String(row?.photoUrl || '').trim();
+            const existingP = String(existing?.photoUrl || '').trim();
+            const isReal = (u: string) =>
+              Boolean(u) && u !== DEFAULT_SHEET_PHOTO_URL && !u.includes('images.unsplash.com');
+            if (isReal(remoteP)) return remoteP;
+            if (isReal(existingP)) return existingP;
+            return remoteP || existingP || DEFAULT_SHEET_PHOTO_URL;
+          })(),
           updatedAt: parseIso(row?.updatedAt),
           participantsCount: existing?.participantsCount ?? 0,
         };
@@ -4032,7 +4103,15 @@ export class ERPEngine {
           photoTitle: String(row?.photoTitle || existing?.photoTitle || etid).trim(),
           shootLocation: String(row?.shootLocation || existing?.shootLocation || '').trim(),
           contentNotes: String(row?.contentNotes || existing?.contentNotes || '').trim(),
-          photoUrl: String(row?.photoUrl || existing?.photoUrl || '').trim() || DEFAULT_SHEET_PHOTO_URL,
+          photoUrl: (() => {
+            const remoteP = String(row?.photoUrl || '').trim();
+            const existingP = String(existing?.photoUrl || '').trim();
+            const isReal = (u: string) =>
+              Boolean(u) && u !== DEFAULT_SHEET_PHOTO_URL && !u.includes('images.unsplash.com');
+            if (isReal(remoteP)) return remoteP;
+            if (isReal(existingP)) return existingP;
+            return remoteP || existingP || DEFAULT_SHEET_PHOTO_URL;
+          })(),
           updatedAt: parseIso(row?.updatedAt),
           eventId: existing?.eventId,
         };
@@ -4183,7 +4262,13 @@ export class ERPEngine {
           const recId = String(entry.record.ID).trim();
           const idx = list.findIndex((r) => String(r?.ID || '').trim() === recId);
           if (idx >= 0) {
-            list[idx] = { ...list[idx], ...entry.record };
+            const existingPhoto = String(list[idx]?.['照片連結'] || '').trim();
+            const incomingPhoto = String(entry.record?.['照片連結'] || '').trim();
+            list[idx] = {
+              ...list[idx],
+              ...entry.record,
+              ...(incomingPhoto ? { 照片連結: incomingPhoto } : existingPhoto ? { 照片連結: existingPhoto } : {}),
+            };
           } else {
             list.unshift(entry.record);
           }
@@ -4447,6 +4532,77 @@ export class ERPEngine {
     return { member: next, auditEntry };
   }
 
+  public memberStartBreakfastTrial(
+    rawMid: string,
+    payload: {
+      shopName?: unknown;
+    }
+  ) {
+    const mid = String(rawMid || '').trim().toUpperCase();
+    const existing = this.members.get(mid);
+    if (!existing) {
+      throw new Error(`找不到會員編號 ${mid}`);
+    }
+
+    const nowMs = Date.now();
+    const existingExpMs = existing.breakfastExpiresAt
+      ? new Date(existing.breakfastExpiresAt).getTime()
+      : 0;
+    const isCurrentlyActive =
+      existing.breakfastSystemStatus === 'APPROVED' &&
+      (!existingExpMs || existingExpMs > nowMs);
+
+    if (isCurrentlyActive && !existing.breakfastIsTrial && existing.breakfastPlanCode !== 'TRIAL_30D') {
+      return { member: existing, alreadyActive: true, trialStarted: false };
+    }
+
+    if (
+      existing.breakfastTrialUsed ||
+      Boolean(existing.breakfastTrialStartedAt) ||
+      existing.breakfastPlanCode === 'TRIAL_30D'
+    ) {
+      if (isCurrentlyActive) {
+        return { member: existing, alreadyActive: true, trialStarted: false };
+      }
+      throw new Error('此會員帳號已使用過 30 天免費體驗（每會員限一次），請選擇月租 500 元或年繳方案繼續使用。');
+    }
+
+    const cleanShopName =
+      typeof payload.shopName === 'string'
+        ? payload.shopName.replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, 60)
+        : '';
+
+    const nowIso = new Date(nowMs).toISOString();
+    const expiresIso = new Date(nowMs + BREAKFAST_PLAN_SPECS.TRIAL_30D.days * 86_400_000).toISOString();
+    const dateStamp = nowIso.slice(0, 10).replace(/-/g, '');
+    const suffix = Math.floor(1000 + Math.random() * 9000);
+    const trialOrderId = `BF-TRIAL-${dateStamp}-${suffix}`;
+
+    const next: Member = {
+      ...existing,
+      breakfastSystemStatus: 'APPROVED',
+      breakfastShopName: cleanShopName || existing.breakfastShopName || `${existing.name}早餐店`,
+      breakfastPlanCode: 'TRIAL_30D',
+      breakfastPlanAmountNtd: 0,
+      breakfastPaymentMethod: 'ONLINE_LEDGER',
+      breakfastPaymentRef: 'FREE-TRIAL-30D',
+      breakfastOrderId: trialOrderId,
+      breakfastExpiresAt: expiresIso,
+      breakfastRenewalPending: false,
+      breakfastIsTrial: true,
+      breakfastTrialUsed: true,
+      breakfastTrialStartedAt: nowIso,
+      breakfastAppliedAt: nowIso,
+      breakfastApprovedAt: nowIso,
+      breakfastApprovedBy: 'SYSTEM 自動開通 30 天免費體驗',
+      breakfastApprovalNote: '會員自助一鍵開通 30 天免費體驗（到期自動轉回付費方案，菜單資料完整保留）',
+    };
+
+    this.members.set(mid, next);
+    this.saveState();
+    return { member: next, alreadyActive: false, trialStarted: true };
+  }
+
   public memberApplyBreakfastSystem(
     rawMid: string,
     payload: {
@@ -4470,17 +4626,26 @@ export class ERPEngine {
     const shopName = cleanStr(payload.shopName, 60);
     const note = cleanStr(payload.note, 200);
     const paymentRef = cleanStr(payload.paymentRef, 40);
+    // Paid applications always normalize to a paid plan (never TRIAL_30D)
     const planCode = normalizeBreakfastPlanCode(payload.planCode);
     const planSpec = BREAKFAST_PLAN_SPECS[planCode];
     const paymentMethod = normalizeBreakfastPaymentMethod(payload.paymentMethod);
     const isRenewal = Boolean(payload.isRenewal);
-    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
     const dateStamp = nowIso.slice(0, 10).replace(/-/g, '');
     const suffix = Math.floor(1000 + Math.random() * 9000);
     const orderId = `BF-${dateStamp}-${suffix}`;
 
-    // Already approved: keep APPROVED access intact; if submitting renewal payment, mark renewalPending for HQ confirmation
-    if (existing.breakfastSystemStatus === 'APPROVED') {
+    const existingExpMs = existing.breakfastExpiresAt
+      ? new Date(existing.breakfastExpiresAt).getTime()
+      : 0;
+    const isCurrentlyActive =
+      existing.breakfastSystemStatus === 'APPROVED' &&
+      (!existingExpMs || existingExpMs > nowMs);
+
+    // Already approved AND not expired: keep APPROVED access intact; if submitting renewal/upgrade payment, mark renewalPending for HQ confirmation
+    if (isCurrentlyActive) {
       if (!isRenewal) {
         return { member: existing, alreadyApproved: true, renewalSubmitted: false };
       }
@@ -4493,6 +4658,8 @@ export class ERPEngine {
         breakfastPaymentRef: paymentRef || undefined,
         breakfastOrderId: orderId,
         breakfastRenewalPending: true,
+        // Keep breakfastIsTrial unchanged until HQ confirms payment!
+        breakfastIsTrial: Boolean(existing.breakfastIsTrial || existing.breakfastPlanCode === 'TRIAL_30D'),
         breakfastAppliedAt: nowIso,
         breakfastApprovalNote: note || existing.breakfastApprovalNote || undefined,
       };
@@ -4501,6 +4668,7 @@ export class ERPEngine {
       return { member: next, alreadyApproved: true, renewalSubmitted: true };
     }
 
+    // Either never approved, rejected, pending, OR previous trial/paid authorization has expired -> move to PENDING for HQ confirmation
     const next: Member = {
       ...existing,
       breakfastSystemStatus: 'PENDING',
@@ -4511,6 +4679,7 @@ export class ERPEngine {
       breakfastPaymentRef: paymentRef || existing.breakfastPaymentRef || undefined,
       breakfastOrderId: orderId,
       breakfastRenewalPending: false,
+      breakfastIsTrial: false,
       breakfastAppliedAt: nowIso,
       breakfastApprovalNote: note || existing.breakfastApprovalNote || undefined,
     };
@@ -4560,11 +4729,17 @@ export class ERPEngine {
         ? cleanStr(payload.paymentRef, 40) || undefined
         : existing.breakfastPaymentRef;
 
+    const existingPaidOrFallback =
+      existing.breakfastPlanCode && existing.breakfastPlanCode !== 'TRIAL_30D'
+        ? existing.breakfastPlanCode
+        : 'MONTHLY_500';
     const resolvedPlanCode: BreakfastPlanCode =
       payload.planCode !== undefined
         ? normalizeBreakfastPlanCode(payload.planCode)
-        : existing.breakfastPlanCode || 'MONTHLY_500';
+        : existingPaidOrFallback;
     const planSpec = BREAKFAST_PLAN_SPECS[resolvedPlanCode];
+
+    const wasTrialActive = Boolean(existing.breakfastIsTrial || existing.breakfastPlanCode === 'TRIAL_30D');
 
     let nextExpiresAt = existing.breakfastExpiresAt;
     if (rawStatus === 'APPROVED') {
@@ -4573,6 +4748,7 @@ export class ERPEngine {
         : 0;
       const shouldExtend =
         existing.breakfastSystemStatus !== 'APPROVED' ||
+        wasTrialActive ||
         Boolean(existing.breakfastRenewalPending) ||
         !existingExpMs ||
         existingExpMs <= nowMs;
@@ -4599,6 +4775,7 @@ export class ERPEngine {
       breakfastPaymentRef: nextPaymentRef,
       breakfastExpiresAt: nextExpiresAt,
       breakfastRenewalPending: false,
+      breakfastIsTrial: rawStatus === 'APPROVED' ? false : rawStatus === 'NONE' ? false : existing.breakfastIsTrial,
       breakfastApprovalNote: nextNote,
       breakfastApprovedAt: rawStatus === 'NONE' ? undefined : nowIso,
       breakfastApprovedBy:
@@ -4607,15 +4784,17 @@ export class ERPEngine {
 
     this.members.set(mid, next);
 
-    const statusText = wasRenewalConfirm
-      ? `確認早餐店系統續約收款 (+${planSpec.days} 天 · NT$ ${planSpec.amountNtd.toLocaleString()})`
-      : rawStatus === 'APPROVED'
-        ? `核定開通早餐店系統（NT$ ${planSpec.amountNtd.toLocaleString()} · +${planSpec.days} 天）`
-        : rawStatus === 'REJECTED'
-          ? '退回早餐店系統申請'
-          : rawStatus === 'PENDING'
-            ? '改為待核定審核'
-            : '撤銷早餐店系統核定';
+    const statusText = wasTrialActive && rawStatus === 'APPROVED'
+      ? `將 30 天體驗會員核定轉為正式付費（+${planSpec.days} 天 · NT$ ${planSpec.amountNtd.toLocaleString()}）`
+      : wasRenewalConfirm
+        ? `確認早餐店系統續約收款 (+${planSpec.days} 天 · NT$ ${planSpec.amountNtd.toLocaleString()})`
+        : rawStatus === 'APPROVED'
+          ? `核定開通早餐店系統（NT$ ${planSpec.amountNtd.toLocaleString()} · +${planSpec.days} 天）`
+          : rawStatus === 'REJECTED'
+            ? '退回早餐店系統申請'
+            : rawStatus === 'PENDING'
+              ? '改為待核定審核'
+              : '撤銷早餐店系統核定';
 
     const auditEntry = this.recordHqAudit({
       operatorId: operator.userId,

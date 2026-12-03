@@ -31,6 +31,7 @@ import {
   Trash2,
   Truck,
   Unlock,
+  Upload,
   UtensilsCrossed,
   X,
 } from 'lucide-react';
@@ -42,12 +43,11 @@ import {
   BREAKFAST_POS_THEMES,
   BreakfastIngredient,
   BreakfastPosCustomTexts,
+  BreakfastPosMasterSnapshot,
   BreakfastPosMenuItem,
   BreakfastPosThemeId,
-  DEFAULT_BREAKFAST_INGREDIENTS,
   DEFAULT_CRUD_PASSCODE,
   DEFAULT_POS_CUSTOM_TEXTS,
-  DEFAULT_POS_MENU_ITEMS,
   POS_STORAGE_KEYS,
   PosHeldOrder,
   PosOrderLine,
@@ -56,9 +56,18 @@ import {
   PosPaymentMethod,
   PosShiftClosureRecord,
   StockMovementRecord,
+  applyBreakfastMasterSnapshotToStorage,
   applyOrderBomToInventory,
   calculateDishFoodCost,
+  collectCurrentBreakfastMasterSnapshot,
+  getAppliedMasterVersion,
+  getInitialPosBgTheme,
+  getInitialPosIngredients,
+  getInitialPosMenuItems,
+  getInitialPosShopName,
+  isLocalPosCustomized,
   loadBreakfastPosCustomTexts,
+  markLocalPosCustomized,
   readPosStorage,
   saveBreakfastPosCustomTexts,
   writePosStorage,
@@ -109,6 +118,18 @@ interface BreakfastShopSystemViewProps {
   exitLabel?: string;
   onOpenSettingsDrawer?: () => void;
   settingsDrawerOpen?: boolean;
+  onExportStandaloneTemplate?: () => Promise<{ ok: boolean; message?: string }> | void;
+  standaloneExporting?: boolean;
+  onPublishMasterDefault?: (
+    snapshot: BreakfastPosMasterSnapshot
+  ) => Promise<{ ok: boolean; message?: string }>;
+  publishingMasterDefault?: boolean;
+  trialBanner?: {
+    remainingDays: number;
+    expiresAtLabel: string;
+    renewalPending?: boolean;
+    onUpgradeClick: () => void;
+  } | null;
 }
 
 // =========================================================================
@@ -216,6 +237,11 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
   exitLabel = '返回統一登入中心',
   onOpenSettingsDrawer,
   settingsDrawerOpen = false,
+  onExportStandaloneTemplate,
+  standaloneExporting = false,
+  onPublishMasterDefault,
+  publishingMasterDefault = false,
+  trialBanner = null,
 }) => {
   const [activeTab, setActiveTab] = useState<BreakfastTabKey>(() =>
     normalizeInitialTab(initialTab)
@@ -223,6 +249,33 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
   const [plansSubTab, setPlansSubTab] = useState<'plans' | 'onboarding'>(() =>
     initialTab === 'onboarding' ? 'onboarding' : 'plans'
   );
+
+  // Auto-hide 30-day trial banner 10 seconds after boot
+  const hasTrialBanner = Boolean(trialBanner);
+  const [trialBannerVisible, setTrialBannerVisible] = useState<boolean>(hasTrialBanner);
+  const [trialBannerSecondsLeft, setTrialBannerSecondsLeft] = useState<number>(10);
+
+  useEffect(() => {
+    if (!hasTrialBanner) {
+      setTrialBannerVisible(false);
+      return;
+    }
+    setTrialBannerVisible(true);
+    setTrialBannerSecondsLeft(10);
+
+    const intervalId = window.setInterval(() => {
+      setTrialBannerSecondsLeft((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+
+    const timeoutId = window.setTimeout(() => {
+      setTrialBannerVisible(false);
+    }, 10000);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.clearTimeout(timeoutId);
+    };
+  }, [hasTrialBanner]);
 
   // Plans & 500 NTD (1x5) Dividend Calculator State
   const [billingCycle, setBillingCycle] = useState<BillingCycle>('annual');
@@ -249,7 +302,8 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
 
   // QR Stand Preview State (Shop Name persisted across Business & CRUD Modes)
   const [previewShopName, setPreviewShopName] = useState(() =>
-    initialShopName?.trim() || readPosStorage<string>(POS_STORAGE_KEYS.SHOP_NAME, '晨光手作早餐店')
+    initialShopName?.trim() ||
+    readPosStorage<string>(POS_STORAGE_KEYS.SHOP_NAME, getInitialPosShopName())
   );
   const [previewTableLabel, setPreviewTableLabel] = useState(
     initialTableLabel?.trim() || '1 號桌 · 掃碼免排隊'
@@ -273,12 +327,12 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
 
   // Complete Breakfast POS System State (Menu + BOM Inventory + Tickets + Held Orders + Shift Closures)
   const [posMenuItems, setPosMenuItems] = useState<BreakfastPosMenuItem[]>(() =>
-    readPosStorage<BreakfastPosMenuItem[]>(POS_STORAGE_KEYS.MENU, DEFAULT_POS_MENU_ITEMS)
+    readPosStorage<BreakfastPosMenuItem[]>(POS_STORAGE_KEYS.MENU, getInitialPosMenuItems())
   );
   const [posIngredients, setPosIngredients] = useState<BreakfastIngredient[]>(() =>
     readPosStorage<BreakfastIngredient[]>(
       POS_STORAGE_KEYS.INGREDIENTS,
-      DEFAULT_BREAKFAST_INGREDIENTS
+      getInitialPosIngredients()
     )
   );
   const [posMovements, setPosMovements] = useState<StockMovementRecord[]>(() =>
@@ -298,11 +352,12 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
   );
   const [checkoutFocusTicketId, setCheckoutFocusTicketId] = useState<string | null>(null);
   const [posBgTheme, setPosBgTheme] = useState<BreakfastPosThemeId>(() => {
-    const saved = readPosStorage<string>(POS_STORAGE_KEYS.BG_THEME, 'midnight');
+    const saved = readPosStorage<string>(POS_STORAGE_KEYS.BG_THEME, getInitialPosBgTheme());
     return BREAKFAST_POS_THEMES.some((t) => t.id === saved)
       ? (saved as BreakfastPosThemeId)
-      : 'midnight';
+      : getInitialPosBgTheme();
   });
+  const [masterSyncRevision, setMasterSyncRevision] = useState(0);
   const [floatingPaletteOpen, setFloatingPaletteOpen] = useState(false);
   const [paletteToneFilter, setPaletteToneFilter] = useState<'all' | 'dark' | 'light'>('all');
   const [hidePosTopCards, setHidePosTopCards] = useState(false);
@@ -325,6 +380,44 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [mobilePosMenuOpen]);
+
+  // 開機同步總部已發布的早餐店初始樣板（尚未自行客製修改的會員開機直接載入最新初始畫面）
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/breakfast-pos/master-default', {
+          credentials: 'include',
+        });
+        if (!res.ok) return;
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) return;
+        const data = (await res.json()) as {
+          ok?: boolean;
+          template?: BreakfastPosMasterSnapshot | null;
+        };
+        if (cancelled || !data?.ok || !data.template) return;
+        if (isLocalPosCustomized()) return;
+        const incomingVersion = data.template.version || data.template.updatedAt || '';
+        if (incomingVersion && incomingVersion === getAppliedMasterVersion()) return;
+
+        applyBreakfastMasterSnapshotToStorage(data.template);
+        if (!initialShopName?.trim()) {
+          setPreviewShopName(data.template.shopName);
+        }
+        setPosTexts(loadBreakfastPosCustomTexts());
+        setPosMenuItems(data.template.menu);
+        setPosIngredients(data.template.ingredients);
+        setPosBgTheme(data.template.bgTheme);
+        setMasterSyncRevision((v) => v + 1);
+      } catch {
+        // Standalone exported project or offline environment — keep baked-in defaults
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [initialShopName]);
 
   const activeThemeIndex = useMemo(() => {
     const idx = BREAKFAST_POS_THEMES.findIndex((t) => t.id === posBgTheme);
@@ -709,8 +802,43 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
     setPasscodeError('密碼錯誤，請重新輸入（預設密碼：8888）。');
   };
 
-  const handleSaveAndLockCrud = () => {
-    const cleanShopName = previewShopName.trim() || '晨光手作早餐店';
+  const handlePublishAsMasterDefault = async (overrides?: {
+    shopName?: string;
+    customTexts?: BreakfastPosCustomTexts;
+    bgTheme?: BreakfastPosThemeId;
+    menu?: BreakfastPosMenuItem[];
+    ingredients?: BreakfastIngredient[];
+  }): Promise<{ ok: boolean; message?: string }> => {
+    if (!onPublishMasterDefault) {
+      return { ok: false, message: '僅限總部管理員可設定全體會員開機初始值。' };
+    }
+    const snapshot = collectCurrentBreakfastMasterSnapshot({
+      shopName: overrides?.shopName ?? previewShopName,
+      customTexts: overrides?.customTexts ?? posTexts,
+      bgTheme: overrides?.bgTheme ?? posBgTheme,
+      menu: overrides?.menu ?? posMenuItems,
+      ingredients: overrides?.ingredients ?? posIngredients,
+    });
+    const result = await onPublishMasterDefault(snapshot);
+    if (result.ok) {
+      writePosStorage(POS_STORAGE_KEYS.MASTER_VERSION, snapshot.version);
+      markLocalPosCustomized(false);
+      showFeedback(
+        true,
+        result.message ||
+          '已將目前早餐店完整設定取代為開機初始值！所有會員購買開機與匯出獨立樣本都將直接呈現此畫面。'
+      );
+    } else {
+      showFeedback(
+        false,
+        result.message || '取代開機初始值失敗，請確認已登入總部帳號後再試。'
+      );
+    }
+    return result;
+  };
+
+  const handleSaveAndLockCrud = async () => {
+    const cleanShopName = previewShopName.trim() || getInitialPosShopName();
     setPreviewShopName(cleanShopName);
     writePosStorage(POS_STORAGE_KEYS.SHOP_NAME, cleanShopName);
     const savedTexts = saveBreakfastPosCustomTexts(posTexts);
@@ -722,6 +850,17 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
     setChangePasscodeOpen(false);
     setNewPasscodeDraft('');
     setCrudMode(false);
+    if (onPublishMasterDefault) {
+      await handlePublishAsMasterDefault({
+        shopName: cleanShopName,
+        customTexts: savedTexts,
+        bgTheme: posBgTheme,
+        menu: posMenuItems,
+        ingredients: posIngredients,
+      });
+      return;
+    }
+    markLocalPosCustomized(true);
     showFeedback(true, '已存檔！所有修改（CRUD）、自訂文字與介面底色已儲存並隱藏修改區塊，目前呈現正式營業頁面。');
   };
 
@@ -1616,6 +1755,55 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
                 </button>
               )}
 
+              {onPublishMasterDefault && (
+                <button
+                  type="button"
+                  disabled={publishingMasterDefault}
+                  onClick={async () => {
+                    await handlePublishAsMasterDefault();
+                    setMobilePosMenuOpen(false);
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/70 text-emerald-200 text-xs font-bold transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <Upload
+                    className={`w-4 h-4 shrink-0 text-emerald-300 ${
+                      publishingMasterDefault ? 'animate-bounce' : ''
+                    }`}
+                  />
+                  <span className="truncate">
+                    {publishingMasterDefault
+                      ? '正在寫入開機初始值...'
+                      : '取代開機初始值（會員購買即此畫面）'}
+                  </span>
+                </button>
+              )}
+
+              {onExportStandaloneTemplate && (
+                <button
+                  type="button"
+                  disabled={standaloneExporting}
+                  onClick={async () => {
+                    const result = await onExportStandaloneTemplate();
+                    setMobilePosMenuOpen(false);
+                    if (result && result.message) {
+                      setFeedback({ ok: result.ok, text: result.message });
+                    }
+                  }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl bg-amber-600/20 hover:bg-amber-600/35 border border-amber-500/60 text-amber-200 text-xs font-bold transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <Download
+                    className={`w-4 h-4 shrink-0 text-amber-300 ${
+                      standaloneExporting ? 'animate-bounce' : ''
+                    }`}
+                  />
+                  <span className="truncate">
+                    {standaloneExporting
+                      ? '正在打包獨立樣本...'
+                      : '下載獨立早餐店 POS 客製樣本 (.zip)'}
+                  </span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => {
@@ -1792,6 +1980,48 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
             : 'pt-4 pb-20 sm:pt-7 sm:pb-24'
         }`}
       >
+        {/* Optional 30-Day Trial Countdown Strip (Auto-hides 10s after boot; omitted in standalone ZIP) */}
+        {trialBanner && trialBannerVisible && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl bg-sky-950/80 border border-sky-500/60 text-sky-100 text-xs transition-opacity duration-300">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span className="px-2 py-0.5 rounded bg-sky-500 text-slate-950 font-extrabold text-[11px] whitespace-nowrap">
+                免費體驗 30 天中
+              </span>
+              <span className="font-semibold">
+                剩餘 <span className="font-mono text-amber-300 font-extrabold">{trialBanner.remainingDays}</span> 天
+              </span>
+              <span className="text-sky-200/80 font-mono text-[11px]">
+                到期：{trialBanner.expiresAtLabel}
+              </span>
+              {trialBanner.renewalPending && (
+                <span className="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[11px] font-semibold">
+                  正式升級訂單待核定
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={trialBanner.onUpgradeClick}
+                className="px-3 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-extrabold whitespace-nowrap transition-colors cursor-pointer"
+              >
+                {trialBanner.renewalPending ? '查看升級進度' : '升級月租 500 元 / 年繳'}
+              </button>
+              <span className="text-[11px] font-mono text-sky-300/80 whitespace-nowrap tabular-nums">
+                {trialBannerSecondsLeft}s
+              </span>
+              <button
+                type="button"
+                onClick={() => setTrialBannerVisible(false)}
+                aria-label="關閉體驗倒數提醒"
+                className="w-6 h-6 rounded-md bg-sky-900/70 hover:bg-sky-800 text-sky-200 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Unlocked CRUD Master Control Strip (Hidden in Business Mode) */}
         {crudMode && !(activeTab === 'pos' && hidePosTopCards) && (
           <div className="bg-amber-950/35 border border-amber-600/70 rounded-xl p-4 space-y-3.5 max-h-[48vh] overflow-y-auto sm:max-h-none sm:overflow-visible bf-scroll-y">
@@ -1829,9 +2059,25 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
                   <span>{changePasscodeOpen ? '取消變更密碼' : '變更密碼'}</span>
                 </button>
 
+                {onPublishMasterDefault && (
+                  <button
+                    type="button"
+                    disabled={publishingMasterDefault}
+                    onClick={() => void handlePublishAsMasterDefault()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 disabled:opacity-60 text-white text-xs font-bold whitespace-nowrap cursor-pointer shadow-lg"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>
+                      {publishingMasterDefault
+                        ? '寫入初始值中...'
+                        : '取代開機初始值（會員購買即此畫面）'}
+                    </span>
+                  </button>
+                )}
+
                 <button
                   type="button"
-                  onClick={handleSaveAndLockCrud}
+                  onClick={() => void handleSaveAndLockCrud()}
                   className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer shadow-lg"
                 >
                   <Save className="w-3.5 h-3.5" />
@@ -2008,6 +2254,7 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
         {/* ==================== TAB 1: POS ORDERING & TABLE STATUS ==================== */}
         {activeTab === 'pos' && (
           <BreakfastPosOrderTab
+            key={`pos-${masterSyncRevision}`}
             shopName={previewShopName}
             orderBannerTitle={posTexts.orderBannerTitle}
             orderBannerHint={posTexts.orderBannerHint}
@@ -2066,6 +2313,7 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
         {/* ==================== TAB 4: BOM INVENTORY & RESTOCK ==================== */}
         {activeTab === 'inventory' && (
           <BreakfastPosInventoryTab
+            key={`inv-${masterSyncRevision}`}
             shopName={previewShopName}
             crudMode={crudMode}
             ingredients={posIngredients}

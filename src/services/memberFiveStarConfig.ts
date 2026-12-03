@@ -747,12 +747,61 @@ export function loadMemberDynamicRecords(memberMid: string, sysType: string): Dy
   return [];
 }
 
-export function saveMemberDynamicRecords(memberMid: string, sysType: string, list: DynamicRecord[]) {
+export function saveMemberDynamicRecords(memberMid: string, sysType: string, list: DynamicRecord[]): boolean {
   const key = `${STORAGE_PREFIX}${memberMid}_${sysType}`;
+  const serialized = JSON.stringify(list);
   try {
-    localStorage.setItem(key, JSON.stringify(list));
+    localStorage.setItem(key, serialized);
+    return true;
   } catch {
-    // ignore
+    // QuotaExceededError recovery: trim oversized inline base64 photos from older records (index >= 10)
+    // in OTHER modules first so the newest photo records are preserved locally while syncing to cloud.
+    try {
+      const prefix = `${STORAGE_PREFIX}${memberMid}_`;
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!k || !k.startsWith(prefix) || k === key) continue;
+        try {
+          const raw = localStorage.getItem(k);
+          if (!raw || raw.length < 60_000) continue;
+          const arr = JSON.parse(raw);
+          if (!Array.isArray(arr) || arr.length <= 5) continue;
+          const trimmed = arr.map((r: DynamicRecord, idx: number) => {
+            if (
+              idx >= 5 &&
+              typeof r?.['照片連結'] === 'string' &&
+              r['照片連結'].startsWith('data:image/')
+            ) {
+              return { ...r, 照片連結: '' };
+            }
+            return r;
+          });
+          localStorage.setItem(k, JSON.stringify(trimmed));
+        } catch {
+          // continue freeing space
+        }
+      }
+      localStorage.setItem(key, serialized);
+      return true;
+    } catch {
+      // Final fallback: keep the newest 20 records with photos intact in this module
+      try {
+        const compactList = list.map((r, idx) => {
+          if (
+            idx >= 20 &&
+            typeof r?.['照片連結'] === 'string' &&
+            r['照片連結'].startsWith('data:image/')
+          ) {
+            return { ...r, 照片連結: '' };
+          }
+          return r;
+        });
+        localStorage.setItem(key, JSON.stringify(compactList));
+        return true;
+      } catch {
+        return false;
+      }
+    }
   }
 }
 

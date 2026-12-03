@@ -6,6 +6,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
+import {
+  loadBreakfastMasterTemplate,
+  renderBreakfastMasterDefaultTs,
+} from './breakfastMasterTemplateStore.ts';
 
 const EXCLUDED_DIRS = new Set([
   'node_modules',
@@ -82,32 +86,16 @@ export interface ZipExtraFile {
   content: string | Buffer;
 }
 
-export function buildProjectSourceZip(
-  rootDir = process.cwd(),
-  extraFiles: ZipExtraFile[] = []
-): {
+interface ZipEntryInput {
+  relPath: string;
+  raw: Buffer;
+  mtime: Date;
+}
+
+function encodeZipEntries(entries: ZipEntryInput[]): {
   buffer: Buffer;
   fileCount: number;
 } {
-  const diskFiles = collectProjectFiles(rootDir);
-  const extraPaths = new Set(extraFiles.map((e) => e.relPath));
-  const entries: Array<{ relPath: string; raw: Buffer; mtime: Date }> = diskFiles
-    .filter((f) => !extraPaths.has(f.relPath))
-    .map((f) => ({
-      relPath: f.relPath,
-      raw: fs.readFileSync(f.absPath),
-      mtime: fs.statSync(f.absPath).mtime,
-    }));
-
-  const now = new Date();
-  for (const extra of extraFiles) {
-    entries.push({
-      relPath: extra.relPath,
-      raw: Buffer.isBuffer(extra.content) ? extra.content : Buffer.from(extra.content, 'utf8'),
-      mtime: now,
-    });
-  }
-
   const localChunks: Buffer[] = [];
   const centralChunks: Buffer[] = [];
   let offset = 0;
@@ -174,3 +162,536 @@ export function buildProjectSourceZip(
     fileCount: entries.length,
   };
 }
+
+export function buildProjectSourceZip(
+  rootDir = process.cwd(),
+  extraFiles: ZipExtraFile[] = []
+): {
+  buffer: Buffer;
+  fileCount: number;
+} {
+  const diskFiles = collectProjectFiles(rootDir);
+  const extraPaths = new Set(extraFiles.map((e) => e.relPath));
+  const entries: ZipEntryInput[] = diskFiles
+    .filter((f) => !extraPaths.has(f.relPath))
+    .map((f) => ({
+      relPath: f.relPath,
+      raw: fs.readFileSync(f.absPath),
+      mtime: fs.statSync(f.absPath).mtime,
+    }));
+
+  const now = new Date();
+  for (const extra of extraFiles) {
+    entries.push({
+      relPath: extra.relPath,
+      raw: Buffer.isBuffer(extra.content) ? extra.content : Buffer.from(extra.content, 'utf8'),
+      mtime: now,
+    });
+  }
+
+  return encodeZipEntries(entries);
+}
+
+const STANDALONE_BREAKFAST_DISK_FILES = [
+  'vite.config.ts',
+  'tsconfig.json',
+  'src/main.tsx',
+  'src/index.css',
+  'src/components/BreakfastShopSystemView.tsx',
+  'src/components/BreakfastPosOrderTab.tsx',
+  'src/components/BreakfastPosKitchenTab.tsx',
+  'src/components/BreakfastPosCheckoutTab.tsx',
+  'src/components/BreakfastPosInventoryTab.tsx',
+  'src/components/EditableSelect.tsx',
+  'src/components/FreeImageSearchPicker.tsx',
+  'src/components/MobileDeviceShell.tsx',
+  'src/services/breakfastPosEngine.ts',
+  'src/services/breakfastPosPhotos.ts',
+];
+
+function buildStandaloneBreakfastGeneratedFiles(): ZipExtraFile[] {
+  const packageJson = JSON.stringify(
+    {
+      name: 'breakfast-pos-standalone',
+      private: true,
+      version: '1.0.0',
+      type: 'module',
+      scripts: {
+        dev: 'vite --port=3000 --host=0.0.0.0',
+        build: 'vite build',
+        preview: 'vite preview --port=3000 --host=0.0.0.0',
+        lint: 'tsc --noEmit',
+      },
+      dependencies: {
+        '@tailwindcss/vite': '^4.3.3',
+        '@types/qrcode': '^1.5.6',
+        '@vitejs/plugin-react': '^6.1.1',
+        'lucide-react': '^0.546.0',
+        qrcode: '^1.5.4',
+        react: '^19.0.1',
+        'react-dom': '^19.0.1',
+        vite: '^8.3.0',
+      },
+      devDependencies: {
+        '@types/node': '^22.14.0',
+        '@types/react': '^19.3.0',
+        '@types/react-dom': '^19.3.0',
+        autoprefixer: '^10.4.21',
+        tailwindcss: '^4.3.3',
+        typescript: '^7.0.2',
+      },
+    },
+    null,
+    2
+  );
+
+  const metadataJson = JSON.stringify(
+    {
+      name: '專屬早餐店 POS 智慧點餐系統（客製樣本）',
+      description:
+        '獨立版早餐店／早午餐 POS 點餐、廚房出餐 KDS、結帳日結、食材進銷存與 QR 桌牌系統，含 24 色主題與頁面修改模式，適合品牌客製與獨立部署。',
+      requestFramePermissions: [],
+    },
+    null,
+    2
+  );
+
+  const indexHtml = `<!doctype html>
+<html lang="zh-Hant" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="早餐店 POS" />
+    <meta name="theme-color" content="#020617" />
+    <title>專屬早餐店 POS 智慧點餐系統</title>
+    <meta name="description" content="獨立版早餐店／早午餐 POS 點餐、廚房出餐 KDS、結帳日結、食材進銷存與 QR 桌牌系統。" />
+    <meta property="og:title" content="專屬早餐店 POS 智慧點餐系統" />
+    <meta property="og:description" content="獨立版早餐店／早午餐 POS 點餐、廚房出餐 KDS、結帳日結、食材進銷存與 QR 桌牌系統。" />
+    <meta property="og:type" content="website" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=LXGW+WenKai+TC:wght@400;700&family=Noto+Sans+TC:wght@400;500;600;700&family=Noto+Serif+TC:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Zen+Maru+Gothic:wght@400;500;700&display=swap" rel="stylesheet" />
+  </head>
+  <body class="bg-slate-950 text-slate-100 antialiased selection:bg-emerald-500 selection:text-white">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+`;
+
+  const rolePortalUrlServiceTs = `/**
+ * Standalone Breakfast POS URL Helper (No external ERP dependencies)
+ */
+
+export const OFFICIAL_SHARED_APP_URL =
+  typeof window !== 'undefined' && window.location?.origin
+    ? window.location.origin
+    : 'https://breakfast-pos.example.com';
+
+function normalizeBaseUrlForQuery(baseUrl?: string): string {
+  if (baseUrl && baseUrl.trim()) {
+    const trimmed = baseUrl.trim().replace(/\\/+$/, '');
+    if (/\\/(?:exec|dev)$/i.test(trimmed) || /\\.html?$/i.test(trimmed)) {
+      return trimmed;
+    }
+    return \`\${trimmed}/\`;
+  }
+  if (typeof window !== 'undefined') {
+    return \`\${window.location.origin}\${window.location.pathname}\`;
+  }
+  return '/';
+}
+
+export function buildBreakfastPortalUrl(
+  baseUrl?: string,
+  options?: {
+    device?: 'mobile' | 'desktop';
+    openExternalBrowser?: boolean;
+    shop?: string;
+    table?: string;
+    tab?: string;
+  }
+): string {
+  const originAndPath = normalizeBaseUrlForQuery(baseUrl || OFFICIAL_SHARED_APP_URL);
+  const params = new URLSearchParams();
+  if (options?.tab && options.tab.trim()) {
+    params.set('tab', options.tab.trim());
+  }
+  if (options?.shop && options.shop.trim()) {
+    params.set('shop', options.shop.trim());
+  }
+  if (options?.table && options.table.trim()) {
+    params.set('table', options.table.trim());
+  }
+  if (options?.device === 'mobile') {
+    params.set('device', 'mobile');
+  }
+  if (options?.openExternalBrowser) {
+    params.set('openExternalBrowser', '1');
+  }
+  const qs = params.toString();
+  return qs ? \`\${originAndPath}?\${qs}\` : originAndPath;
+}
+`;
+
+  const standaloneAppTsx = `import React, { useEffect, useMemo, useState } from 'react';
+import { Laptop, Monitor, Smartphone, Tablet, Type, X } from 'lucide-react';
+import { BreakfastShopSystemView } from './components/BreakfastShopSystemView';
+import { MobileDeviceShell, MobilePhonePreset } from './components/MobileDeviceShell';
+
+type ViewportMode = 'desktop' | 'laptop' | 'tablet' | 'mobile';
+type FontPresetId = 'sans' | 'rounded' | 'serif' | 'kai' | 'mono';
+
+const FONT_OPTIONS: Array<{ id: FontPresetId; label: string; stack: string }> = [
+  {
+    id: 'sans',
+    label: '現代黑體（預設）',
+    stack: "'Plus Jakarta Sans', 'Noto Sans TC', system-ui, sans-serif",
+  },
+  {
+    id: 'rounded',
+    label: '圓潤可愛體',
+    stack: "'Zen Maru Gothic', 'Noto Sans TC', system-ui, sans-serif",
+  },
+  {
+    id: 'serif',
+    label: '優雅明體',
+    stack: "'Noto Serif TC', Georgia, serif",
+  },
+  {
+    id: 'kai',
+    label: '溫潤文楷體',
+    stack: "'LXGW WenKai TC', 'Noto Serif TC', serif",
+  },
+  {
+    id: 'mono',
+    label: '清晰等寬體',
+    stack: "'JetBrains Mono', 'Noto Sans TC', monospace",
+  },
+];
+
+const PREFS_KEY = 'standalone_breakfast_pos_ui_prefs_v1';
+
+export default function App() {
+  const urlParams = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return { shop: null, table: null, tab: null, device: null as ViewportMode | null };
+    }
+    const sp = new URLSearchParams(window.location.search);
+    const dev = (sp.get('device') || '').toLowerCase();
+    return {
+      shop: sp.get('shop'),
+      table: sp.get('table'),
+      tab: sp.get('tab'),
+      device: dev === 'mobile' ? ('mobile' as ViewportMode) : null,
+    };
+  }, []);
+
+  const [viewportMode, setViewportMode] = useState<ViewportMode>(() => urlParams.device || 'desktop');
+  const [mobilePreset, setMobilePreset] = useState<MobilePhonePreset>('standard');
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [fontId, setFontId] = useState<FontPresetId>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+      return saved.fontId || 'sans';
+    } catch {
+      return 'sans';
+    }
+  });
+  const [fontScale, setFontScale] = useState<number>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+      return typeof saved.fontScale === 'number' ? saved.fontScale : 100;
+    } catch {
+      return 100;
+    }
+  });
+
+  useEffect(() => {
+    const activeFont = FONT_OPTIONS.find((f) => f.id === fontId) || FONT_OPTIONS[0];
+    document.documentElement.style.setProperty('--ais-font-family', activeFont.stack);
+    document.documentElement.style.fontSize = \`\${Math.round((16 * fontScale) / 100)}px\`;
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify({ fontId, fontScale }));
+    } catch {
+      // ignore storage errors
+    }
+  }, [fontId, fontScale]);
+
+  const settingsOverlay = settingsOpen ? (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="版面預覽與字體設定"
+      className="fixed inset-0 z-50 flex"
+    >
+      <div
+        onClick={() => setSettingsOpen(false)}
+        className="absolute inset-0 bg-black/60 backdrop-blur-[2px]"
+      />
+      <aside className="relative z-10 w-[300px] max-w-[86vw] h-full bg-slate-900 border-r border-slate-800 shadow-2xl p-4 flex flex-col gap-5 overflow-y-auto">
+        <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+          <div>
+            <div className="text-sm font-bold text-slate-100">版面預覽與字體設定</div>
+            <div className="text-[11px] text-slate-400">專屬早餐店 POS 獨立客製樣本</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(false)}
+            aria-label="關閉設定抽屜"
+            className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="space-y-2">
+          <div className="text-xs font-semibold text-slate-300">多裝置版面預覽</div>
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                { id: 'desktop', label: '桌機版', icon: Monitor },
+                { id: 'laptop', label: '手提版', icon: Laptop },
+                { id: 'tablet', label: '平板版', icon: Tablet },
+                { id: 'mobile', label: '手機版', icon: Smartphone },
+              ] as const
+            ).map((item) => {
+              const Icon = item.icon;
+              const active = viewportMode === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setViewportMode(item.id);
+                    setSettingsOpen(false);
+                  }}
+                  className={\`flex items-center gap-2 px-3 py-2.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer \${
+                    active
+                      ? 'bg-emerald-600 border-emerald-500 text-white'
+                      : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-600'
+                  }\`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <div className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+            <Type className="w-3.5 h-3.5 text-emerald-400" />
+            <span>介面字體風格</span>
+          </div>
+          <div className="space-y-1.5">
+            {FONT_OPTIONS.map((font) => (
+              <button
+                key={font.id}
+                type="button"
+                onClick={() => setFontId(font.id)}
+                className={\`w-full text-left px-3 py-2 rounded-lg border text-xs font-medium transition-colors cursor-pointer \${
+                  fontId === font.id
+                    ? 'bg-emerald-600/20 border-emerald-500 text-emerald-200'
+                    : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                }\`}
+              >
+                {font.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-slate-300">整體字體縮放</span>
+            <span className="font-mono text-emerald-300">{fontScale}%</span>
+          </div>
+          <div className="grid grid-cols-4 gap-1.5">
+            {[90, 100, 110, 120].map((scale) => (
+              <button
+                key={scale}
+                type="button"
+                onClick={() => setFontScale(scale)}
+                className={\`py-1.5 rounded-lg border text-xs font-mono font-semibold cursor-pointer \${
+                  fontScale === scale
+                    ? 'bg-emerald-600 border-emerald-500 text-white'
+                    : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
+                }\`}
+              >
+                {scale}%
+              </button>
+            ))}
+          </div>
+        </div>
+      </aside>
+    </div>
+  ) : null;
+
+  const posContent = (
+    <BreakfastShopSystemView
+      initialShopName={urlParams.shop}
+      initialTableLabel={urlParams.table}
+      initialTab={urlParams.tab}
+      onExitToMain={() => {
+        if (typeof window !== 'undefined') {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      }}
+      exitLabel="回到點餐首頁"
+      onOpenSettingsDrawer={() => setSettingsOpen((v) => !v)}
+      settingsDrawerOpen={settingsOpen}
+    />
+  );
+
+  if (viewportMode === 'mobile') {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+        <MobileDeviceShell
+          preset={mobilePreset}
+          onChangePreset={setMobilePreset}
+          onExitMobileMode={() => setViewportMode('desktop')}
+          scrollContent={posContent}
+          overlayContent={settingsOverlay}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+      <div className="flex-1 bg-slate-950 overflow-x-auto">
+        <div
+          data-viewport={viewportMode}
+          className={
+            viewportMode === 'tablet'
+              ? 'ais-viewport-frame relative w-full max-w-[768px] mx-auto my-3 rounded-2xl border-2 border-slate-700 shadow-2xl overflow-hidden h-[calc(100vh-1.5rem)] flex flex-col bg-slate-950'
+              : viewportMode === 'laptop'
+                ? 'ais-viewport-frame relative w-full max-w-[1024px] mx-auto my-2 rounded-xl border border-slate-800 shadow-2xl overflow-hidden h-[calc(100vh-1rem)] flex flex-col bg-slate-950'
+                : 'ais-viewport-frame w-full flex-1 flex flex-col bg-slate-950'
+          }
+        >
+          {viewportMode === 'tablet' || viewportMode === 'laptop' ? (
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col">
+              {posContent}
+            </div>
+          ) : (
+            posContent
+          )}
+          {settingsOverlay}
+        </div>
+      </div>
+    </div>
+  );
+}
+`;
+
+  const gitignore = `node_modules
+dist
+.DS_Store
+*.log
+.env
+.env.local
+.env.*.local
+`;
+
+  const readmeMd = `# 專屬早餐店 POS 智慧點餐系統（獨立客製樣本）
+
+本壓縮包為完全獨立的早餐店／早午餐 POS 前端專案樣本，已抽離原本總部 ERP 邏輯，可直接作為品牌客製樣本使用。
+
+## 內建完整功能
+- 桌機／手提／平板／手機四裝置統一頂部固定導覽列（左側三條線｜內/外｜點餐｜餐/明｜結/明｜掛單｜右側三條線）
+- 4:3 高畫質商品大圖彈窗＋絲滑點圖上下滾動＋單一產品專屬副產品打 ✓ 勾選控制
+- 廚房出餐 KDS（煎台／飲品分站叫號）
+- 櫃檯結帳、現金找零、多元支付與日結報表
+- 食材進銷存 BOM 自動扣庫與低庫存提醒
+- 24 色深淺主題底色與管理員「頁面修改（CRUD）」模式（預設密碼：\`8888\`）
+- 門市桌號 QR Code 掃碼立牌即時產製
+
+## 匯入 Google AI Studio「My Apps」成為全新獨立專案
+1. 解壓縮本檔案，將整個資料夾上傳至你自己的 GitHub 倉庫（可設為 Private 私人倉庫）。
+2. 開啟 Google AI Studio Build，點選 **Import from GitHub** 匯入該倉庫。
+3. 匯入完成後即會在你的 **My Apps** 清單中成為一個全新、獨立的 App 專案，可自由修改店名、菜單、串接 Firebase 雲端資料庫或獨立部署上線。
+
+## 本機開發啟動
+\`\`\`bash
+npm install
+npm run dev
+\`\`\`
+瀏覽器開啟 \`http://localhost:3000\` 即可使用。
+`;
+
+  return [
+    { relPath: 'package.json', content: packageJson },
+    { relPath: 'metadata.json', content: metadataJson },
+    { relPath: 'index.html', content: indexHtml },
+    { relPath: 'src/services/rolePortalUrlService.ts', content: rolePortalUrlServiceTs },
+    { relPath: 'src/App.tsx', content: standaloneAppTsx },
+    { relPath: '.gitignore', content: gitignore },
+    { relPath: 'README.md', content: readmeMd },
+  ];
+}
+
+export function buildStandaloneBreakfastPosZip(rootDir = process.cwd()): {
+  buffer: Buffer;
+  fileCount: number;
+} {
+  const entries: ZipEntryInput[] = [];
+  const addedPaths = new Set<string>();
+
+  for (const relPath of STANDALONE_BREAKFAST_DISK_FILES) {
+    const absPath = path.join(rootDir, relPath);
+    if (!fs.existsSync(absPath)) {
+      throw new Error(`找不到獨立樣本必要檔案：${relPath}`);
+    }
+    entries.push({
+      relPath,
+      raw: fs.readFileSync(absPath),
+      mtime: fs.statSync(absPath).mtime,
+    });
+    addedPaths.add(relPath);
+  }
+
+  // Include all breakfast dish images from src/assets/images
+  const imagesDir = path.join(rootDir, 'src/assets/images');
+  if (fs.existsSync(imagesDir)) {
+    for (const fileName of fs.readdirSync(imagesDir)) {
+      if (!fileName.startsWith('breakfast_')) continue;
+      const absPath = path.join(imagesDir, fileName);
+      if (!fs.statSync(absPath).isFile()) continue;
+      const relPath = `src/assets/images/${fileName}`;
+      if (addedPaths.has(relPath)) continue;
+      entries.push({
+        relPath,
+        raw: fs.readFileSync(absPath),
+        mtime: fs.statSync(absPath).mtime,
+      });
+      addedPaths.add(relPath);
+    }
+  }
+
+  const now = new Date();
+  const latestMasterTemplate = loadBreakfastMasterTemplate(rootDir);
+  const generatedFiles: ZipExtraFile[] = [
+    ...buildStandaloneBreakfastGeneratedFiles(),
+    {
+      relPath: 'src/data/breakfastPosMasterDefault.ts',
+      content: renderBreakfastMasterDefaultTs(latestMasterTemplate),
+    },
+  ];
+  for (const generated of generatedFiles) {
+    entries.push({
+      relPath: generated.relPath,
+      raw: Buffer.isBuffer(generated.content)
+        ? generated.content
+        : Buffer.from(generated.content, 'utf8'),
+      mtime: now,
+    });
+  }
+
+  return encodeZipEntries(entries);
+}
+

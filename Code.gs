@@ -1,7 +1,7 @@
 /**
  * ============================================================================
  * 產銷合一物流直銷單軌轉雙軌 SaaS ERP 系統 (Google Apps Script 後端 - Code.gs)
- * 版本：AI 專用修訂版 3.1 (正式上線潔淨版 · 跨裝置已開通系統即時同步 · 關機喚醒零遺失)
+ * 版本：AI 專用修訂版 3.2 (防照片遺失強化版 · 跨裝置已開通系統與相片雙重備援同步 · 關機喚醒零遺失)
  * ============================================================================
  * 
  * 核心規範依據：
@@ -2767,6 +2767,7 @@ function exportHydrationState() {
     }
   }
 
+  var crmPhotoLookup = {};
   var workspaceRecords = [];
   var sWs = ss.getSheetByName(GLOBAL_CONFIG.SHEET_MEMBER_WORKSPACE);
   if (sWs && sWs.getLastRow() >= 2) {
@@ -2776,7 +2777,15 @@ function exportHydrationState() {
       var wr = wsVals[w];
       var wMid = String(wr[0] || "").trim().toUpperCase();
       var wSys = String(wr[1] || "").trim().toUpperCase();
+      var wId = String(wr[2] || "").trim().toUpperCase();
       if (!wMid || !wSys) continue;
+      if (wMid === "_CRM_PHOTO" && wId) {
+        var splitCrmPhoto = String(wr[5] || "") + String(wr[6] || "");
+        if (splitCrmPhoto) {
+          crmPhotoLookup[wSys + ":" + wId] = splitCrmPhoto;
+        }
+        continue;
+      }
       try {
         var parsedJson = JSON.parse(String(wr[4] || "{}"));
         if (wSys === "_PACKS" && Array.isArray(parsedJson)) {
@@ -2788,6 +2797,27 @@ function exportHydrationState() {
         }
       } catch (parseErr) {}
     }
+  }
+
+  function resolveCrmHydratedPhoto_(sysKey, recId, rawPhoto) {
+    var p = String(rawPhoto || "").trim();
+    if (p && p.indexOf("REF_WS_PHOTO:") !== 0) return p;
+    var lookupKey = sysKey + ":" + recId;
+    if (crmPhotoLookup[lookupKey]) return crmPhotoLookup[lookupKey];
+    return p.indexOf("REF_WS_PHOTO:") === 0 ? "" : p;
+  }
+
+  for (var ci = 0; ci < contacts.length; ci++) {
+    contacts[ci].photoUrl = resolveCrmHydratedPhoto_("CONTACT_M", contacts[ci].id, contacts[ci].photoUrl);
+  }
+  for (var cti = 0; cti < contactTrackings.length; cti++) {
+    contactTrackings[cti].photoUrl = resolveCrmHydratedPhoto_("CONTACT_T", contactTrackings[cti].id, contactTrackings[cti].photoUrl);
+  }
+  for (var emi = 0; emi < events.length; emi++) {
+    events[emi].photoUrl = resolveCrmHydratedPhoto_("EVENT_M", events[emi].id, events[emi].photoUrl);
+  }
+  for (var eti = 0; eti < eventTrackings.length; eti++) {
+    eventTrackings[eti].photoUrl = resolveCrmHydratedPhoto_("EVENT_T", eventTrackings[eti].id, eventTrackings[eti].photoUrl);
   }
 
   var cloudVaults = [];
@@ -3336,6 +3366,12 @@ function upsertWorkspaceRecordInSheet(data) {
   var nowTw = formatTaiwanDateTime_(new Date());
 
   var photoStr = String(rec["照片連結"] || rec.photoUrl || "");
+  if (photoStr.length > 90000 && photoStr.indexOf("data:image/") === 0) {
+    var driveUrlWs = tryUploadDataUrlToDrive_(photoStr, memberMid + "_" + sysType + "_" + recId);
+    if (driveUrlWs) {
+      photoStr = driveUrlWs;
+    }
+  }
   var photoPart1 = photoStr.slice(0, 45000);
   var photoPart2 = photoStr.length > 45000 ? photoStr.slice(45000, 90000) : "";
 
@@ -3411,6 +3447,72 @@ function saveMemberPacksInSheet(data) {
   return { success: true, memberMid: memberMid, packs: packs };
 }
 
+function tryUploadDataUrlToDrive_(dataUrl, filePrefix) {
+  try {
+    var raw = String(dataUrl || "").trim();
+    if (raw.indexOf("data:image/") !== 0) return "";
+    var marker = ";base64,";
+    var sepIdx = raw.indexOf(marker);
+    if (sepIdx < 11) return "";
+    var mime = raw.slice(5, sepIdx).trim();
+    var b64 = raw.slice(sepIdx + marker.length).trim();
+    if (!mime || !b64) return "";
+    var ext = mime.indexOf("webp") >= 0 ? "webp" : (mime.indexOf("png") >= 0 ? "png" : "jpg");
+    var bytes = Utilities.base64Decode(b64);
+    var blob = Utilities.newBlob(bytes, mime, (filePrefix || "photo") + "_" + Date.now() + "." + ext);
+    var folderName = "全能五星AI雲端相簿";
+    var folders = DriveApp.getFoldersByName(folderName);
+    var folder = folders.hasNext() ? folders.next() : DriveApp.createFolder(folderName);
+    var file = folder.createFile(blob);
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    return "https://drive.google.com/thumbnail?id=" + file.getId() + "&sz=w1600";
+  } catch (driveErr) {
+    return "";
+  }
+}
+
+function storePhotoSafelyForSheet_(ss, sysType, recId, rawPhoto) {
+  var photoStr = String(rawPhoto || "").trim();
+  if (!photoStr) return "";
+  // 單格 <= 48,000 字元可直接寫入試算表，零遺失且讀取最快
+  if (photoStr.length <= 48000) return photoStr;
+  // 超過單格上限時：優先自動存到 Google Drive 雲端相簿並回傳永久高清圖檔網址
+  if (photoStr.indexOf("data:image/") === 0) {
+    var driveUrl = tryUploadDataUrlToDrive_(photoStr, sysType + "_" + recId);
+    if (driveUrl) return driveUrl;
+    // 若尚未授權 DriveApp，自動降級分段存入「會員工作區雲端同步表」雙欄 (最高 90,000 字元)，絕不清空照片！
+    try {
+      var wsSh = ensureMemberWorkspaceSheet_(ss);
+      var nowTw = formatTaiwanDateTime_(new Date());
+      var part1 = photoStr.slice(0, 45000);
+      var part2 = photoStr.slice(45000, 90000);
+      var lastRow = wsSh.getLastRow();
+      var targetRow = -1;
+      if (lastRow >= 2) {
+        var keys = wsSh.getRange(2, 1, lastRow - 1, 3).getValues();
+        for (var i = 0; i < keys.length; i++) {
+          if (
+            String(keys[i][0] || "").trim().toUpperCase() === "_CRM_PHOTO" &&
+            String(keys[i][1] || "").trim().toUpperCase() === sysType &&
+            String(keys[i][2] || "").trim().toUpperCase() === recId
+          ) {
+            targetRow = i + 2;
+            break;
+          }
+        }
+      }
+      var rowVals = ["_CRM_PHOTO", sysType, recId, nowTw, "{}", part1, part2];
+      if (targetRow >= 2) {
+        wsSh.getRange(targetRow, 1, 1, 7).setNumberFormat("@").setValues([rowVals]);
+      } else {
+        appendRowWithPlainTextCols_(wsSh, rowVals, [1, 2, 3, 4, 5, 6, 7]);
+      }
+      return "REF_WS_PHOTO:" + sysType + ":" + recId;
+    } catch (splitErr) {}
+  }
+  return photoStr.slice(0, 48000);
+}
+
 function upsertCrmRecordInSheet(data) {
   data = data || {};
   var sysType = String(data.sysType || "").trim().toUpperCase();
@@ -3429,10 +3531,7 @@ function upsertCrmRecordInSheet(data) {
 
   var id = String(rec.id).trim().toUpperCase();
   var nowTw = formatTaiwanDateTime_(rec.updatedAt ? parseTaiwanDate_(rec.updatedAt) : new Date());
-  var safePhoto = String(rec.photoUrl || "");
-  if (safePhoto.length > 48000) {
-    safePhoto = "";
-  }
+  var safePhoto = storePhotoSafelyForSheet_(ss, sysType, id, rec.photoUrl || "");
 
   var rowValues = [];
   var plainCols = [];

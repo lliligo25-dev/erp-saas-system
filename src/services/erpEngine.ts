@@ -34,6 +34,12 @@ import {
   apiSyncErpAction,
   ScopedBootstrapPayload,
 } from './confidentialApiClient';
+import {
+  ensurePendingSyncAutoFlushListeners,
+  getPendingRecordIdsForActionGroup,
+  preserveBestPhotoUrl,
+  syncTaskWithReliableOutbox,
+} from './pendingSyncQueue';
 
 export const GLOBAL_BOUNDARIES = {
   SYSTEM_NAME: '產銷合一物流直銷單軌轉雙軌 SaaS ERP 系統',
@@ -135,15 +141,85 @@ export class ERPEngine {
     this.isHydratingFromServer = true;
     try {
       const snap = bootstrap.snapshot;
+      const prevContacts = this.contacts;
+      const prevContactTrackings = this.contactTrackings;
+      const prevEvents = this.events;
+      const prevEventTrackings = this.eventTrackings;
+
       this.members = new Map(snap.members || []);
       this.monolineNodes = new Map(snap.monolineNodes || []);
       this.binaryNodes = new Map(snap.binaryNodes || []);
       this.stores = new Map(snap.stores || []);
       this.centers = new Map(snap.centers || []);
-      this.contacts = new Map(snap.contacts || []);
-      this.contactTrackings = new Map(snap.contactTrackings || []);
-      this.events = new Map(snap.events || []);
-      this.eventTrackings = new Map(snap.eventTrackings || []);
+
+      const nextContacts = new Map<string, ContactMasterRecord>(snap.contacts || []);
+      const pendingContacts = getPendingRecordIdsForActionGroup('CONTACT_M');
+      for (const [id, prevRec] of prevContacts.entries()) {
+        const remote = nextContacts.get(id);
+        if (!remote) {
+          if (pendingContacts.has(id.trim().toUpperCase())) {
+            nextContacts.set(id, prevRec);
+          }
+        } else {
+          const bestPhoto = preserveBestPhotoUrl(remote.photoUrl, prevRec.photoUrl);
+          if (bestPhoto && bestPhoto !== remote.photoUrl) {
+            nextContacts.set(id, { ...remote, photoUrl: bestPhoto });
+          }
+        }
+      }
+      this.contacts = nextContacts;
+
+      const nextContactTrackings = new Map<string, ContactTrackingRecord>(snap.contactTrackings || []);
+      const pendingCT = getPendingRecordIdsForActionGroup('CONTACT_T');
+      for (const [id, prevRec] of prevContactTrackings.entries()) {
+        const remote = nextContactTrackings.get(id);
+        if (!remote) {
+          if (pendingCT.has(id.trim().toUpperCase())) {
+            nextContactTrackings.set(id, prevRec);
+          }
+        } else {
+          const bestPhoto = preserveBestPhotoUrl(remote.photoUrl, prevRec.photoUrl);
+          if (bestPhoto && bestPhoto !== remote.photoUrl) {
+            nextContactTrackings.set(id, { ...remote, photoUrl: bestPhoto });
+          }
+        }
+      }
+      this.contactTrackings = nextContactTrackings;
+
+      const nextEvents = new Map<string, EventMasterRecord>(snap.events || []);
+      const pendingEvents = getPendingRecordIdsForActionGroup('EVENT_M');
+      for (const [id, prevRec] of prevEvents.entries()) {
+        const remote = nextEvents.get(id);
+        if (!remote) {
+          if (pendingEvents.has(id.trim().toUpperCase())) {
+            nextEvents.set(id, prevRec);
+          }
+        } else {
+          const bestPhoto = preserveBestPhotoUrl(remote.photoUrl, prevRec.photoUrl);
+          if (bestPhoto && bestPhoto !== remote.photoUrl) {
+            nextEvents.set(id, { ...remote, photoUrl: bestPhoto });
+          }
+        }
+      }
+      this.events = nextEvents;
+
+      const nextEventTrackings = new Map<string, EventTrackingRecord>(snap.eventTrackings || []);
+      const pendingET = getPendingRecordIdsForActionGroup('EVENT_T');
+      for (const [id, prevRec] of prevEventTrackings.entries()) {
+        const remote = nextEventTrackings.get(id);
+        if (!remote) {
+          if (pendingET.has(id.trim().toUpperCase())) {
+            nextEventTrackings.set(id, prevRec);
+          }
+        } else {
+          const bestPhoto = preserveBestPhotoUrl(remote.photoUrl, prevRec.photoUrl);
+          if (bestPhoto && bestPhoto !== remote.photoUrl) {
+            nextEventTrackings.set(id, { ...remote, photoUrl: bestPhoto });
+          }
+        }
+      }
+      this.eventTrackings = nextEventTrackings;
+
       this.bookingProfiles = new Map(snap.bookingProfiles || []);
       this.bookingAppointments = new Map(snap.bookingAppointments || []);
       this.settlements = Array.isArray(snap.settlements) ? [...snap.settlements] : [];
@@ -151,10 +227,22 @@ export class ERPEngine {
       if (snap.counters) {
         this.currentMonolineCounter = Math.max(63, Number(snap.counters.currentMonolineCounter ?? 63));
         this.currentBinaryCounter = Math.max(25000063, Number(snap.counters.currentBinaryCounter ?? 25000063));
-        this.currentContactCounter = Number(snap.counters.currentContactCounter ?? this.contacts.size);
-        this.currentTrackingCounter = Number(snap.counters.currentTrackingCounter ?? this.contactTrackings.size);
-        this.currentEventCounter = Number(snap.counters.currentEventCounter ?? this.events.size);
-        this.currentEventTrackingCounter = Number(snap.counters.currentEventTrackingCounter ?? this.eventTrackings.size);
+        this.currentContactCounter = Math.max(
+          this.currentContactCounter,
+          Number(snap.counters.currentContactCounter ?? this.contacts.size)
+        );
+        this.currentTrackingCounter = Math.max(
+          this.currentTrackingCounter,
+          Number(snap.counters.currentTrackingCounter ?? this.contactTrackings.size)
+        );
+        this.currentEventCounter = Math.max(
+          this.currentEventCounter,
+          Number(snap.counters.currentEventCounter ?? this.events.size)
+        );
+        this.currentEventTrackingCounter = Math.max(
+          this.currentEventTrackingCounter,
+          Number(snap.counters.currentEventTrackingCounter ?? this.eventTrackings.size)
+        );
         this.currentBookingLicenseCounter = Number(snap.counters.currentBookingLicenseCounter ?? this.bookingProfiles.size);
         this.currentAppointmentCounter = Number(snap.counters.currentAppointmentCounter ?? this.bookingAppointments.size);
       }
@@ -169,9 +257,41 @@ export class ERPEngine {
     }
   }
 
+  private lastReliableSyncPromise: Promise<{ synced: boolean }> = Promise.resolve({ synced: true });
+
+  public getLastReliableSyncPromise(): Promise<{ synced: boolean }> {
+    return this.lastReliableSyncPromise;
+  }
+
   private syncServer(action: string, payload: Record<string, any> = {}) {
     if (this.isHydratingFromServer || this.skipNestedSync) return;
     void apiSyncErpAction(action, payload);
+  }
+
+  private syncReliableCrmAction(
+    action:
+      | 'addContact'
+      | 'updateContact'
+      | 'addContactTracking'
+      | 'updateContactTracking'
+      | 'addEvent'
+      | 'updateEvent'
+      | 'addEventTracking'
+      | 'updateEventTracking',
+    recordId: string,
+    payload: Record<string, any>
+  ) {
+    if (this.isHydratingFromServer || this.skipNestedSync) return;
+    ensurePendingSyncAutoFlushListeners();
+    this.lastReliableSyncPromise = syncTaskWithReliableOutbox({
+      taskId: `ERP:${action}:${recordId}`,
+      kind: 'ERP_ACTION',
+      action,
+      recordId,
+      payload,
+      createdAt: Date.now(),
+      attempts: 0,
+    });
   }
 
   /**
@@ -1651,7 +1771,7 @@ export class ERPEngine {
 
     this.contacts.set(id, newContact);
     this.saveState();
-    this.syncServer('addContact', record as Record<string, any>);
+    this.syncReliableCrmAction('addContact', id, { ...(record as Record<string, any>), id });
     return newContact;
   }
 
@@ -1660,7 +1780,7 @@ export class ERPEngine {
     if (!existing) return null;
     Object.assign(existing, updates, { updatedAt: new Date().toISOString() });
     this.saveState();
-    this.syncServer('updateContact', { contactId: id, updates });
+    this.syncReliableCrmAction('updateContact', id, { contactId: id, updates });
     return existing;
   }
 
@@ -1702,7 +1822,7 @@ export class ERPEngine {
 
     this.contactTrackings.set(id, newTracking);
     this.saveState();
-    this.syncServer('addContactTracking', record as Record<string, any>);
+    this.syncReliableCrmAction('addContactTracking', id, { ...(record as Record<string, any>), id });
     return newTracking;
   }
 
@@ -1714,7 +1834,7 @@ export class ERPEngine {
     if (!existing) return null;
     Object.assign(existing, updates, { updatedAt: new Date().toISOString() });
     this.saveState();
-    this.syncServer('updateContactTracking', { trackingId: id, updates });
+    this.syncReliableCrmAction('updateContactTracking', id, { trackingId: id, updates });
     return existing;
   }
 
@@ -1755,7 +1875,7 @@ export class ERPEngine {
 
     this.events.set(id, newEvent);
     this.saveState();
-    this.syncServer('addEvent', record as Record<string, any>);
+    this.syncReliableCrmAction('addEvent', id, { ...(record as Record<string, any>), id });
     return newEvent;
   }
 
@@ -1764,7 +1884,7 @@ export class ERPEngine {
     if (!existing) return null;
     Object.assign(existing, updates, { updatedAt: new Date().toISOString() });
     this.saveState();
-    this.syncServer('updateEvent', { eventId: id, updates });
+    this.syncReliableCrmAction('updateEvent', id, { eventId: id, updates });
     return existing;
   }
 
@@ -1800,7 +1920,7 @@ export class ERPEngine {
 
     this.eventTrackings.set(id, newHighlight);
     this.saveState();
-    this.syncServer('addEventTracking', record as Record<string, any>);
+    this.syncReliableCrmAction('addEventTracking', id, { ...(record as Record<string, any>), id });
     return newHighlight;
   }
 
@@ -1812,7 +1932,7 @@ export class ERPEngine {
     if (!existing) return null;
     Object.assign(existing, updates, { updatedAt: new Date().toISOString() });
     this.saveState();
-    this.syncServer('updateEventTracking', { trackingId: id, updates });
+    this.syncReliableCrmAction('updateEventTracking', id, { trackingId: id, updates });
     return existing;
   }
 
