@@ -712,11 +712,11 @@ async function startServer() {
     });
   });
 
-  // 4a. HQ-Only Full Project Source ZIP Export (Includes latest ready-to-paste Code.gs; excludes secrets, node_modules, dist, runtime state)
+  // 4a. HQ-Only Full Project Source ZIP Export (Includes ONLY latest Code-v3.2.gs; excludes old archives, secrets, node_modules, dist)
   app.get('/api/hq/download-project-zip', requireHqRole, (_req, res) => {
     try {
       const { buffer, fileCount } = buildProjectSourceZip(process.cwd(), [
-        { relPath: 'Code.gs', content: GOOGLE_APPS_SCRIPT_CODE },
+        { relPath: 'Code-v3.2.gs', content: GOOGLE_APPS_SCRIPT_CODE },
       ]);
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
       res.setHeader('Pragma', 'no-cache');
@@ -732,7 +732,7 @@ async function startServer() {
     }
   });
 
-  // 4a-2. HQ-Only Direct Download of Latest Code.gs (.gs)
+  // 4a-2. HQ-Only Direct Download of Latest Code-v3.2.gs
   app.get('/api/hq/download-gas-code', requireHqRole, (_req, res) => {
     try {
       const buf = Buffer.from(GOOGLE_APPS_SCRIPT_CODE, 'utf8');
@@ -745,7 +745,7 @@ async function startServer() {
       res.setHeader('Content-Length', String(buf.length));
       res.send(buf);
     } catch (err: any) {
-      res.status(500).json({ ok: false, error: err?.message || '產生最新 Code.gs 失敗' });
+      res.status(500).json({ ok: false, error: err?.message || '產生最新 Code-v3.2.gs 失敗' });
     }
   });
 

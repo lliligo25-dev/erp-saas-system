@@ -383,7 +383,7 @@ export async function apiDownloadHqGasCode(): Promise<{
       cache: 'no-store',
     });
     if (!res.ok) {
-      let msg = '僅限總部授權人員下載最新版 Code.gs';
+      let msg = '僅限總部授權人員下載最新版 Code-v3.2.gs';
       try {
         const data = await res.json();
         if (data?.error) msg = data.error;
@@ -403,7 +403,7 @@ export async function apiDownloadHqGasCode(): Promise<{
     setTimeout(() => URL.revokeObjectURL(url), 1500);
     return { ok: true, bytes: blob.size };
   } catch {
-    return { ok: false, error: '下載最新版 Code.gs 失敗，請稍後再試' };
+    return { ok: false, error: '下載最新版 Code-v3.2.gs 失敗，請稍後再試' };
   }
 }
 

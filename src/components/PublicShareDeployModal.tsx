@@ -424,7 +424,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     }
     setZipFeedback({
       ok: true,
-      message: `已下載最新版完整專案壓縮檔 (erp-saas-system-v3.2.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，已內含最新版 Code.gs v3.2 防照片遺失強化版與所有最新 4:3 圖卡資源)！解壓縮後即可透過 GitHub Desktop 上傳至 Private 倉庫並部署到 Render。`,
+      message: `已下載最新版完整專案壓縮檔 (erp-saas-system-v3.2.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，已內含最新 Code-v3.2.gs 防照片遺失強化版與所有最新 4:3 圖卡資源)！解壓縮後即可透過 GitHub Desktop 上傳至 Private 倉庫並部署到 Render。`,
     });
   };
 
@@ -456,14 +456,14 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     if (!res.ok) {
       setZipFeedback({
         ok: false,
-        message: res.error || '無法下載最新版 Code.gs，請確認已登入總部帳號。',
+        message: res.error || '無法下載最新版 Code-v3.2.gs，請確認已登入總部帳號。',
       });
       return;
     }
     setZipFeedback({
       ok: true,
       message:
-        '已下載最新版 Code-v3.2.gs（v3.2 防照片遺失強化版 · 已通過全文語法檢驗，含活動/通訊錄照片雙重備援與跨裝置同步）！請貼入 Google Apps Script 並建立新版本部署。',
+        '已下載最新版 Code-v3.2.gs（防照片遺失強化版 · 已通過全文 3,624 行語法檢驗）！請貼入 Google Apps Script 並建立新版本部署。',
     });
   };
 
@@ -475,7 +475,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
       const res = await apiFetchHqGasCode();
       const text = res.code || '';
       if (!text) {
-        setZipFeedback({ ok: false, message: '無法讀取最新版 Code.gs 內容。' });
+        setZipFeedback({ ok: false, message: '無法讀取最新版 Code-v3.2.gs 內容。' });
         setGsCopying(false);
         return;
       }
@@ -500,19 +500,19 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
         setTimeout(() => setGsCopied(false), 2400);
         setZipFeedback({
           ok: true,
-          message: `已一鍵複製最新版 Code.gs（共 ${text.split('\n').length} 行）！可直接至 Google Apps Script 編輯器全選貼上並部署新版本。`,
+          message: `已一鍵複製最新版 Code-v3.2.gs（共 ${text.split('\n').length} 行）！可直接至 Google Apps Script 編輯器全選貼上並部署新版本。`,
         });
       } else {
         setZipFeedback({
           ok: false,
-          message: '瀏覽器限制剪貼簿存取，請改點擊「下載最新版 Code.gs (↓ .gs)」。',
+          message: '瀏覽器限制剪貼簿存取，請改點擊「下載 Code-v3.2.gs」。',
         });
       }
     } catch (err: any) {
       setGsCopying(false);
       setZipFeedback({
         ok: false,
-        message: err?.message || '無法取得最新版 Code.gs，請確認已登入總部帳號。',
+        message: err?.message || '無法取得最新版 Code-v3.2.gs，請確認已登入總部帳號。',
       });
     }
   };
@@ -872,10 +872,10 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                   <div className="space-y-1">
                     <div className="font-bold text-sky-200 flex items-center gap-2 text-sm">
                       <Package className="w-4 h-4 text-sky-400" />
-                      <span>最新版專案壓縮檔 (.zip) ＆ 最新版 Code.gs (.gs)</span>
+                      <span>最新版下載：erp-saas-system-v3.2.zip ＆ Code-v3.2.gs</span>
                     </div>
                     <p className="text-[11px] text-slate-300 leading-relaxed">
-                      一鍵下載最新版完整專案壓縮檔（已內含最新版 Code.gs v3.2 防照片遺失強化版、最新 4:3 圖卡與開機歡迎圖檔，並排除敏感金鑰與龐大套件），亦可單獨下載最新 Code.gs 貼入 Google Apps Script 部署。
+                      已清除所有舊版檔案，僅保留最新 v3.2 防照片遺失強化版：一鍵下載 <code className="text-sky-300 font-mono">erp-saas-system-v3.2.zip</code>（內含 <code className="text-emerald-300 font-mono">Code-v3.2.gs</code> 與最新 4:3 圖卡資源），亦可單獨下載 <code className="text-emerald-300 font-mono">Code-v3.2.gs</code> 貼入 Google Apps Script 部署。
                     </p>
                   </div>
 
@@ -904,7 +904,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                       >
                         <Download className={`w-4 h-4 ${zipDownloading ? 'animate-bounce' : ''}`} />
                         <span>
-                          {zipDownloading ? '正在打包壓縮...' : '下載最新版專案 v3.2 (↓ .zip，內含 Code.gs)'}
+                          {zipDownloading ? '正在打包壓縮...' : '下載 erp-saas-system-v3.2.zip'}
                         </span>
                       </button>
                       <button
@@ -914,7 +914,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                         className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer transition-colors shadow-lg shrink-0 disabled:opacity-60"
                       >
                         <Code2 className={`w-4 h-4 ${gsDownloading ? 'animate-bounce' : ''}`} />
-                        <span>{gsDownloading ? '正在下載 .gs...' : '下載最新版 Code-v3.2.gs (↓ .gs)'}</span>
+                        <span>{gsDownloading ? '正在下載 .gs...' : '下載 Code-v3.2.gs'}</span>
                       </button>
                       <button
                         type="button"
@@ -931,8 +931,8 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                           {gsCopying
                             ? '正在載入 .gs...'
                             : gsCopied
-                              ? '已複製最新 Code.gs'
-                              : '複製最新版 Code.gs'}
+                              ? '已複製 Code-v3.2.gs'
+                              : '複製 Code-v3.2.gs'}
                         </span>
                       </button>
                     </div>

@@ -55,7 +55,9 @@ function toDosTimeDate(d: Date): { time: number; date: number } {
 
 function shouldIncludeFile(relPosix: string): boolean {
   const base = path.posix.basename(relPosix);
-  if (base === '.DS_Store' || base.endsWith('.log')) return false;
+  if (base === '.DS_Store' || base.endsWith('.log') || base.endsWith('.zip') || base.endsWith('.gs')) {
+    return false;
+  }
   if (base.startsWith('.env') && base !== '.env.example') return false;
   return true;
 }
