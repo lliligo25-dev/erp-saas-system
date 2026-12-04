@@ -10,8 +10,8 @@ import type {
   BreakfastSystemApprovalStatus,
   Member,
   UserRole,
-} from '../types/erp';
-import type { BreakfastPosMasterSnapshot } from './breakfastPosEngine';
+} from '../types/erp.ts';
+import type { BreakfastPosMasterSnapshot } from './breakfastPosEngine.ts';
 
 export interface ScopedBootstrapPayload {
   role: UserRole;

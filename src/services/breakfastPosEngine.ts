@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { BREAKFAST_POS_MASTER_DEFAULT } from '../data/breakfastPosMasterDefault';
+import { BREAKFAST_POS_MASTER_DEFAULT } from '../data/breakfastPosMasterDefault.ts';
 
 export type BreakfastMenuCategory = string;
 

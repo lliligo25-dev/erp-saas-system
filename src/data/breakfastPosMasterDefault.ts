@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import type { BreakfastPosMasterSnapshot } from '../services/breakfastPosEngine';
+import type { BreakfastPosMasterSnapshot } from '../services/breakfastPosEngine.ts';
 
 /**
  * 總部發布的「早餐店 POS 開機初始值」主樣本（由總部管理員一鍵取代初始值時自動寫入）。
