@@ -242,12 +242,12 @@ export const GasCodeAndApiView: React.FC = () => {
     const res = await apiDownloadHqProjectZip();
     setZipDownloading(false);
     if (!res.ok) {
-      setZipStatusMsg({ ok: false, text: res.error || '下載 erp-saas-system-v3.2.zip 失敗' });
+      setZipStatusMsg({ ok: false, text: res.error || '下載 erp-saas-system-v3.3.zip 失敗' });
       return;
     }
     setZipStatusMsg({
       ok: true,
-      text: `已下載最新版完整專案壓縮檔 (erp-saas-system-v3.2.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，已內含最新 Code-v3.2.gs)！`,
+      text: `已下載最新版完整專案壓縮檔 (erp-saas-system-v3.3.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，已修復 Render 啟動並內含最新 Code-v3.2.gs)！`,
     });
   };
 
@@ -2290,7 +2290,7 @@ export const GasCodeAndApiView: React.FC = () => {
               >
                 <Download className={`w-3.5 h-3.5 ${zipDownloading ? 'animate-bounce' : ''}`} />
                 <span>
-                  {zipDownloading ? '正在打包壓縮...' : '下載 erp-saas-system-v3.2.zip'}
+                  {zipDownloading ? '正在打包壓縮...' : '下載 erp-saas-system-v3.3.zip'}
                 </span>
               </button>
               <button

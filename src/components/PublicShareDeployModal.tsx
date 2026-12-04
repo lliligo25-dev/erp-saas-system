@@ -424,7 +424,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     }
     setZipFeedback({
       ok: true,
-      message: `已下載最新版完整專案壓縮檔 (erp-saas-system-v3.2.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，已內含最新 Code-v3.2.gs 防照片遺失強化版與所有最新 4:3 圖卡資源)！解壓縮後即可透過 GitHub Desktop 上傳至 Private 倉庫並部署到 Render。`,
+      message: `已下載最新版完整專案壓縮檔 (erp-saas-system-v3.3.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，已修復 Render 啟動路徑並內含最新 Code-v3.2.gs)！請解壓縮覆蓋上傳至 GitHub 倉庫並重新部署 Render。`,
     });
   };
 
@@ -872,10 +872,10 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                   <div className="space-y-1">
                     <div className="font-bold text-sky-200 flex items-center gap-2 text-sm">
                       <Package className="w-4 h-4 text-sky-400" />
-                      <span>最新版下載：erp-saas-system-v3.2.zip ＆ Code-v3.2.gs</span>
+                      <span>最新版下載：erp-saas-system-v3.3.zip ＆ Code-v3.2.gs</span>
                     </div>
                     <p className="text-[11px] text-slate-300 leading-relaxed">
-                      已清除所有舊版檔案，僅保留最新 v3.2 防照片遺失強化版：一鍵下載 <code className="text-sky-300 font-mono">erp-saas-system-v3.2.zip</code>（內含 <code className="text-emerald-300 font-mono">Code-v3.2.gs</code> 與最新 4:3 圖卡資源），亦可單獨下載 <code className="text-emerald-300 font-mono">Code-v3.2.gs</code> 貼入 Google Apps Script 部署。
+                      已清除所有舊版檔案並修復 Render 啟動模組路徑：一鍵下載 <code className="text-sky-300 font-mono">erp-saas-system-v3.3.zip</code>（內含 <code className="text-emerald-300 font-mono">Code-v3.2.gs</code> 與最新 4:3 圖卡資源），亦可單獨下載 <code className="text-emerald-300 font-mono">Code-v3.2.gs</code> 貼入 Google Apps Script 部署。
                     </p>
                   </div>
 
@@ -904,7 +904,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                       >
                         <Download className={`w-4 h-4 ${zipDownloading ? 'animate-bounce' : ''}`} />
                         <span>
-                          {zipDownloading ? '正在打包壓縮...' : '下載 erp-saas-system-v3.2.zip'}
+                          {zipDownloading ? '正在打包壓縮...' : '下載 erp-saas-system-v3.3.zip'}
                         </span>
                       </button>
                       <button
