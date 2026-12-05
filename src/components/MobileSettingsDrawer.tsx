@@ -20,6 +20,7 @@ import {
   ChevronRight,
   Network,
   UtensilsCrossed,
+  Scissors,
 } from 'lucide-react';
 import type { AuthSession } from '../types/erp';
 import type { NavItem } from './Header';
@@ -55,6 +56,7 @@ interface MobileSettingsDrawerProps {
   onOpenShareModal?: () => void;
   onOpenDeployModal?: () => void;
   onOpenBreakfastSystem?: () => void;
+  onOpenHairSalonSystem?: () => void;
 }
 
 const ROLE_TITLES: Record<AuthSession['role'], string> = {
@@ -94,6 +96,7 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
   onOpenShareModal,
   onOpenDeployModal,
   onOpenBreakfastSystem,
+  onOpenHairSalonSystem,
 }) => {
   useEffect(() => {
     if (!isOpen) return;
@@ -344,7 +347,7 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
           </div>
 
           {/* Section 4: Industry System & Share/Deploy Quick Actions */}
-          {(onOpenBreakfastSystem || onOpenShareModal || onOpenDeployModal) && (
+          {(onOpenBreakfastSystem || onOpenHairSalonSystem || onOpenShareModal || onOpenDeployModal) && (
             <div className="space-y-2 pt-2 border-t border-slate-800/80">
               <div className="text-[11px] font-semibold text-slate-400 px-1">
                 專屬行業系統與工具
@@ -360,6 +363,19 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
                 >
                   <UtensilsCrossed className="w-4 h-4 shrink-0 text-amber-400" />
                   <span>{loadBreakfastPosCustomTexts().systemTitle}</span>
+                </button>
+              )}
+              {onOpenHairSalonSystem && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenHairSalonSystem();
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 bg-amber-600/15 hover:bg-amber-600/25 text-amber-100 border border-amber-500/40 transition-colors cursor-pointer"
+                >
+                  <Scissors className="w-4 h-4 shrink-0 text-amber-400" />
+                  <span>美髮沙龍 POS 智慧系統</span>
                 </button>
               )}
               {onOpenShareModal && (

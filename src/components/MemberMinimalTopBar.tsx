@@ -15,6 +15,7 @@ import {
   Save,
   LogOut,
   UtensilsCrossed,
+  Scissors,
   LayoutGrid,
   ShoppingBag,
   Activity,
@@ -121,6 +122,7 @@ export interface MemberMinimalTopBarProps {
   onOpenSettingsDrawer: () => void;
   onOpenWorkspaceDrawer?: () => void;
   onOpenBreakfastSystem?: () => void;
+  onOpenHairSalonSystem?: () => void;
   onLogout: () => void;
   activeThemeId: BreakfastPosThemeId;
   onSelectTheme: (themeId: BreakfastPosThemeId) => void;
@@ -137,6 +139,7 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
   onOpenSettingsDrawer,
   onOpenWorkspaceDrawer,
   onOpenBreakfastSystem,
+  onOpenHairSalonSystem,
   onLogout,
   activeThemeId,
   onSelectTheme,
@@ -515,6 +518,25 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
                       <div className="text-xs font-bold truncate">早餐店 POS 專屬系統</div>
                       <div className="text-[11px] text-amber-200/70 truncate">
                         獨立早餐店點餐、出餐與 30 天體驗
+                      </div>
+                    </div>
+                  </button>
+                )}
+
+                {onOpenHairSalonSystem && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLeftDrawerOpen(false);
+                      onOpenHairSalonSystem();
+                    }}
+                    className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-rose-950/50 border border-transparent hover:border-rose-500/40 text-rose-200 flex items-start gap-2.5 transition-colors cursor-pointer"
+                  >
+                    <Scissors className="w-4 h-4 mt-0.5 shrink-0 text-amber-400" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold truncate">美髮沙龍 POS 智慧系統</div>
+                      <div className="text-[11px] text-slate-400 truncate">
+                        髮長加價、設計師業績、染膏 BOM 與髮型履歷
                       </div>
                     </div>
                   </button>

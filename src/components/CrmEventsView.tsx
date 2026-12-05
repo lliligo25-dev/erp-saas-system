@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { erpEngine } from '../services/erpEngine';
 import { 
   ContactMasterRecord, 
@@ -27,8 +28,30 @@ import {
   UserCheck,
   Send,
   Camera,
-  ExternalLink
+  ExternalLink,
+  Maximize2,
+  Pencil,
+  Plus,
+  Trash2,
+  Check,
+  X
 } from 'lucide-react';
+import {
+  SeniorPhotoReceiptModal,
+  type SeniorPhotoReceiptPayload,
+} from './SeniorPhotoReceiptModal';
+import {
+  getPhotoAspectCssRatio,
+  loadPhotoAspectMode,
+  subscribePhotoAspectMode,
+  type PhotoAspectMode,
+} from '../services/photoDisplayPrefs';
+import {
+  DEFAULT_EVENT_QUICK_TAGS,
+  loadEventQuickTags,
+  saveEventQuickTags,
+  subscribeEventQuickTags,
+} from '../services/eventQuickTags';
 
 interface CrmEventsViewProps {
   eventsOnlyMode?: boolean;
@@ -54,6 +77,54 @@ export const CrmEventsView: React.FC<CrmEventsViewProps> = ({
   const [isNewTrackingModalOpen, setIsNewTrackingModalOpen] = useState(false);
   const [isNewEventModalOpen, setIsNewEventModalOpen] = useState(false);
   const [isNewHighlightModalOpen, setIsNewHighlightModalOpen] = useState(false);
+  const [isSeniorReceiptOpen, setIsSeniorReceiptOpen] = useState(false);
+  const [, setReceiptRefreshTick] = useState(0);
+  const [lightboxPhoto, setLightboxPhoto] = useState<{
+    src: string;
+    title: string;
+    subtitle?: string;
+  } | null>(null);
+  const [lightboxZoomed, setLightboxZoomed] = useState(false);
+  const [photoAspectMode, setPhotoAspectModeState] = useState<PhotoAspectMode>(() =>
+    loadPhotoAspectMode('4/3')
+  );
+  const [seniorReceiptInitialTag, setSeniorReceiptInitialTag] = useState<string | undefined>(undefined);
+  const [quickTags, setQuickTags] = useState<string[]>(() => loadEventQuickTags());
+  const [editingQuickTags, setEditingQuickTags] = useState(false);
+  const [quickTagDrafts, setQuickTagDrafts] = useState<string[]>(() => loadEventQuickTags());
+  const [newQuickTagInput, setNewQuickTagInput] = useState('');
+
+  useEffect(() => {
+    return subscribePhotoAspectMode((mode) => setPhotoAspectModeState(mode));
+  }, []);
+
+  useEffect(() => {
+    return subscribeEventQuickTags((tags) => {
+      setQuickTags(tags);
+      setQuickTagDrafts(tags);
+    });
+  }, []);
+
+  const handleOpenReceiptWithTag = (tag?: string) => {
+    setSeniorReceiptInitialTag(tag);
+    setIsSeniorReceiptOpen(true);
+  };
+
+  const handleSaveQuickTagDrafts = () => {
+    const cleaned = saveEventQuickTags(quickTagDrafts);
+    setQuickTags(cleaned);
+    setQuickTagDrafts(cleaned);
+    setEditingQuickTags(false);
+  };
+
+  const handleAddQuickTag = () => {
+    const trimmed = newQuickTagInput.trim();
+    if (!trimmed) return;
+    const cleaned = saveEventQuickTags([...quickTagDrafts, trimmed]);
+    setQuickTags(cleaned);
+    setQuickTagDrafts(cleaned);
+    setNewQuickTagInput('');
+  };
 
   // Selected contact for adding tracking
   const [selectedContactForTracking, setSelectedContactForTracking] = useState<ContactMasterRecord | null>(null);
@@ -420,23 +491,43 @@ export const CrmEventsView: React.FC<CrmEventsViewProps> = ({
             )}
 
             {activeTab === 'EVENT_M' && (
-              <button
-                onClick={() => setIsNewEventModalOpen(true)}
-                className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold rounded-lg transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap shadow-sm"
-              >
-                <PlusCircle className="w-3.5 h-3.5" />
-                <span>發布新活動</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsSeniorReceiptOpen(true)}
+                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap shadow-sm"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>拍照簽收（免打字）</span>
+                </button>
+                <button
+                  onClick={() => setIsNewEventModalOpen(true)}
+                  className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold rounded-lg transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap shadow-sm"
+                >
+                  <PlusCircle className="w-3.5 h-3.5" />
+                  <span>發布新活動</span>
+                </button>
+              </>
             )}
 
             {activeTab === 'EVENT_T' && (
-              <button
-                onClick={() => setIsNewHighlightModalOpen(true)}
-                className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold rounded-lg transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap shadow-sm"
-              >
-                <Camera className="w-3.5 h-3.5" />
-                <span>上傳活動花絮</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsSeniorReceiptOpen(true)}
+                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap shadow-sm"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>拍照簽收（免打字）</span>
+                </button>
+                <button
+                  onClick={() => setIsNewHighlightModalOpen(true)}
+                  className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold rounded-lg transition-colors flex items-center gap-1 cursor-pointer whitespace-nowrap shadow-sm"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>上傳活動花絮</span>
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -651,67 +742,120 @@ export const CrmEventsView: React.FC<CrmEventsViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div
+            className={
+              photoAspectMode === 'detail'
+                ? 'grid grid-cols-1 lg:grid-cols-2 gap-3 max-h-[68vh] overflow-y-auto pr-1'
+                : photoAspectMode === '3/4'
+                  ? 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4'
+                  : 'grid grid-cols-1 md:grid-cols-2 gap-4'
+            }
+          >
             {filteredEvents.map((e) => (
               <div
                 key={e.id}
-                className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden hover:border-amber-700/60 transition-all flex flex-col justify-between"
+                className={`bg-slate-950 border border-slate-800 rounded-xl overflow-hidden hover:border-amber-700/60 transition-all flex ${
+                  photoAspectMode === 'detail'
+                    ? 'flex-row items-center gap-3 p-3'
+                    : 'flex-col justify-between'
+                }`}
               >
-                <div>
-                  <div className="relative h-40 w-full overflow-hidden bg-slate-900 flex items-center justify-center">
+                <div className={photoAspectMode === 'detail' ? 'flex items-center gap-3 flex-1 min-w-0' : ''}>
+                  <button
+                    type="button"
+                    disabled={!e.photoUrl || Boolean(brokenImages[e.id])}
+                    onClick={() => {
+                      if (!e.photoUrl || brokenImages[e.id]) return;
+                      setLightboxZoomed(false);
+                      setLightboxPhoto({
+                        src: e.photoUrl,
+                        title: e.eventTheme,
+                        subtitle: `${e.date} · ${e.location}`,
+                      });
+                    }}
+                    aria-label={e.photoUrl ? `全螢幕檢視原圖：${e.eventTheme}` : e.eventTheme}
+                    style={
+                      photoAspectMode === 'detail'
+                        ? { width: 120, minWidth: 120, height: 90 }
+                        : { aspectRatio: getPhotoAspectCssRatio(photoAspectMode) }
+                    }
+                    className={`salon-photo-frame group relative flex items-center justify-center text-left ${
+                      photoAspectMode === 'detail' ? 'rounded-lg shrink-0' : 'w-full'
+                    } ${
+                      e.photoUrl && !brokenImages[e.id] ? 'cursor-zoom-in' : 'cursor-default'
+                    }`}
+                  >
                     {e.photoUrl && !brokenImages[e.id] ? (
-                      <img
-                        src={e.photoUrl}
-                        alt={e.eventTheme}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                        onError={() => setBrokenImages((prev) => ({ ...prev, [e.id]: true }))}
-                      />
+                      <>
+                        <img
+                          src={e.photoUrl}
+                          alt={e.eventTheme}
+                          loading="lazy"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          className="salon-photo-img w-full h-full object-cover object-center group-hover:scale-[1.04]"
+                          onError={() => setBrokenImages((prev) => ({ ...prev, [e.id]: true }))}
+                        />
+                        {photoAspectMode !== 'detail' && (
+                          <span className="absolute bottom-2.5 right-2.5 z-20 px-2.5 py-1 rounded-md bg-slate-950/75 backdrop-blur-md text-slate-100 text-[11px] font-semibold border border-white/15 inline-flex items-center gap-1">
+                            <Maximize2 className="w-3 h-3" />
+                            <span>點擊看原圖</span>
+                          </span>
+                        )}
+                      </>
                     ) : (
                       <div className="flex flex-col items-center justify-center text-slate-600 gap-1.5">
                         <Calendar className="w-8 h-8 text-amber-500/40" />
                         <span className="text-[11px] font-mono">{e.id}</span>
                       </div>
                     )}
-                    <div className="absolute top-2.5 left-2.5 flex items-center gap-2">
-                      <span className="px-2 py-0.5 rounded bg-slate-950/80 backdrop-blur-md text-amber-300 font-mono text-xs font-bold border border-amber-800/80">
-                        {e.id}
-                      </span>
-                      <span className="px-2 py-0.5 rounded bg-emerald-950/80 backdrop-blur-md text-emerald-300 text-xs font-medium border border-emerald-800/80">
-                        {e.status}
-                      </span>
-                    </div>
-                  </div>
+                    {photoAspectMode !== 'detail' && (
+                      <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-slate-950/80 backdrop-blur-md text-amber-300 font-mono text-xs font-bold border border-amber-800/80">
+                          {e.id}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-emerald-950/80 backdrop-blur-md text-emerald-300 text-xs font-medium border border-emerald-800/80">
+                          {e.status}
+                        </span>
+                      </div>
+                    )}
+                  </button>
 
-                  <div className="p-4 space-y-2.5">
-                    <h4 className="text-sm font-bold text-slate-100">{e.eventTheme}</h4>
-                    <div className="space-y-1.5 text-xs text-slate-400">
+                  <div className={photoAspectMode === 'detail' ? 'min-w-0 flex-1 space-y-1' : 'p-4 space-y-2.5'}>
+                    <h4 className="text-sm font-bold text-slate-100 truncate">{e.eventTheme}</h4>
+                    <div className="space-y-1 text-xs text-slate-400">
                       <div className="flex items-center gap-2">
                         <Calendar className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                         <span className="font-mono text-slate-200">{e.date}</span>
                       </div>
                       <div className="flex items-center gap-2">
                         <MapPin className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                        <span className="text-slate-300">{e.location}</span>
+                        <span className="text-slate-300 truncate">{e.location}</span>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <UserCheck className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
-                        <span>負責人：<strong className="text-slate-200">{e.leader}</strong></span>
-                        <span className="text-slate-600">·</span>
-                        <span>預算：<span className="font-mono text-amber-400">${Number(e.budget).toLocaleString()} 元</span></span>
-                      </div>
+                      {photoAspectMode !== 'detail' && (
+                        <div className="flex items-center gap-2">
+                          <UserCheck className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                          <span>負責人：<strong className="text-slate-200">{e.leader}</strong></span>
+                          <span className="text-slate-600">·</span>
+                          <span>預算：<span className="font-mono text-amber-400">${Number(e.budget).toLocaleString()} 元</span></span>
+                        </div>
+                      )}
                     </div>
 
-                    <div className="p-2.5 bg-slate-900 rounded-lg text-xs text-slate-300 leading-relaxed border border-slate-800/60">
-                      {e.notes || '新人 1+1 開通軟體實機操演與閉環 100 點分潤平帳。'}
-                    </div>
+                    {photoAspectMode !== 'detail' && (
+                      <div className="p-2.5 bg-slate-900 rounded-lg text-xs text-slate-300 leading-relaxed border border-slate-800/60">
+                        {e.notes || '新人 1+1 開通軟體實機操演與閉環 100 點分潤平帳。'}
+                      </div>
+                    )}
                   </div>
                 </div>
 
-                <div className="p-3 bg-slate-900/60 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
-                  <span>已報名：<strong className="font-mono text-emerald-300">{e.participantsCount || 48} 人</strong></span>
-                  <span className="text-[11px] font-mono text-slate-500">更新於 {new Date(e.updatedAt).toLocaleDateString()}</span>
-                </div>
+                {photoAspectMode !== 'detail' && (
+                  <div className="p-3 bg-slate-900/60 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400">
+                    <span>已報名：<strong className="font-mono text-emerald-300">{e.participantsCount || 48} 人</strong></span>
+                    <span className="text-[11px] font-mono text-slate-500">更新於 {new Date(e.updatedAt).toLocaleDateString()}</span>
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -736,48 +880,224 @@ export const CrmEventsView: React.FC<CrmEventsViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {/* 副檔快速拍照簽收按鈕（可修改／新增，與拍照簽收視窗即時同步） */}
+          <div className="rounded-xl border border-amber-500/35 bg-slate-950/80 p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold text-amber-300 inline-flex items-center gap-1.5">
+                <Camera className="w-3.5 h-3.5" />
+                <span>副檔快速按鈕（點擊立即開啟拍照簽收）</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  if (editingQuickTags) {
+                    handleSaveQuickTagDrafts();
+                  } else {
+                    setQuickTagDrafts([...quickTags]);
+                    setNewQuickTagInput('');
+                    setEditingQuickTags(true);
+                  }
+                }}
+                className="px-2.5 py-1 rounded-lg border border-amber-400/50 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Pencil className="w-3 h-3" />
+                <span>{editingQuickTags ? '儲存按鈕' : '修改／新增按鈕'}</span>
+              </button>
+            </div>
+
+            {!editingQuickTags ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {quickTags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => handleOpenReceiptWithTag(tag)}
+                    className="px-3.5 py-2 rounded-xl border border-amber-500/40 bg-slate-900 hover:bg-amber-500 hover:text-slate-950 text-slate-100 text-xs font-bold transition-colors cursor-pointer"
+                  >
+                    {tag}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQuickTagDrafts([...quickTags]);
+                    setNewQuickTagInput('');
+                    setEditingQuickTags(true);
+                  }}
+                  className="px-3.5 py-2 rounded-xl border border-dashed border-emerald-400/60 bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-300 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>新增按鈕</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {quickTagDrafts.map((draft, idx) => (
+                    <div key={idx} className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={draft}
+                        onChange={(e) => {
+                          const next = [...quickTagDrafts];
+                          next[idx] = e.target.value;
+                          setQuickTagDrafts(next);
+                        }}
+                        className="flex-1 h-9 px-2.5 rounded-lg border border-slate-700 bg-slate-900 text-slate-100 text-xs font-bold focus:outline-none focus:border-emerald-500"
+                      />
+                      <button
+                        type="button"
+                        disabled={quickTagDrafts.length <= 1}
+                        onClick={() => {
+                          if (quickTagDrafts.length <= 1) return;
+                          const cleaned = saveEventQuickTags(quickTagDrafts.filter((_, i) => i !== idx));
+                          setQuickTags(cleaned);
+                          setQuickTagDrafts(cleaned);
+                        }}
+                        aria-label={`刪除 ${draft}`}
+                        className="h-9 w-9 shrink-0 rounded-lg border border-rose-500/40 bg-rose-600/20 hover:bg-rose-600/35 disabled:opacity-40 text-rose-300 flex items-center justify-center cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2 pt-1 border-t border-slate-800">
+                  <input
+                    type="text"
+                    value={newQuickTagInput}
+                    onChange={(e) => setNewQuickTagInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddQuickTag();
+                      }
+                    }}
+                    placeholder="輸入新按鈕名稱..."
+                    className="flex-1 h-9 px-3 rounded-lg border border-emerald-500/60 bg-slate-900 text-slate-100 text-xs font-bold focus:outline-none focus:border-emerald-400"
+                  />
+                  <button
+                    type="button"
+                    disabled={!newQuickTagInput.trim()}
+                    onClick={handleAddQuickTag}
+                    className="h-9 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>新增</span>
+                  </button>
+                </div>
+                <div className="flex items-center justify-between pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const reset = saveEventQuickTags([...DEFAULT_EVENT_QUICK_TAGS]);
+                      setQuickTags(reset);
+                      setQuickTagDrafts(reset);
+                    }}
+                    className="text-[11px] text-slate-400 hover:text-slate-200 underline cursor-pointer"
+                  >
+                    恢復預設按鈕
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSaveQuickTagDrafts}
+                    className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>儲存全部修改</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div
+            className={
+              photoAspectMode === 'detail'
+                ? 'grid grid-cols-1 lg:grid-cols-2 gap-3 max-h-[68vh] overflow-y-auto pr-1'
+                : photoAspectMode === '3/4'
+                  ? 'grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4'
+                  : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4'
+            }
+          >
             {filteredHighlights.map((h) => (
               <div
                 key={h.id}
-                className="bg-slate-950 border border-slate-800 rounded-xl overflow-hidden hover:border-amber-700/60 transition-colors"
+                className={`bg-slate-950 border border-slate-800 rounded-xl overflow-hidden hover:border-amber-700/60 transition-colors ${
+                  photoAspectMode === 'detail' ? 'flex flex-row items-center gap-3 p-3' : ''
+                }`}
               >
-                <div className="relative h-48 w-full overflow-hidden bg-slate-900 flex items-center justify-center">
+                <button
+                  type="button"
+                  disabled={!h.photoUrl || Boolean(brokenImages[h.id])}
+                  onClick={() => {
+                    if (!h.photoUrl || brokenImages[h.id]) return;
+                    setLightboxZoomed(false);
+                    setLightboxPhoto({
+                      src: h.photoUrl,
+                      title: h.photoTitle,
+                      subtitle: `${h.eventTheme}${h.shootLocation ? ` · ${h.shootLocation}` : ''}`,
+                    });
+                  }}
+                  aria-label={h.photoUrl ? `全螢幕檢視原圖：${h.photoTitle}` : h.photoTitle}
+                  style={
+                    photoAspectMode === 'detail'
+                      ? { width: 120, minWidth: 120, height: 90 }
+                      : { aspectRatio: getPhotoAspectCssRatio(photoAspectMode) }
+                  }
+                  className={`salon-photo-frame group relative flex items-center justify-center text-left ${
+                    photoAspectMode === 'detail' ? 'rounded-lg shrink-0' : 'w-full'
+                  } ${
+                    h.photoUrl && !brokenImages[h.id] ? 'cursor-zoom-in' : 'cursor-default'
+                  }`}
+                >
                   {h.photoUrl && !brokenImages[h.id] ? (
-                    <img
-                      src={h.photoUrl}
-                      alt={h.photoTitle}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover hover:scale-105 transition-transform duration-300"
-                      onError={() => setBrokenImages((prev) => ({ ...prev, [h.id]: true }))}
-                    />
+                    <>
+                      <img
+                        src={h.photoUrl}
+                        alt={h.photoTitle}
+                        loading="lazy"
+                        decoding="async"
+                        referrerPolicy="no-referrer"
+                        className="salon-photo-img w-full h-full object-cover object-center group-hover:scale-[1.04]"
+                        onError={() => setBrokenImages((prev) => ({ ...prev, [h.id]: true }))}
+                      />
+                      {photoAspectMode !== 'detail' && (
+                        <span className="absolute bottom-2.5 right-2.5 z-20 px-2.5 py-1 rounded-md bg-slate-950/75 backdrop-blur-md text-slate-100 text-[11px] font-semibold border border-white/15 inline-flex items-center gap-1">
+                          <Maximize2 className="w-3 h-3" />
+                          <span>點擊看原圖</span>
+                        </span>
+                      )}
+                    </>
                   ) : (
                     <div className="flex flex-col items-center justify-center text-slate-600 gap-1.5">
                       <ImageIcon className="w-8 h-8 text-amber-500/40" />
                       <span className="text-[11px] font-mono">{h.id}</span>
                     </div>
                   )}
-                  <div className="absolute top-2.5 left-2.5 flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded bg-slate-950/80 backdrop-blur-md text-amber-300 font-mono text-xs font-bold border border-amber-800/80">
-                      {h.id}
-                    </span>
-                    <span className="px-2 py-0.5 rounded bg-amber-950/80 backdrop-blur-md text-amber-300 text-[10px] font-medium border border-amber-800/80">
-                      {h.status}
-                    </span>
-                  </div>
-                </div>
+                  {photoAspectMode !== 'detail' && (
+                    <div className="absolute top-2.5 left-2.5 z-20 flex items-center gap-2">
+                      <span className="px-2 py-0.5 rounded bg-slate-950/80 backdrop-blur-md text-amber-300 font-mono text-xs font-bold border border-amber-800/80">
+                        {h.id}
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-amber-950/80 backdrop-blur-md text-amber-300 text-[10px] font-medium border border-amber-800/80">
+                        {h.status}
+                      </span>
+                    </div>
+                  )}
+                </button>
 
-                <div className="p-4 space-y-2">
-                  <h4 className="text-sm font-bold text-slate-100">{h.photoTitle}</h4>
-                  <div className="text-xs text-indigo-400 font-medium">{h.eventTheme}</div>
+                <div className={photoAspectMode === 'detail' ? 'min-w-0 flex-1 space-y-1' : 'p-4 space-y-2'}>
+                  <h4 className="text-sm font-bold text-slate-100 truncate">{h.photoTitle}</h4>
+                  <div className="text-xs text-indigo-400 font-medium truncate">{h.eventTheme}</div>
                   <div className="flex items-center gap-1.5 text-xs text-slate-400">
                     <MapPin className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                    <span>{h.shootLocation}</span>
+                    <span className="truncate">{h.shootLocation}</span>
                   </div>
-                  <p className="text-xs text-slate-400 leading-relaxed pt-1">
+                  <p className={`text-xs text-slate-400 leading-relaxed pt-0.5 ${photoAspectMode === 'detail' ? 'line-clamp-2' : ''}`}>
                     {h.contentNotes}
                   </p>
-                  <div className="pt-2 text-[10px] text-slate-500 font-mono">
+                  <div className="pt-1 text-[10px] text-slate-500 font-mono">
                     更新時間: {new Date(h.updatedAt).toLocaleString()}
                   </div>
                 </div>
@@ -1225,6 +1545,86 @@ export const CrmEventsView: React.FC<CrmEventsViewProps> = ({
           </div>
         </div>
       )}
+
+      <SeniorPhotoReceiptModal
+        isOpen={isSeniorReceiptOpen}
+        onClose={() => {
+          setIsSeniorReceiptOpen(false);
+          setSeniorReceiptInitialTag(undefined);
+        }}
+        events={events}
+        defaultSignerName={scopedTitle || '活動現場貴賓'}
+        initialTag={seniorReceiptInitialTag}
+        onSubmitReceipt={(payload: SeniorPhotoReceiptPayload) => {
+          const rec = erpEngine.addEventTracking({
+            status: payload.status,
+            eventTheme: payload.eventTheme,
+            photoTitle: payload.photoTitle,
+            shootLocation: payload.shootLocation,
+            contentNotes: payload.contentNotes,
+            photoUrl: payload.photoUrl,
+          });
+          setReceiptRefreshTick((n) => n + 1);
+          setActiveTab('EVENT_T');
+          return { id: rec.id };
+        }}
+      />
+
+      {lightboxPhoto &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            onClick={() => {
+              setLightboxPhoto(null);
+              setLightboxZoomed(false);
+            }}
+            className="fixed inset-0 z-[140] bg-black/95 flex flex-col items-center justify-center p-3 sm:p-6 overflow-hidden"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setLightboxPhoto(null);
+                setLightboxZoomed(false);
+              }}
+              aria-label="關閉全螢幕原圖預覽"
+              className="absolute top-4 right-4 z-50 w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer border border-white/20"
+            >
+              <X className="w-6 h-6" />
+            </button>
+            <div className="flex-1 w-full flex items-center justify-center overflow-hidden min-h-0">
+              <img
+                src={lightboxPhoto.src}
+                alt={lightboxPhoto.title}
+                decoding="async"
+                referrerPolicy="no-referrer"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLightboxZoomed((v) => !v);
+                }}
+                className={`salon-photo-img salon-lightbox-frame max-w-full max-h-full object-contain rounded-xl transition-transform duration-300 ${
+                  lightboxZoomed ? 'scale-150 cursor-zoom-out' : 'scale-100 cursor-zoom-in'
+                }`}
+              />
+            </div>
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="mt-3 w-full max-w-2xl text-center px-3 py-2 rounded-xl bg-black/60 border border-white/15"
+            >
+              <div className="text-sm font-bold text-white truncate">
+                {lightboxPhoto.title}
+              </div>
+              {lightboxPhoto.subtitle && (
+                <div className="text-xs text-slate-300 truncate mt-0.5">
+                  {lightboxPhoto.subtitle}
+                </div>
+              )}
+              <div className="text-[11px] text-slate-400 mt-1">
+                點擊圖片可放大／還原原圖比例 · 點擊背景或右上角關閉
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

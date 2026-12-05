@@ -13,6 +13,25 @@ import {
   type AiMenuVisualCardItem,
 } from './MemberAiMenuCardGrid';
 import {
+  getPhotoAspectCssRatio,
+  getPhotoAspectLabel,
+  loadPhotoAspectMode,
+  savePhotoAspectMode,
+  subscribePhotoAspectMode,
+  type PhotoAspectMode,
+} from '../services/photoDisplayPrefs';
+import { SALON_HERO_COVER_PHOTO } from '../services/hairSalonPosPhotos';
+import {
+  SeniorPhotoReceiptModal,
+  type SeniorPhotoReceiptPayload,
+} from './SeniorPhotoReceiptModal';
+import {
+  DEFAULT_EVENT_QUICK_TAGS,
+  loadEventQuickTags,
+  saveEventQuickTags,
+  subscribeEventQuickTags,
+} from '../services/eventQuickTags';
+import {
   apiFetchMemberWorkspace,
 } from '../services/confidentialApiClient';
 import {
@@ -180,7 +199,7 @@ type ActiveSysKey =
   | 'TODO_BOARD'
   | keyof typeof SYS_CONFIG
   | (string & {});
-type AspectMode = '16/9' | '3/4' | '4/3' | '1/1' | 'detail';
+type AspectMode = PhotoAspectMode;
 type DateFilterMode = 'ALL' | 'TODAY' | 'TOMORROW' | 'DAY_AFTER' | 'WEEK';
 
 interface UnifiedCardItem {
@@ -215,6 +234,7 @@ interface MemberFiveStarWorkspaceProps {
   onNavigateToPortal?: () => void;
   onNavigateToBooking?: () => void;
   onOpenBreakfastSystem?: () => void;
+  onOpenHairSalonSystem?: () => void;
   onNodesChanged?: () => void;
   onNavigateToRegisterWithClient?: (client: {
     name: string;
@@ -490,6 +510,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
   onNavigateToPortal,
   onNavigateToBooking,
   onOpenBreakfastSystem,
+  onOpenHairSalonSystem,
   onNodesChanged,
   onNavigateToRegisterWithClient,
   unifiedTopBar,
@@ -518,6 +539,49 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
   const [crudChangePassModalOpen, setCrudChangePassModalOpen] = useState(false);
   const [crudNewPassInput, setCrudNewPassInput] = useState('');
   const [crudPaletteOpen, setCrudPaletteOpen] = useState(false);
+  const [seniorReceiptOpen, setSeniorReceiptOpen] = useState(false);
+  const [seniorReceiptInitialTag, setSeniorReceiptInitialTag] = useState<string | undefined>(undefined);
+  const [eventQuickTags, setEventQuickTags] = useState<string[]>(() => loadEventQuickTags());
+  const [editingSubEventTags, setEditingSubEventTags] = useState(false);
+  const [subTagDrafts, setSubTagDrafts] = useState<string[]>(() => loadEventQuickTags());
+  const [newSubTagInput, setNewSubTagInput] = useState('');
+
+  useEffect(() => {
+    return subscribeEventQuickTags((nextTags) => {
+      setEventQuickTags(nextTags);
+      setSubTagDrafts(nextTags);
+    });
+  }, []);
+
+  const openSeniorReceiptWithTag = (tag?: string) => {
+    setSeniorReceiptInitialTag(tag);
+    setSeniorReceiptOpen(true);
+  };
+
+  const handleSaveSubEventTags = () => {
+    const cleaned = saveEventQuickTags(subTagDrafts);
+    setEventQuickTags(cleaned);
+    setSubTagDrafts(cleaned);
+    setEditingSubEventTags(false);
+    showToast('已儲存副檔快速按鈕（同步套用到拍照簽收）');
+  };
+
+  const handleAddSubEventTag = () => {
+    const trimmed = newSubTagInput.trim();
+    if (!trimmed) return;
+    const cleaned = saveEventQuickTags([...subTagDrafts, trimmed]);
+    setEventQuickTags(cleaned);
+    setSubTagDrafts(cleaned);
+    setNewSubTagInput('');
+    showToast(`已新增按鈕「${trimmed}」`);
+  };
+
+  const handleDeleteSubEventTag = (idx: number) => {
+    if (subTagDrafts.length <= 1) return;
+    const cleaned = saveEventQuickTags(subTagDrafts.filter((_, i) => i !== idx));
+    setEventQuickTags(cleaned);
+    setSubTagDrafts(cleaned);
+  };
   const [customTexts, setCustomTexts] = useState<WorkspaceCustomTexts>(() =>
     loadWorkspaceCustomTexts(memberMid)
   );
@@ -985,7 +1049,14 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
     setFontScalePx(merged.sizePx);
     saveFontPreferences(merged);
   };
-  const [aspectMode, setAspectMode] = useState<AspectMode>('4/3');
+  const [aspectMode, setAspectModeState] = useState<AspectMode>(() => loadPhotoAspectMode('4/3'));
+  const setAspectMode = (next: AspectMode) => {
+    setAspectModeState(next);
+    savePhotoAspectMode(next);
+  };
+  useEffect(() => {
+    return subscribePhotoAspectMode((mode) => setAspectModeState(mode));
+  }, []);
   const [mobileCardCols, setMobileCardCols] = useState<1 | 2>(2);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
@@ -1000,7 +1071,15 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
 
   // Lightbox state
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  const [lightboxMeta, setLightboxMeta] = useState<{ title: string; subtitle?: string } | null>(null);
   const [lightboxZoomed, setLightboxZoomed] = useState(false);
+
+  // 活動花絮 (EVENT_M / EVENT_T) 手機版自動預設為單欄清晰大圖（保留使用者選擇的比例格式）
+  useEffect(() => {
+    if (activeSys === 'EVENT_M' || activeSys === 'EVENT_T') {
+      setMobileCardCols(1);
+    }
+  }, [activeSys]);
 
   // Right Slide-Over Drawer state (View / Edit / Create)
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -2201,7 +2280,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
   const getGridClassName = () => {
     const mobileColClass = mobileCardCols === 1 ? 'grid-cols-1' : 'grid-cols-2';
     if (aspectMode === 'detail') {
-      return 'grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-3';
+      return 'grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-3 max-h-[70vh] overflow-y-auto pr-1';
     }
     if (aspectMode === '3/4') {
       return `grid ${mobileColClass} sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 sm:gap-3.5`;
@@ -2213,8 +2292,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
   };
 
   const getThumbnailAspectStyle = (): React.CSSProperties => {
-    if (aspectMode === 'detail') return { aspectRatio: '4 / 3' };
-    return { aspectRatio: aspectMode };
+    return { aspectRatio: getPhotoAspectCssRatio(aspectMode) };
   };
 
   const renderThumbnailGraphic = (
@@ -2228,7 +2306,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
       : resolveAiModuleCoverImage(item.baseKey);
 
     return (
-      <div className="w-full h-full relative bg-slate-900 flex items-center justify-center overflow-hidden">
+      <div className="salon-photo-frame w-full h-full flex items-center justify-center">
         <img
           src={resolvedSrc}
           alt={item.title}
@@ -2242,8 +2320,8 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
           }}
           className={
             mode === 'preview'
-              ? 'w-full h-full object-cover object-center relative z-10'
-              : 'w-full h-full object-cover object-center relative z-10 transition-transform duration-200 group-hover:scale-[1.04]'
+              ? 'salon-photo-img w-full h-full object-cover object-center relative z-10'
+              : 'salon-photo-img w-full h-full object-cover object-center relative z-10 group-hover:scale-[1.04]'
           }
         />
       </div>
@@ -2564,6 +2642,22 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
       {aiQuickMenuOpen && (() => {
         const aiMenuCards: AiMenuVisualCardItem[] = [
           {
+            id: 'ai-menu-senior-photo-receipt',
+            category: '私人日常',
+            subTag: '免打字簽收',
+            title: '聚會拍照簽收（免打字）',
+            desc: '比照專業運送拍照簽收：一鍵拍照、自動壓印時間地點與手指簽名',
+            countLabel: `${sysCounts.EVENT_T || 0} 筆`,
+            actionHint: '一鍵拍照',
+            imageUrl: resolveAiModuleCoverImage('EVENT'),
+            primaryLabel: '立即拍照簽收',
+            highlight: true,
+            onPrimaryClick: () => {
+              setAiQuickMenuOpen(false);
+              setSeniorReceiptOpen(true);
+            },
+          },
+          {
             id: 'ai-menu-all',
             category: '總覽',
             subTag: '全模組明細',
@@ -2666,6 +2760,26 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                   onPrimaryClick: () => {
                     setAiQuickMenuOpen(false);
                     onOpenBreakfastSystem();
+                  },
+                } as AiMenuVisualCardItem,
+              ]
+            : []),
+          ...(onOpenHairSalonSystem
+            ? [
+                {
+                  id: 'ai-menu-hair-salon-pos',
+                  category: '餐飲與訂購',
+                  subTag: '美業沙龍',
+                  title: '美髮沙龍 POS 智慧系統',
+                  desc: '髮長加價、現場工位、設計師業績、染膏 BOM 與髮型履歷',
+                  countLabel: '全新上線',
+                  actionHint: '點擊進入',
+                  imageUrl: SALON_HERO_COVER_PHOTO,
+                  primaryLabel: '開啟',
+                  highlight: true,
+                  onPrimaryClick: () => {
+                    setAiQuickMenuOpen(false);
+                    onOpenHairSalonSystem();
                   },
                 } as AiMenuVisualCardItem,
               ]
@@ -2978,6 +3092,20 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                 >
                   <UtensilsCrossed className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">早餐店 POS</span>
+                </button>
+              )}
+
+              {onOpenHairSalonSystem && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileSidebarOpen(false);
+                    onOpenHairSalonSystem();
+                  }}
+                  className="h-9 px-2.5 rounded-lg bg-amber-950/35 hover:bg-amber-950/65 border border-amber-500/40 text-amber-200 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+                >
+                  <Scissors className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">美髮沙龍 POS</span>
                 </button>
               )}
             </div>
@@ -3618,7 +3746,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <span className="text-[10px] font-semibold text-sky-300">
-                    {aspectMode === 'detail' ? '明細滾動' : aspectMode}
+                    {getPhotoAspectLabel(aspectMode)}
                   </span>
                   {drawerSections.image ? (
                     <ChevronUp className="w-4 h-4 text-slate-400" />
@@ -3875,6 +4003,8 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
               onOpenOrderStore={() => handleSwitchSys('ORDER_STORE')}
               onOpenCloudSheet={() => setCloudModalOpen(true)}
               onOpenBreakfastSystem={onOpenBreakfastSystem}
+              onOpenHairSalonSystem={onOpenHairSalonSystem}
+              onOpenSeniorPhotoReceipt={() => setSeniorReceiptOpen(true)}
             />
           )}
 
@@ -4334,6 +4464,18 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                         </div>
                       )}
 
+                      {/* Senior Zero-Typing Courier Photo Receipt Button on EVENT_M / EVENT_T */}
+                      {(activeSys === 'EVENT_M' || activeSys === 'EVENT_T') && (
+                        <button
+                          type="button"
+                          onClick={() => openSeniorReceiptWithTag(undefined)}
+                          className="h-8 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer shadow-sm"
+                        >
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>拍照簽收（免打字）</span>
+                        </button>
+                      )}
+
                       {/* Direct Create Button inside Panel Header */}
                       {activeConf && (
                         <button
@@ -4549,6 +4691,136 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                     </div>
                   </div>
 
+                  {/* 2.5 活動花絮副檔 (EVENT_T) 專屬快速按鈕列（可修改／新增，一鍵開啟拍照簽收） */}
+                  {activeSys === 'EVENT_T' && (
+                    <div className="rounded-xl border border-amber-500/35 bg-slate-950/75 p-2.5 sm:p-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-amber-300 inline-flex items-center gap-1.5">
+                          <Camera className="w-3.5 h-3.5" />
+                          <span>副檔快速按鈕（點按鈕立即拍照簽收）</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (editingSubEventTags) {
+                              handleSaveSubEventTags();
+                            } else {
+                              setSubTagDrafts([...eventQuickTags]);
+                              setNewSubTagInput('');
+                              setEditingSubEventTags(true);
+                            }
+                          }}
+                          className="h-7 px-2.5 rounded-lg border border-amber-400/50 bg-amber-500/15 hover:bg-amber-500/25 text-amber-200 text-[11px] font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                          <span>{editingSubEventTags ? '儲存按鈕' : '修改／新增按鈕'}</span>
+                        </button>
+                      </div>
+
+                      {!editingSubEventTags ? (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {eventQuickTags.map((tag) => (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() => openSeniorReceiptWithTag(tag)}
+                              className="h-9 px-3 rounded-xl border border-amber-500/40 bg-slate-900 hover:bg-amber-500 hover:text-slate-950 text-slate-100 text-xs font-bold transition-colors whitespace-nowrap cursor-pointer"
+                            >
+                              {tag}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSubTagDrafts([...eventQuickTags]);
+                              setNewSubTagInput('');
+                              setEditingSubEventTags(true);
+                            }}
+                            className="h-9 px-3 rounded-xl border border-dashed border-emerald-400/60 bg-emerald-600/15 hover:bg-emerald-600/25 text-emerald-300 text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>新增按鈕</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="space-y-2 pt-1">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            {subTagDrafts.map((draft, idx) => (
+                              <div key={idx} className="flex items-center gap-1.5">
+                                <input
+                                  type="text"
+                                  value={draft}
+                                  onChange={(e) => {
+                                    const next = [...subTagDrafts];
+                                    next[idx] = e.target.value;
+                                    setSubTagDrafts(next);
+                                  }}
+                                  placeholder="按鈕名稱"
+                                  className="flex-1 h-9 px-2.5 rounded-lg border border-slate-600 bg-slate-900 text-slate-100 text-xs font-bold focus:outline-none focus:border-emerald-500"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={subTagDrafts.length <= 1}
+                                  onClick={() => handleDeleteSubEventTag(idx)}
+                                  aria-label={`刪除 ${draft}`}
+                                  className="h-9 w-9 shrink-0 rounded-lg border border-rose-500/40 bg-rose-600/20 hover:bg-rose-600/35 disabled:opacity-40 text-rose-300 flex items-center justify-center cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                          <div className="flex items-center gap-2 pt-1 border-t border-slate-800">
+                            <input
+                              type="text"
+                              value={newSubTagInput}
+                              onChange={(e) => setNewSubTagInput(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleAddSubEventTag();
+                                }
+                              }}
+                              placeholder="輸入要新增的副檔按鈕名稱..."
+                              className="flex-1 h-9 px-3 rounded-lg border border-emerald-500/60 bg-slate-900 text-slate-100 text-xs font-bold focus:outline-none focus:border-emerald-400"
+                            />
+                            <button
+                              type="button"
+                              disabled={!newSubTagInput.trim()}
+                              onClick={handleAddSubEventTag}
+                              className="h-9 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-45 text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>新增</span>
+                            </button>
+                          </div>
+                          <div className="flex items-center justify-between pt-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const reset = saveEventQuickTags([...DEFAULT_EVENT_QUICK_TAGS]);
+                                setEventQuickTags(reset);
+                                setSubTagDrafts(reset);
+                                showToast('已恢復預設副檔按鈕');
+                              }}
+                              className="text-[11px] text-slate-400 hover:text-slate-200 underline cursor-pointer"
+                            >
+                              恢復預設按鈕
+                            </button>
+                            <button
+                              type="button"
+                              onClick={handleSaveSubEventTags}
+                              className="h-8 px-3.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              <span>儲存全部修改</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
                   {/* 3. Dynamic Date Filter Row (when module has date fields) */}
                   {hasDateFieldInActive && (
                     <HorizontalScrollStrip
@@ -4643,6 +4915,13 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                             ? 'text-amber-300'
                             : 'text-emerald-300';
 
+                        const isEventPhotoCard =
+                          item.sysType === 'EVENT_M' || item.sysType === 'EVENT_T';
+                        const resolvedFullscreenSrc =
+                          item.photoUrl && !brokenImages[item.id]
+                            ? item.photoUrl
+                            : resolveAiModuleCoverImage(item.baseKey);
+
                         if (isDetailLayout) {
                           return (
                             <div
@@ -4660,10 +4939,21 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                                 onClick={(e) => {
                                   if (shareMode) return;
                                   e.stopPropagation();
-                                  openDrawerView(item);
+                                  if (isEventPhotoCard) {
+                                    setLightboxZoomed(false);
+                                    setLightboxMeta({
+                                      title: item.title,
+                                      subtitle: item.subtitle,
+                                    });
+                                    setLightboxSrc(resolvedFullscreenSrc);
+                                  } else {
+                                    openDrawerView(item);
+                                  }
                                 }}
                                 style={{ width: 112, minWidth: 112, height: 84 }}
-                                className="relative rounded-lg overflow-hidden bg-slate-900 cursor-pointer shrink-0"
+                                className={`relative rounded-lg overflow-hidden bg-slate-900 shrink-0 ${
+                                  isEventPhotoCard ? 'cursor-zoom-in' : 'cursor-pointer'
+                                }`}
                               >
                                 {renderThumbnailGraphic(item, true)}
                                 <div className="bf-photo-scrim absolute inset-0 z-10 pointer-events-none" />
@@ -4748,7 +5038,99 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                                 : 'border-slate-800 hover:border-emerald-500/60'
                             } ${shareMode ? 'cursor-pointer' : ''}`}
                           >
-                            {/* Top Clickable 4:3 Studio Photo + High-Contrast Scrim + Body */}
+                            {/* Top Clickable 4:3 Salon Photo (活動花絮點擊開啟全螢幕無裁切原圖；其他模組可點右上角原圖鍵或直接開啟明細) */}
+                            <div className="relative w-full shrink-0">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  if (shareMode) return;
+                                  e.stopPropagation();
+                                  if (isEventPhotoCard) {
+                                    setLightboxZoomed(false);
+                                    setLightboxMeta({
+                                      title: item.title,
+                                      subtitle: item.subtitle,
+                                    });
+                                    setLightboxSrc(resolvedFullscreenSrc);
+                                  } else {
+                                    openDrawerView(item);
+                                  }
+                                }}
+                                aria-label={isEventPhotoCard ? `全螢幕檢視原圖：${item.title}` : `開啟 ${item.title}`}
+                                className={`group text-left block w-full shrink-0 ${
+                                  isEventPhotoCard ? 'cursor-zoom-in' : 'cursor-pointer'
+                                }`}
+                              >
+                                <div
+                                  style={getThumbnailAspectStyle()}
+                                  className="relative w-full bg-slate-900 overflow-hidden shrink-0"
+                                >
+                                  {renderThumbnailGraphic(item, false, 'card')}
+
+                                  {/* Subtle Top-Left Record Code */}
+                                  <span className="absolute top-2 left-2 z-20 bg-slate-950/70 backdrop-blur-sm text-slate-100 px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold border border-white/15">
+                                    {item.id}
+                                  </span>
+
+                                  {/* Bottom High-Contrast Scrim Overlay (Dark & Light Theme Safe) */}
+                                  <div className="bf-photo-scrim absolute inset-0 z-10 pointer-events-none" />
+                                  <div className="bf-photo-overlay absolute inset-x-0 bottom-0 z-20 px-2.5 sm:px-3 pb-2 pt-6 flex items-end justify-between gap-2">
+                                    <span
+                                      className={`text-sm sm:text-base font-bold drop-shadow leading-none truncate ${statusOverlayColor}`}
+                                    >
+                                      {item.status || item.id}
+                                    </span>
+                                    <span className="text-[11px] font-semibold text-slate-100 drop-shadow whitespace-nowrap shrink-0 inline-flex items-center gap-1">
+                                      {isEventPhotoCard ? '點擊看原圖' : '點擊進入'}
+                                    </span>
+                                  </div>
+
+                                  {/* Share Mode Selection Overlay */}
+                                  {shareMode && (
+                                    <div
+                                      className={`absolute inset-0 z-30 flex items-center justify-center transition-opacity ${
+                                        isSelected
+                                          ? 'bg-emerald-500/55 opacity-100'
+                                          : 'bg-black/15 opacity-0 group-hover:opacity-100'
+                                      }`}
+                                    >
+                                      <div
+                                        className={`w-10 h-10 rounded-full flex items-center justify-center shadow-md ${
+                                          isSelected
+                                            ? 'bg-emerald-600 text-white'
+                                            : 'bg-white/85 text-slate-700'
+                                        }`}
+                                      >
+                                        <Check className="w-5 h-5" />
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              </button>
+
+                              {/* Universal 1-Tap Fullscreen Salon Original Photo Button for all modules */}
+                              {!shareMode && (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setLightboxZoomed(false);
+                                    setLightboxMeta({
+                                      title: item.title,
+                                      subtitle: item.subtitle,
+                                    });
+                                    setLightboxSrc(resolvedFullscreenSrc);
+                                  }}
+                                  title="全螢幕檢視沙龍原圖"
+                                  aria-label={`全螢幕檢視原圖：${item.title}`}
+                                  className="absolute top-2 right-2 z-25 w-8 h-8 rounded-full bg-black/55 hover:bg-black/80 text-white border border-white/20 backdrop-blur-sm flex items-center justify-center transition-colors cursor-pointer"
+                                >
+                                  <Maximize2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+
+                            {/* Card Body: Channel · Title · Key Details */}
                             <button
                               type="button"
                               onClick={(e) => {
@@ -4756,68 +5138,19 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                                 e.stopPropagation();
                                 openDrawerView(item);
                               }}
-                              className="group text-left flex-1 flex flex-col cursor-pointer w-full"
+                              className="text-left p-2.5 sm:p-3 space-y-1 flex-1 w-full cursor-pointer"
                             >
-                              <div
-                                style={getThumbnailAspectStyle()}
-                                className="relative w-full bg-slate-900 overflow-hidden shrink-0"
-                              >
-                                {renderThumbnailGraphic(item, false, 'card')}
-
-                                {/* Subtle Top-Left Record Code Pill */}
-                                <span className="absolute top-2 left-2 z-20 bg-slate-950/70 backdrop-blur-sm text-slate-100 px-2 py-0.5 rounded-md text-[10px] font-mono font-semibold border border-white/15">
-                                  {item.id}
-                                </span>
-
-                                {/* Bottom High-Contrast Scrim Overlay (Dark & Light Theme Safe) */}
-                                <div className="bf-photo-scrim absolute inset-0 z-10 pointer-events-none" />
-                                <div className="bf-photo-overlay absolute inset-x-0 bottom-0 z-20 px-2.5 sm:px-3 pb-2 pt-6 flex items-end justify-between gap-2">
-                                  <span
-                                    className={`text-sm sm:text-base font-bold drop-shadow leading-none truncate ${statusOverlayColor}`}
-                                  >
-                                    {item.status || item.id}
-                                  </span>
-                                  <span className="text-[11px] font-semibold text-slate-200 drop-shadow whitespace-nowrap shrink-0">
-                                    點擊進入
-                                  </span>
-                                </div>
-
-                                {/* Share Mode Selection Overlay */}
-                                {shareMode && (
-                                  <div
-                                    className={`absolute inset-0 z-30 flex items-center justify-center transition-opacity ${
-                                      isSelected
-                                        ? 'bg-emerald-500/55 opacity-100'
-                                        : 'bg-black/15 opacity-0 group-hover:opacity-100'
-                                    }`}
-                                  >
-                                    <div
-                                      className={`w-10 h-10 rounded-full flex items-center justify-center shadow-md ${
-                                        isSelected
-                                          ? 'bg-emerald-600 text-white'
-                                          : 'bg-white/85 text-slate-700'
-                                      }`}
-                                    >
-                                      <Check className="w-5 h-5" />
-                                    </div>
-                                  </div>
-                                )}
+                              <div className="text-[11px] text-slate-400 truncate">
+                                {item.channel}
                               </div>
-
-                              {/* Card Body: Channel · Title · Key Details */}
-                              <div className="p-2.5 sm:p-3 space-y-1 flex-1 w-full">
-                                <div className="text-[11px] text-slate-400 truncate">
-                                  {item.channel}
-                                </div>
-                                <div
-                                  className="font-bold text-slate-100 leading-snug line-clamp-2"
-                                  style={{ fontSize: `${0.92 * fontScaleRatio}rem` }}
-                                >
-                                  {item.title}
-                                </div>
-                                <div className="text-[11px] text-slate-400 truncate">
-                                  {item.subtitle}
-                                </div>
+                              <div
+                                className="font-bold text-slate-100 leading-snug line-clamp-2"
+                                style={{ fontSize: `${0.92 * fontScaleRatio}rem` }}
+                              >
+                                {item.title}
+                              </div>
+                              <div className="text-[11px] text-slate-400 truncate">
+                                {item.subtitle}
                               </div>
                             </button>
 
@@ -4965,20 +5298,29 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
               {/* VIEW MODE */}
               {drawerMode === 'view' && drawerItem && (
                 <div className="space-y-4">
-                  {/* 4:3 Visual Photo Card Hero with High-Contrast Scrim Overlay */}
+                  {/* 4:3 Salon Editorial Photo Hero with High-Contrast Scrim Overlay */}
                   <div
-                    className="relative rounded-xl overflow-hidden border border-slate-800 bg-slate-950 cursor-pointer"
+                    className="salon-photo-frame group relative rounded-xl overflow-hidden border border-slate-800 bg-slate-950 cursor-zoom-in"
                     style={{ aspectRatio: '4 / 3' }}
                     onClick={() => {
-                      if (drawerItem.photoUrl && !brokenImages[drawerItem.id]) {
-                        setLightboxZoomed(false);
-                        setLightboxSrc(drawerItem.photoUrl);
-                      }
+                      const fullSrc =
+                        drawerItem.photoUrl && !brokenImages[drawerItem.id]
+                          ? drawerItem.photoUrl
+                          : resolveAiModuleCoverImage(drawerItem.baseKey);
+                      setLightboxZoomed(false);
+                      setLightboxMeta({
+                        title: drawerItem.title,
+                        subtitle: drawerItem.subtitle,
+                      });
+                      setLightboxSrc(fullSrc);
                     }}
                   >
                     {renderThumbnailGraphic(drawerItem, false, 'preview')}
                     <span className="absolute top-2.5 left-2.5 z-20 bg-slate-950/75 backdrop-blur-sm text-slate-100 px-2.5 py-0.5 rounded-md text-[11px] font-mono font-semibold border border-white/15">
                       {drawerItem.id}
+                    </span>
+                    <span className="absolute top-2.5 right-2.5 z-20 w-8 h-8 rounded-full bg-black/55 text-white border border-white/20 backdrop-blur-sm flex items-center justify-center">
+                      <Maximize2 className="w-3.5 h-3.5" />
                     </span>
                     <div className="bf-photo-scrim absolute inset-0 z-10 pointer-events-none" />
                     <div className="bf-photo-overlay absolute inset-x-0 bottom-0 z-20 px-3 pb-2.5 pt-8 flex items-end justify-between gap-2">
@@ -4986,7 +5328,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                         {drawerItem.status || drawerItem.id}
                       </span>
                       <span className="text-[11px] font-semibold text-slate-200 drop-shadow whitespace-nowrap shrink-0">
-                        {drawerItem.photoUrl && !brokenImages[drawerItem.id] ? '點擊放大圖片' : drawerItem.isMaster ? '主檔明細' : '副檔明細'}
+                        點擊看全螢幕原圖
                       </span>
                     </div>
                   </div>
@@ -5090,14 +5432,14 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
               {(drawerMode === 'edit' || drawerMode === 'create') && (
                 <div className="flex-1 flex flex-col space-y-3">
                   {formPhotoUrl && (
-                    <div className="rounded-xl overflow-hidden border border-slate-800 shadow-sm bg-slate-950">
+                    <div className="salon-photo-frame rounded-xl overflow-hidden border border-slate-800 shadow-sm bg-slate-950">
                       <img
                         src={upgradeHdPhotoUrl(formPhotoUrl, 1200)}
                         alt="預覽圖片"
                         decoding="async"
                         referrerPolicy="no-referrer"
-                        className="w-full object-cover object-center"
-                        style={{ aspectRatio: '4 / 3' }}
+                        className="salon-photo-img w-full object-cover object-center"
+                        style={{ aspectRatio: getPhotoAspectCssRatio(aspectMode) }}
                       />
                     </div>
                   )}
@@ -5128,6 +5470,41 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                           );
                         })}
                       </select>
+                    </div>
+                  )}
+
+                  {/* Quick Tag Buttons inside EVENT_T Create/Edit Drawer (1-tap fill 照片標題) */}
+                  {formTargetSys === 'EVENT_T' && (
+                    <div className="rounded-xl border border-amber-500/35 bg-slate-950/80 p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-amber-300">
+                          副檔快捷狀態按鈕（點一下自動帶入照片標題）
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {eventQuickTags.map((tag) => {
+                          const isCurrent = String(formValues['照片標題'] || '').includes(tag);
+                          return (
+                            <button
+                              key={tag}
+                              type="button"
+                              onClick={() =>
+                                setFormValues((prev) => ({
+                                  ...prev,
+                                  照片標題: tag,
+                                }))
+                              }
+                              className={`h-8 px-2.5 rounded-lg text-xs font-bold border transition-colors cursor-pointer ${
+                                isCurrent
+                                  ? 'bg-amber-500 text-slate-950 border-amber-400'
+                                  : 'bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-700'
+                              }`}
+                            >
+                              {tag}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
 
@@ -6090,35 +6467,63 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
           document.body
         )}
 
-      {/* ================= FULLSCREEN LIGHTBOX ================= */}
+      {/* ================= FULLSCREEN LIGHTBOX (完整原圖無裁切) ================= */}
       {lightboxSrc &&
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            onClick={() => setLightboxSrc(null)}
-            className="fixed inset-0 z-[140] bg-black/92 flex items-center justify-center p-4 overflow-hidden"
+            onClick={() => {
+              setLightboxSrc(null);
+              setLightboxMeta(null);
+              setLightboxZoomed(false);
+            }}
+            className="fixed inset-0 z-[140] bg-black/95 flex flex-col items-center justify-center p-3 sm:p-6 overflow-hidden"
           >
             <button
               type="button"
-              onClick={() => setLightboxSrc(null)}
+              onClick={() => {
+                setLightboxSrc(null);
+                setLightboxMeta(null);
+                setLightboxZoomed(false);
+              }}
               aria-label="關閉全螢幕預覽"
-              className="absolute top-4 right-4 z-50 w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer"
+              className="absolute top-4 right-4 z-50 w-11 h-11 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center cursor-pointer border border-white/20"
             >
               <X className="w-6 h-6" />
             </button>
-            <img
-              src={upgradeHdPhotoUrl(lightboxSrc, 2000)}
-              alt="放大預覽"
-              decoding="async"
-              referrerPolicy="no-referrer"
-              onClick={(e) => {
-                e.stopPropagation();
-                setLightboxZoomed((v) => !v);
-              }}
-              className={`max-w-full max-h-full object-contain transition-transform duration-300 ${
-                lightboxZoomed ? 'scale-150 cursor-zoom-out' : 'scale-100 cursor-zoom-in'
-              }`}
-            />
+            <div className="flex-1 w-full flex items-center justify-center overflow-hidden min-h-0">
+              <img
+                src={upgradeHdPhotoUrl(lightboxSrc, 2000)}
+                alt={lightboxMeta?.title || '原圖全螢幕預覽'}
+                decoding="async"
+                referrerPolicy="no-referrer"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLightboxZoomed((v) => !v);
+                }}
+                className={`salon-photo-img salon-lightbox-frame max-w-full max-h-full object-contain rounded-xl transition-transform duration-300 ${
+                  lightboxZoomed ? 'scale-150 cursor-zoom-out' : 'scale-100 cursor-zoom-in'
+                }`}
+              />
+            </div>
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="mt-3 w-full max-w-2xl text-center px-3 py-2 rounded-xl bg-black/60 border border-white/15"
+            >
+              {lightboxMeta?.title && (
+                <div className="text-sm font-bold text-white truncate">
+                  {lightboxMeta.title}
+                </div>
+              )}
+              {lightboxMeta?.subtitle && (
+                <div className="text-xs text-slate-300 truncate mt-0.5">
+                  {lightboxMeta.subtitle}
+                </div>
+              )}
+              <div className="text-[11px] text-slate-400 mt-1">
+                點擊圖片可放大／還原原圖比例 · 點擊背景或右上角關閉
+              </div>
+            </div>
           </div>,
           document.body
         )}
@@ -6356,6 +6761,38 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
           </div>
         </div>
       )}
+
+      {/* ================= 專業運送級・聚會拍照簽收系統（免打字） ================= */}
+      <SeniorPhotoReceiptModal
+        isOpen={seniorReceiptOpen}
+        onClose={() => {
+          setSeniorReceiptOpen(false);
+          setSeniorReceiptInitialTag(undefined);
+        }}
+        events={erpEngine.getAllEvents()}
+        defaultSignerName={member?.name || memberMid}
+        initialTag={seniorReceiptInitialTag}
+        onSubmitReceipt={(payload: SeniorPhotoReceiptPayload) => {
+          const rec = erpEngine.addEventTracking({
+            status: payload.status,
+            eventTheme: payload.eventTheme,
+            photoTitle: payload.photoTitle,
+            shootLocation: payload.shootLocation,
+            contentNotes: payload.contentNotes,
+            photoUrl: payload.photoUrl,
+          });
+          triggerRefresh();
+          showToast(`已完成拍照簽收 (${rec.id})，正在同步雲端備份...`);
+          void erpEngine.getLastReliableSyncPromise().then((res) => {
+            if (res?.synced) {
+              showToast(`拍照簽收 (${rec.id}) 照片與簽名憑證已成功備份至雲端！`);
+            } else {
+              showToast(`拍照簽收 (${rec.id}) 已安全存於本機，連上網路將自動補傳雲端！`);
+            }
+          });
+          return { id: rec.id };
+        }}
+      />
     </div>
   );
 

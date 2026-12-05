@@ -3,9 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { LayoutGrid, Search, Square, X } from 'lucide-react';
 import { HorizontalScrollStrip } from './HorizontalScrollStrip';
+import {
+  getPhotoAspectCssRatio,
+  loadPhotoAspectMode,
+  subscribePhotoAspectMode,
+  type PhotoAspectMode,
+} from '../services/photoDisplayPrefs';
 
 import contactsCoverImg from '../assets/images/ai_menu_contacts_1796300265898.jpg';
 import eventsCoverImg from '../assets/images/ai_menu_events_1796300267442.jpg';
@@ -14,6 +20,7 @@ import groceryCoverImg from '../assets/images/ai_menu_grocery_1796300268736.jpg'
 import elderCareCoverImg from '../assets/images/ai_menu_elder_care_1796300271405.jpg';
 import businessHubCoverImg from '../assets/images/ai_menu_business_hub_1796300271209.jpg';
 import breakfastCoverImg from '../assets/images/breakfast_combo_hashbrown_1795852243942.jpg';
+import salonCoverImg from '../assets/images/salon_haircut_style_1796366601740.jpg';
 
 export interface AiMenuVisualCardItem {
   id: string;
@@ -37,6 +44,7 @@ export function resolveAiModuleCoverImage(key: string): string {
   const normalized = (key || '').trim().toUpperCase();
   if (normalized.startsWith('CONTACT')) return contactsCoverImg;
   if (normalized.startsWith('EVENT')) return eventsCoverImg;
+  if (normalized.startsWith('HAIR') || normalized.startsWith('SALON')) return salonCoverImg;
   if (normalized.startsWith('TCM') || normalized.startsWith('NAIL')) return tcmCoverImg;
   if (normalized.startsWith('GROCERY') || normalized.startsWith('FRUIT')) return groceryCoverImg;
   if (normalized.startsWith('ELDER')) return elderCareCoverImg;
@@ -68,6 +76,11 @@ export const MemberAiMenuCardGrid: React.FC<MemberAiMenuCardGridProps> = ({
   const [selectedCategory, setSelectedCategory] = useState<string>('全部');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [mobileCols, setMobileCols] = useState<1 | 2>(defaultMobileCols);
+  const [aspectMode, setAspectModeState] = useState<PhotoAspectMode>(() => loadPhotoAspectMode('4/3'));
+
+  useEffect(() => {
+    return subscribePhotoAspectMode((mode) => setAspectModeState(mode));
+  }, []);
 
   const categoryTabs = useMemo(() => {
     const base = categories && categories.length > 0
@@ -160,44 +173,46 @@ export const MemberAiMenuCardGrid: React.FC<MemberAiMenuCardGridProps> = ({
           </div>
 
           {/* Mobile 1-col / 2-col Photo Density Switch (mirrors Breakfast POS) */}
-          <div
-            className="flex sm:hidden items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5 shrink-0"
-            role="group"
-            aria-label="圖卡欄位切換"
-          >
-            <button
-              type="button"
-              onClick={() => setMobileCols(1)}
-              aria-pressed={mobileCols === 1}
-              title="單圖顯示"
-              className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
-                mobileCols === 1
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
+          {aspectMode !== 'detail' && (
+            <div
+              className="flex sm:hidden items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5 shrink-0"
+              role="group"
+              aria-label="圖卡欄位切換"
             >
-              <Square className="w-3 h-3" />
-              <span>單圖</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setMobileCols(2)}
-              aria-pressed={mobileCols === 2}
-              title="雙圖顯示"
-              className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
-                mobileCols === 2
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <LayoutGrid className="w-3 h-3" />
-              <span>雙圖</span>
-            </button>
-          </div>
+              <button
+                type="button"
+                onClick={() => setMobileCols(1)}
+                aria-pressed={mobileCols === 1}
+                title="單圖顯示"
+                className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+                  mobileCols === 1
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Square className="w-3 h-3" />
+                <span>單圖</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileCols(2)}
+                aria-pressed={mobileCols === 2}
+                title="雙圖顯示"
+                className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
+                  mobileCols === 2
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <LayoutGrid className="w-3 h-3" />
+                <span>雙圖</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Visual 4:3 Photo Card Grid (Breakfast POS Menu Card Anatomy) */}
+      {/* Visual Photo Card Grid (HD Center Crop + Luminous Salon Brightness + Scrollable Detail Mode) */}
       {filteredItems.length === 0 ? (
         <div className="py-10 px-4 text-center rounded-xl border border-dashed border-slate-800 bg-slate-950/50 space-y-2">
           <div className="text-sm font-semibold text-slate-300">{emptyMessage}</div>
@@ -214,11 +229,82 @@ export const MemberAiMenuCardGrid: React.FC<MemberAiMenuCardGridProps> = ({
             </button>
           )}
         </div>
+      ) : aspectMode === 'detail' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-2 2xl:grid-cols-3 gap-3 max-h-[68vh] overflow-y-auto pr-1">
+          {filteredItems.map((item) => (
+            <div
+              key={item.id}
+              className={`group flex flex-row items-center gap-3 rounded-xl border p-2.5 bg-slate-950/90 transition-all ${
+                item.isActive
+                  ? 'border-emerald-500 ring-1 ring-emerald-500/40'
+                  : item.highlight
+                    ? 'border-amber-500/50 hover:border-amber-400'
+                    : 'border-slate-800 hover:border-emerald-500/60'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={item.onPrimaryClick}
+                style={{ width: 112, minWidth: 112, height: 84 }}
+                className="salon-photo-frame rounded-lg shrink-0 cursor-pointer"
+              >
+                <img
+                  src={item.imageUrl}
+                  alt={item.title}
+                  loading="lazy"
+                  decoding="async"
+                  referrerPolicy="no-referrer"
+                  className="salon-photo-img w-full h-full object-cover object-center group-hover:scale-[1.04]"
+                />
+                <div className="bf-photo-scrim absolute inset-0 pointer-events-none" />
+                <div className="bf-photo-overlay absolute inset-x-0 bottom-0 px-2 pb-1 pt-3">
+                  <span
+                    className={`text-[11px] font-bold font-mono tabular-nums drop-shadow truncate block ${
+                      item.highlight ? 'text-amber-300' : 'text-emerald-300'
+                    }`}
+                  >
+                    {item.countLabel}
+                  </span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={item.onPrimaryClick}
+                className="flex-1 min-w-0 text-left space-y-0.5 cursor-pointer"
+              >
+                <div className="text-[11px] text-slate-400 truncate">
+                  {item.category} · {item.subTag}
+                </div>
+                <div className="text-xs sm:text-sm font-bold text-slate-100 leading-snug truncate">
+                  {item.title}
+                </div>
+                <div className="text-[11px] text-slate-400 truncate">{item.desc}</div>
+              </button>
+
+              <button
+                type="button"
+                onClick={item.onPrimaryClick}
+                className={`px-3 py-1.5 rounded-lg text-white text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer ${
+                  item.highlight
+                    ? 'bg-amber-600 hover:bg-amber-500'
+                    : 'bg-emerald-600 hover:bg-emerald-500'
+                }`}
+              >
+                {item.primaryLabel || '進入'}
+              </button>
+            </div>
+          ))}
+        </div>
       ) : (
         <div
           className={`grid gap-3 sm:gap-3.5 ${
             mobileCols === 1 ? 'grid-cols-1' : 'grid-cols-2'
-          } sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4`}
+          } ${
+            aspectMode === '3/4'
+              ? 'sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5'
+              : 'sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4'
+          }`}
         >
           {filteredItems.map((item) => (
             <div
@@ -231,18 +317,23 @@ export const MemberAiMenuCardGrid: React.FC<MemberAiMenuCardGridProps> = ({
                     : 'border-slate-800 hover:border-emerald-500/60'
               }`}
             >
-              {/* Top Clickable 4:3 Cover Photo + Scrim Overlay + Category & Title */}
+              {/* Top Clickable HD Center-Crop Salon Cover Photo */}
               <button
                 type="button"
                 onClick={item.onPrimaryClick}
                 className="group text-left flex-1 flex flex-col cursor-pointer"
               >
-                <div className="relative aspect-[4/3] w-full bg-slate-900 overflow-hidden">
+                <div
+                  style={{ aspectRatio: getPhotoAspectCssRatio(aspectMode) }}
+                  className="salon-photo-frame relative w-full"
+                >
                   <img
                     src={item.imageUrl}
                     alt={item.title}
                     loading="lazy"
-                    className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-[1.04]"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    className="salon-photo-img w-full h-full object-cover object-center group-hover:scale-[1.04]"
                   />
                   <div className="bf-photo-scrim absolute inset-0" />
                   <div className="bf-photo-overlay absolute inset-x-0 bottom-0 px-2.5 sm:px-3 pb-2 pt-6 flex items-end justify-between gap-2">

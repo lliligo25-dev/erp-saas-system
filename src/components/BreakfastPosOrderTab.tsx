@@ -1852,8 +1852,8 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
                         onClick={() => handleOpenDishModifiers(dish)}
                         className="group w-full items-stretch text-left flex-1 flex flex-col cursor-pointer disabled:cursor-not-allowed"
                       >
-                        {/* Full-bleed Appetizing 4:3 Product Photo with Contrast Scrim */}
-                        <div className="bf-pos-dish-photo relative w-full min-h-[156px] shrink-0 aspect-[4/3] bg-slate-900 overflow-hidden">
+                        {/* Full-bleed Appetizing 4:3 Salon Photo with Contrast Scrim */}
+                        <div className="bf-pos-dish-photo salon-photo-frame relative w-full min-h-[156px] shrink-0 aspect-[4/3]">
                           <img
                             src={photoUrl}
                             alt={dish.name}
@@ -1863,7 +1863,7 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
                                 setFallbackPhotoIds((prev) => ({ ...prev, [dish.id]: true }));
                               }
                             }}
-                            className="w-full h-full block object-cover transition-transform duration-200 ease-out group-hover:scale-[1.04]"
+                            className="salon-photo-img w-full h-full block object-cover group-hover:scale-[1.04]"
                           />
                           <div className="bf-photo-scrim absolute inset-x-0 bottom-0 h-16 pointer-events-none" />
                           <div className="bf-photo-overlay absolute inset-x-3 bottom-2 flex items-baseline justify-between gap-2">

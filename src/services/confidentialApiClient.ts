@@ -359,7 +359,7 @@ export async function apiDownloadHqProjectZip(): Promise<{
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'erp-saas-system-v3.3.zip';
+    a.download = 'erp-saas-system-v3.4.zip';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -367,6 +367,48 @@ export async function apiDownloadHqProjectZip(): Promise<{
     return { ok: true, fileCount };
   } catch {
     return { ok: false, error: '下載專案壓縮檔失敗，請稍後再試' };
+  }
+}
+
+export async function apiDownloadHqGitHubPartZip(part: 1 | 2): Promise<{
+  ok: boolean;
+  fileCount?: number;
+  filename?: string;
+  error?: string;
+}> {
+  try {
+    const res = await fetch(`/api/hq/download-github-part/${part}?t=${Date.now()}`, {
+      method: 'GET',
+      headers: buildAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      let msg = '僅限總部授權人員下載 GitHub 分批壓縮檔';
+      try {
+        const data = await res.json();
+        if (data?.error) msg = data.error;
+      } catch {
+        // ignore json parse failure
+      }
+      return { ok: false, error: msg };
+    }
+    const fileCountHeader = res.headers.get('X-Exported-File-Count');
+    const fileCount = fileCountHeader ? Number(fileCountHeader) : undefined;
+    const filename =
+      part === 1 ? 'github-part1-code-v3.4.zip' : 'github-part2-images-v3.4.zip';
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    return { ok: true, fileCount, filename };
+  } catch {
+    return { ok: false, error: '下載 GitHub 分批壓縮檔失敗，請稍後再試' };
   }
 }
 
@@ -383,7 +425,7 @@ export async function apiDownloadHqGasCode(): Promise<{
       cache: 'no-store',
     });
     if (!res.ok) {
-      let msg = '僅限總部授權人員下載最新版 Code-v3.2.gs';
+      let msg = '僅限總部授權人員下載最新版 Code-v3.4.gs';
       try {
         const data = await res.json();
         if (data?.error) msg = data.error;
@@ -396,14 +438,14 @@ export async function apiDownloadHqGasCode(): Promise<{
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'Code-v3.2.gs';
+    a.download = 'Code-v3.4.gs';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     setTimeout(() => URL.revokeObjectURL(url), 1500);
     return { ok: true, bytes: blob.size };
   } catch {
-    return { ok: false, error: '下載最新版 Code-v3.2.gs 失敗，請稍後再試' };
+    return { ok: false, error: '下載最新版 Code-v3.4.gs 失敗，請稍後再試' };
   }
 }
 

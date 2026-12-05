@@ -40,6 +40,7 @@ import {
   resolveAiModuleCoverImage,
   type AiMenuVisualCardItem,
 } from './MemberAiMenuCardGrid';
+import { SALON_HERO_COVER_PHOTO } from '../services/hairSalonPosPhotos';
 
 export type ProfessionKey =
   | 'TCM_THERAPIST'
@@ -379,6 +380,8 @@ interface MemberPersonalProHomeProps {
   onOpenOrderStore: () => void;
   onOpenCloudSheet: () => void;
   onOpenBreakfastSystem?: () => void;
+  onOpenHairSalonSystem?: () => void;
+  onOpenSeniorPhotoReceipt?: () => void;
 }
 
 export const MemberPersonalProHome: React.FC<MemberPersonalProHomeProps> = ({
@@ -400,6 +403,8 @@ export const MemberPersonalProHome: React.FC<MemberPersonalProHomeProps> = ({
   onOpenOrderStore,
   onOpenCloudSheet,
   onOpenBreakfastSystem,
+  onOpenHairSalonSystem,
+  onOpenSeniorPhotoReceipt,
 }) => {
   const [selectedProfessionKey, setSelectedProfessionKey] = useState<ProfessionKey | null>(() =>
     loadMemberProfession(memberMid, memberName)
@@ -688,7 +693,25 @@ export const MemberPersonalProHome: React.FC<MemberPersonalProHomeProps> = ({
       },
     ];
 
-    return [...moduleCards, ...serviceCards];
+    const quickReceiptCard: AiMenuVisualCardItem[] = onOpenSeniorPhotoReceipt
+      ? [
+          {
+            id: 'personal-senior-photo-receipt',
+            category: '活動花絮',
+            subTag: '長輩免打字',
+            title: '聚會拍照簽收（免打字）',
+            desc: '一鍵拍照、自動壓印時間地點與手指簽名，就像快遞簽收一樣簡單',
+            countLabel: `${sysCounts.EVENT_T || 0} 筆`,
+            actionHint: '立即拍照',
+            imageUrl: resolveAiModuleCoverImage('EVENT'),
+            primaryLabel: '一鍵拍照簽收',
+            highlight: true,
+            onPrimaryClick: onOpenSeniorPhotoReceipt,
+          },
+        ]
+      : [];
+
+    return [...quickReceiptCard, ...moduleCards, ...serviceCards];
   }, [
     personalModules,
     sysCounts,
@@ -698,6 +721,7 @@ export const MemberPersonalProHome: React.FC<MemberPersonalProHomeProps> = ({
     onOpenOrgTree,
     onOpenOrderStore,
     onOpenCloudSheet,
+    onOpenSeniorPhotoReceipt,
   ]);
 
   const proVisualCards = useMemo<AiMenuVisualCardItem[]>(() => {
@@ -749,6 +773,22 @@ export const MemberPersonalProHome: React.FC<MemberPersonalProHomeProps> = ({
           onPrimaryClick: onOpenBreakfastSystem,
         });
       }
+
+      if (onOpenHairSalonSystem) {
+        cards.push({
+          id: 'pro-hair-salon-pos',
+          category: '美業POS',
+          subTag: '美髮沙龍專屬',
+          title: '美髮沙龍 POS 智慧系統',
+          desc: '髮長加價、現場工位進度、設計師業績、染膏 BOM 與髮型履歷',
+          countLabel: '全新上線',
+          actionHint: '點擊進入',
+          imageUrl: SALON_HERO_COVER_PHOTO,
+          primaryLabel: '進入',
+          highlight: true,
+          onPrimaryClick: onOpenHairSalonSystem,
+        });
+      }
     }
 
     cards.push(
@@ -785,6 +825,7 @@ export const MemberPersonalProHome: React.FC<MemberPersonalProHomeProps> = ({
     sysCounts,
     breakfastStatusMeta.badge,
     onOpenBreakfastSystem,
+    onOpenHairSalonSystem,
     onOpenAllFeed,
     onOpenOrderStore,
   ]);
