@@ -55,10 +55,21 @@ function toDosTimeDate(d: Date): { time: number; date: number } {
 
 function shouldIncludeFile(relPosix: string): boolean {
   const base = path.posix.basename(relPosix);
-  if (base === '.DS_Store' || base.endsWith('.log') || base.endsWith('.zip') || base.endsWith('.gs')) {
+  if (
+    base === '.DS_Store' ||
+    base === 'bun.lock' ||
+    base === 'bun.lockb' ||
+    base.endsWith('.log') ||
+    base.endsWith('.zip') ||
+    base.endsWith('.gs') ||
+    base.endsWith('.keystore') ||
+    base.endsWith('.jks')
+  ) {
     return false;
   }
   if (base.startsWith('.env') && base !== '.env.example') return false;
+  if (relPosix.startsWith('public/assets/aistudio/')) return false;
+  if (relPosix === 'src/components/BinaryTreeVisualizer.tsx') return false;
   return true;
 }
 
@@ -175,6 +186,50 @@ export function buildProjectSourceZip(
   const diskFiles = collectProjectFiles(rootDir);
   const extraPaths = new Set(extraFiles.map((e) => e.relPath));
   const entries: ZipEntryInput[] = diskFiles
+    .filter((f) => !extraPaths.has(f.relPath))
+    .map((f) => ({
+      relPath: f.relPath,
+      raw: fs.readFileSync(f.absPath),
+      mtime: fs.statSync(f.absPath).mtime,
+    }));
+
+  const now = new Date();
+  for (const extra of extraFiles) {
+    entries.push({
+      relPath: extra.relPath,
+      raw: Buffer.isBuffer(extra.content) ? extra.content : Buffer.from(extra.content, 'utf8'),
+      mtime: now,
+    });
+  }
+
+  return encodeZipEntries(entries);
+}
+
+/**
+ * GitHub Web UI ("Upload files") rejects > 100 files in a single drag-and-drop.
+ * Splits the repository cleanly into two GitHub-web-safe archives:
+ * - Part 1: All source code, server, configs, and Code-v3.4.gs (< 95 files, ~2 MB)
+ * - Part 2: All image assets under src/assets/images/ (19 files)
+ */
+export function buildGitHubWebPartZip(
+  part: 1 | 2,
+  rootDir = process.cwd(),
+  extraFilesForPart1: ZipExtraFile[] = []
+): {
+  buffer: Buffer;
+  fileCount: number;
+} {
+  const diskFiles = collectProjectFiles(rootDir);
+  const isImageAsset = (relPath: string) => relPath.startsWith('src/assets/images/');
+  const selectedDiskFiles =
+    part === 1
+      ? diskFiles.filter((f) => !isImageAsset(f.relPath))
+      : diskFiles.filter((f) => isImageAsset(f.relPath));
+
+  const extraFiles = part === 1 ? extraFilesForPart1 : [];
+  const extraPaths = new Set(extraFiles.map((e) => e.relPath));
+
+  const entries: ZipEntryInput[] = selectedDiskFiles
     .filter((f) => !extraPaths.has(f.relPath))
     .map((f) => ({
       relPath: f.relPath,

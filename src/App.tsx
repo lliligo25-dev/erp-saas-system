@@ -81,6 +81,11 @@ const MemberLookupModal = lazy(() =>
 const HqDatabaseAdminView = lazy(() =>
   import('./components/HqDatabaseAdminView').then((m) => ({ default: m.HqDatabaseAdminView }))
 );
+const HairSalonShopSystemView = lazy(() =>
+  import('./components/HairSalonShopSystemView').then((m) => ({
+    default: m.HairSalonShopSystemView,
+  }))
+);
 
 const VIEWPORT_MODE_STORAGE_KEY = 'ais_viewport_mode';
 const MOBILE_PRESET_STORAGE_KEY = 'ais_mobile_phone_preset';
@@ -148,6 +153,11 @@ export default function App() {
   const [showBreakfastPortal, setShowBreakfastPortal] = useState<boolean>(
     initialPortalInfo.isBreakfastPortal
   );
+  const [showHairSalonPortal, setShowHairSalonPortal] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const p = new URLSearchParams(window.location.search).get('portal');
+    return p === 'hair-salon' || p === 'salon';
+  });
 
   const [authChecked, setAuthChecked] = useState<boolean>(false);
   const [splashReady, setSplashReady] = useState<boolean>(false);
@@ -531,6 +541,31 @@ export default function App() {
     );
   }
 
+  // Standalone Independent Hair Salon POS System (?portal=hair-salon or opened from AI Menu / Drawer)
+  if (showHairSalonPortal) {
+    const salonShopParam =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search).get('shop')
+        : null;
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-slate-950 text-slate-200 flex items-center justify-center text-sm font-semibold">
+            正在載入美髮沙龍 POS 智慧系統...
+          </div>
+        }
+      >
+        <LineInAppBanner />
+        <HairSalonShopSystemView
+          initialShopName={salonShopParam}
+          onExitToMain={() => setShowHairSalonPortal(false)}
+          exitLabel={session ? '返回工作台' : '返回登入首頁'}
+          onOpenSettingsDrawer={() => setMobileDrawerOpen((v) => !v)}
+        />
+      </Suspense>
+    );
+  }
+
   // Standalone Independent Breakfast Shop System (?portal=breakfast) — completely separated from StorePortalView
   if (showBreakfastPortal) {
     const isMobilePreview = viewportMode === 'mobile';
@@ -803,6 +838,9 @@ export default function App() {
         onOpenBreakfastSystem={
           lockedPortalRole ? undefined : () => setShowBreakfastPortal(true)
         }
+        onOpenHairSalonSystem={
+          lockedPortalRole ? undefined : () => setShowHairSalonPortal(true)
+        }
       />
     );
 
@@ -1033,6 +1071,7 @@ export default function App() {
       setMemberWorkspaceDrawerTick((n) => n + 1);
     },
     onOpenBreakfastSystem: () => setShowBreakfastPortal(true),
+    onOpenHairSalonSystem: () => setShowHairSalonPortal(true),
     onLogout: handleLogout,
     activeThemeId: memberBgTheme,
     onSelectTheme: handleSelectMemberBgTheme,
@@ -1061,6 +1100,7 @@ export default function App() {
           onNavigateToPortal={() => setCurrentTab('member_portal')}
           onNavigateToBooking={() => setCurrentTab('booking_system')}
           onOpenBreakfastSystem={() => setShowBreakfastPortal(true)}
+          onOpenHairSalonSystem={() => setShowHairSalonPortal(true)}
           onNavigateToRegisterWithClient={(client) => {
             setPrefillRegClient(client);
             setCurrentTab('registration');
@@ -1264,6 +1304,7 @@ export default function App() {
                 onNavigateToPortal={() => setCurrentTab('member_portal')}
                 onNavigateToBooking={() => setCurrentTab('booking_system')}
                 onOpenBreakfastSystem={() => setShowBreakfastPortal(true)}
+                onOpenHairSalonSystem={() => setShowHairSalonPortal(true)}
                 onNavigateToRegisterWithClient={(client) => {
                   setPrefillRegClient(client);
                   setCurrentTab('registration');
@@ -1413,6 +1454,11 @@ export default function App() {
           lockedPortalRole === 'STORE' || lockedPortalRole === 'CENTER'
             ? undefined
             : () => setShowBreakfastPortal(true)
+        }
+        onOpenHairSalonSystem={
+          lockedPortalRole === 'STORE' || lockedPortalRole === 'CENTER'
+            ? undefined
+            : () => setShowHairSalonPortal(true)
         }
       />
 

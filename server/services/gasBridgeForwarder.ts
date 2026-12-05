@@ -247,7 +247,7 @@ export async function fetchGasHydrationState(): Promise<{
 
   const target = `${check.normalized}${check.normalized.includes('?') ? '&' : '?'}action=exportHydrationState`;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
+  const timer = setTimeout(() => controller.abort(), 30000);
 
   try {
     const res = await fetch(target, {
