@@ -3,7 +3,12 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  loadPhotoGridCols,
+  savePhotoGridCols,
+  subscribePhotoGridCols,
+} from '../services/photoDisplayPrefs';
 import {
   Camera,
   Check,
@@ -117,7 +122,16 @@ export const HairSalonPosServiceTab: React.FC<HairSalonPosServiceTabProps> = ({
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<'全部' | SalonServiceCategory>('全部');
   const [searchQuery, setSearchQuery] = useState('');
-  const [mobileGridCols, setMobileGridCols] = useState<1 | 2>(2);
+  const [mobileGridCols, setMobileGridCols] = useState<1 | 2>(() =>
+    loadPhotoGridCols('hair_salon_pos', 2)
+  );
+  useEffect(() => {
+    return subscribePhotoGridCols((cols) => setMobileGridCols(cols), 'hair_salon_pos');
+  }, []);
+  const handleSelectMobileGridCols = (cols: 1 | 2) => {
+    setMobileGridCols(cols);
+    savePhotoGridCols(cols, 'hair_salon_pos');
+  };
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
 
   // Configure modal when clicking a service card
@@ -596,7 +610,7 @@ export const HairSalonPosServiceTab: React.FC<HairSalonPosServiceTabProps> = ({
             <div className={`flex items-center rounded-xl border p-0.5 sm:hidden ${surfaceSubtle}`}>
               <button
                 type="button"
-                onClick={() => setMobileGridCols(1)}
+                onClick={() => handleSelectMobileGridCols(1)}
                 className={`rounded-lg p-1.5 ${
                   mobileGridCols === 1 ? 'bg-amber-600 text-white' : mutedText
                 }`}
@@ -606,7 +620,7 @@ export const HairSalonPosServiceTab: React.FC<HairSalonPosServiceTabProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setMobileGridCols(2)}
+                onClick={() => handleSelectMobileGridCols(2)}
                 className={`rounded-lg p-1.5 ${
                   mobileGridCols === 2 ? 'bg-amber-600 text-white' : mutedText
                 }`}

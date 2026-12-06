@@ -15,10 +15,15 @@ import {
 import {
   getPhotoAspectCssRatio,
   getPhotoAspectLabel,
+  hasSavedPhotoGridCols,
   loadPhotoAspectMode,
+  loadPhotoGridCols,
   savePhotoAspectMode,
+  savePhotoGridCols,
   subscribePhotoAspectMode,
+  subscribePhotoGridCols,
   type PhotoAspectMode,
+  type PhotoGridColsMode,
 } from '../services/photoDisplayPrefs';
 import { SALON_HERO_COVER_PHOTO } from '../services/hairSalonPosPhotos';
 import {
@@ -28,6 +33,7 @@ import {
 import { LightBoxCameraStudioView } from './LightBoxCameraStudioView';
 import { SystemLightBoxShowcaseStrip } from './lightbox/SystemLightBoxShowcaseStrip';
 import {
+  NATIVE_PUBLISHED_EVENT,
   compressLightBoxPhotoToDataUrl,
   listSystemLightBoxAttachments,
   saveSystemLightBoxAttachment,
@@ -602,7 +608,17 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
       }
     };
     window.addEventListener('erp-fivestar-focus-sys', onFocusSys);
-    return () => window.removeEventListener('erp-fivestar-focus-sys', onFocusSys);
+    const onNativePublished = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ workspaceSysKey?: string; createdTitle?: string }>).detail;
+      if (detail?.workspaceSysKey) {
+        triggerRefresh();
+      }
+    };
+    window.addEventListener(NATIVE_PUBLISHED_EVENT, onNativePublished);
+    return () => {
+      window.removeEventListener('erp-fivestar-focus-sys', onFocusSys);
+      window.removeEventListener(NATIVE_PUBLISHED_EVENT, onNativePublished);
+    };
   }, []);
 
   const openSeniorReceiptWithTag = (tag?: string) => {
@@ -1109,7 +1125,16 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
   useEffect(() => {
     return subscribePhotoAspectMode((mode) => setAspectModeState(mode));
   }, []);
-  const [mobileCardCols, setMobileCardCols] = useState<1 | 2>(2);
+  const [mobileCardCols, setMobileCardCols] = useState<PhotoGridColsMode>(() =>
+    loadPhotoGridCols('member_workspace', 2)
+  );
+  useEffect(() => {
+    return subscribePhotoGridCols((cols) => setMobileCardCols(cols), 'member_workspace');
+  }, []);
+  const handleSelectMobileCardCols = (cols: PhotoGridColsMode) => {
+    setMobileCardCols(cols);
+    savePhotoGridCols(cols, 'member_workspace');
+  };
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
   // Player preview banner state
@@ -1126,9 +1151,9 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
   const [lightboxMeta, setLightboxMeta] = useState<{ title: string; subtitle?: string } | null>(null);
   const [lightboxZoomed, setLightboxZoomed] = useState(false);
 
-  // 活動花絮 (EVENT_M / EVENT_T) 手機版自動預設為單欄清晰大圖（保留使用者選擇的比例格式）
+  // 活動花絮 (EVENT_M / EVENT_T) 僅在使用者尚未自行選擇單排／雙排時預設為單欄大圖，絕不覆寫使用者上次保存的選擇
   useEffect(() => {
-    if (activeSys === 'EVENT_M' || activeSys === 'EVENT_T') {
+    if ((activeSys === 'EVENT_M' || activeSys === 'EVENT_T') && !hasSavedPhotoGridCols('member_workspace')) {
       setMobileCardCols(1);
     }
   }, [activeSys]);
@@ -4790,7 +4815,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                         >
                           <button
                             type="button"
-                            onClick={() => setMobileCardCols(1)}
+                            onClick={() => handleSelectMobileCardCols(1)}
                             aria-pressed={mobileCardCols === 1}
                             title="單圖顯示"
                             className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
@@ -4804,7 +4829,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                           </button>
                           <button
                             type="button"
-                            onClick={() => setMobileCardCols(2)}
+                            onClick={() => handleSelectMobileCardCols(2)}
                             aria-pressed={mobileCardCols === 2}
                             title="雙圖顯示"
                             className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${

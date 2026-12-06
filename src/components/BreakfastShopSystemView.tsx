@@ -80,6 +80,7 @@ import { BreakfastPosInventoryTab } from './BreakfastPosInventoryTab';
 import { LightBoxCameraStudioView } from './LightBoxCameraStudioView';
 import { SystemLightBoxShowcaseStrip } from './lightbox/SystemLightBoxShowcaseStrip';
 import {
+  NATIVE_PUBLISHED_EVENT,
   compressLightBoxPhotoToDataUrl,
   saveSystemLightBoxAttachment,
 } from '../services/lightBoxErpRouter';
@@ -471,6 +472,26 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
       setFeedback((prev) => (prev?.text === text ? null : prev));
     }, 4500);
   };
+
+  // 即時接收「光匣 → 拍攝設定表單大綱」每拍一張自動建立的原生早餐店餐點卡
+  useEffect(() => {
+    const onNativePublished = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ targetId?: string; createdTitle?: string }>).detail;
+      if (detail?.targetId !== 'breakfast_pos') return;
+      setPosMenuItems(
+        readPosStorage<BreakfastPosMenuItem[]>(POS_STORAGE_KEYS.MENU, getInitialPosMenuItems())
+      );
+      setMasterSyncRevision((v) => v + 1);
+      if (detail.createdTitle) {
+        showFeedback(
+          true,
+          `光匣已自動新增餐點卡「${detail.createdTitle}」，有空可點擊卡片微調品名與售價！`
+        );
+      }
+    };
+    window.addEventListener(NATIVE_PUBLISHED_EVENT, onNativePublished);
+    return () => window.removeEventListener(NATIVE_PUBLISHED_EVENT, onNativePublished);
+  }, []);
 
   const selectedAnnualTier = useMemo(
     () => ANNUAL_ALL_IN_TIERS.find((t) => t.key === annualTierKey) || ANNUAL_ALL_IN_TIERS[0],

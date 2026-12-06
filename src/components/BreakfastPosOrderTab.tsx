@@ -315,16 +315,28 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
 
   const hideRightTabBar = false;
   const [mobilePhotoCols, setMobilePhotoCols] = useState<1 | 2>(() => {
-    const saved = readPosStorage<number>(
+    const saved = readPosStorage<number | string>(
       POS_STORAGE_KEYS.MOBILE_PHOTO_COLS,
       getInitialMobilePhotoCols()
     );
-    return saved === 1 ? 1 : 2;
+    return Number(saved) === 1 ? 1 : 2;
   });
+
+  useEffect(() => {
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === POS_STORAGE_KEYS.MOBILE_PHOTO_COLS && ev.newValue) {
+        const parsed = Number(ev.newValue.replace(/"/g, ''));
+        if (parsed === 1 || parsed === 2) setMobilePhotoCols(parsed);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   const handleSetMobilePhotoCols = (cols: 1 | 2) => {
     setMobilePhotoCols(cols);
     writePosStorage(POS_STORAGE_KEYS.MOBILE_PHOTO_COLS, cols);
+    writePosStorage(POS_STORAGE_KEYS.MOBILE_PHOTO_COLS_USER_SET, true);
   };
 
   // Quick Menu Self-Typing Drawer

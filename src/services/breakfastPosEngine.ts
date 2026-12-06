@@ -634,6 +634,7 @@ export const POS_STORAGE_KEYS = {
   SHOP_NAME: 'breakfast_pos_shop_name_v1',
   CUSTOM_TEXTS: 'breakfast_pos_custom_texts_v1',
   MOBILE_PHOTO_COLS: 'breakfast_pos_mobile_photo_cols_v1',
+  MOBILE_PHOTO_COLS_USER_SET: 'breakfast_pos_mobile_photo_cols_user_set_v1',
   MASTER_VERSION: 'breakfast_pos_master_version_v1',
   LOCAL_CUSTOMIZED: 'breakfast_pos_local_customized_v1',
 } as const;
@@ -1164,10 +1165,14 @@ export function applyBreakfastMasterSnapshotToStorage(
   writePosStorage(POS_STORAGE_KEYS.ING_CATEGORIES_LIST, snapshot.ingCategories);
   writePosStorage(POS_STORAGE_KEYS.SUPPLIERS_LIST, snapshot.suppliers);
   writePosStorage(POS_STORAGE_KEYS.UNITS_LIST, snapshot.units);
-  writePosStorage(POS_STORAGE_KEYS.MOBILE_PHOTO_COLS, snapshot.mobilePhotoCols === 1 ? 1 : 2);
+  const userPinnedCols = readPosStorage<boolean>(POS_STORAGE_KEYS.MOBILE_PHOTO_COLS_USER_SET, false);
+  if (!userPinnedCols || options?.clearLocalCustomized) {
+    writePosStorage(POS_STORAGE_KEYS.MOBILE_PHOTO_COLS, snapshot.mobilePhotoCols === 1 ? 1 : 2);
+  }
   writePosStorage(POS_STORAGE_KEYS.MASTER_VERSION, snapshot.version || snapshot.updatedAt || '');
   if (options?.clearLocalCustomized) {
     writePosStorage(POS_STORAGE_KEYS.LOCAL_CUSTOMIZED, false);
+    writePosStorage(POS_STORAGE_KEYS.MOBILE_PHOTO_COLS_USER_SET, false);
   }
 }
 

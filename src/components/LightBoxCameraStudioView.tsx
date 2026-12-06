@@ -85,7 +85,16 @@ import {
   LightBoxSettingsView,
   LightBoxStudioSettings,
 } from './lightbox/LightBoxSettingsView';
-import { saveSystemLightBoxAttachment } from '../services/lightBoxErpRouter';
+import {
+  LightBoxAutoPublishConfig,
+  getDefaultOutlineForTarget,
+  getSystemTargetMeta,
+  loadLightBoxAutoPublishConfig,
+  publishLightBoxMediaToNativeSystem,
+  saveLightBoxAutoPublishConfig,
+  saveSystemLightBoxAttachment,
+  subscribeLightBoxAutoPublishConfig,
+} from '../services/lightBoxErpRouter';
 
 export interface LightBoxCameraStudioViewProps {
   initialContext?: Partial<LightBoxErpContext>;
@@ -245,6 +254,24 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
   // IndexedDB Media Vault & Lightbox
   const [mediaItems, setMediaItems] = useState<LightBoxMediaItem[]>([]);
   const [lightboxItem, setLightboxItem] = useState<LightBoxMediaItem | null>(null);
+
+  // Uniform Form Outline Auto-Publish State (每拍一張自動原生排版上架)
+  const [autoPublishConfig, setAutoPublishConfig] = useState<LightBoxAutoPublishConfig>(() =>
+    loadLightBoxAutoPublishConfig()
+  );
+  const autoPublishConfigRef = useRef<LightBoxAutoPublishConfig>(autoPublishConfig);
+  useEffect(() => {
+    autoPublishConfigRef.current = autoPublishConfig;
+  }, [autoPublishConfig]);
+  useEffect(() => {
+    return subscribeLightBoxAutoPublishConfig(() => {
+      setAutoPublishConfig(loadLightBoxAutoPublishConfig());
+    });
+  }, []);
+
+  // Elder Ultra-Clean Mode: Triple-tap anywhere on viewfinder to hide ALL chrome except 拍照 / 攝影; triple-tap again to restore
+  const [elderPureMode, setElderPureMode] = useState(false);
+  const tapTimestampsRef = useRef<number[]>([]);
 
   // DOM & Engine Refs
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -710,26 +737,57 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
 
       await saveLightBoxMedia(item);
       setMediaItems((prev) => [item, ...prev]);
+
+      // If uniform Form Outline auto-publish is locked ON, automatically publish native card to target system main page
+      const currentAutoCfg = autoPublishConfigRef.current;
+      if (currentAutoCfg.enabled) {
+        try {
+          const pubResult = await publishLightBoxMediaToNativeSystem(item, currentAutoCfg, {
+            memberMid: erpContext.distributorId || 'A-00064',
+            operatorName: settings.watermarkOperator || erpContext.operatorName,
+          });
+          autoPublishConfigRef.current = pubResult.nextConfig;
+          setAutoPublishConfig(pubResult.nextConfig);
+          showToast(
+            `已自動上架至「${pubResult.targetMeta.label}」：${pubResult.createdTitle}（有空再回主頁微調）`
+          );
+          if (elderPureMode || interfaceMode === 'senior') {
+            speakSeniorGuidance(
+              `已拍照並自動傳到${pubResult.targetMeta.label}`,
+              settings.seniorVoiceEnabled
+            );
+          }
+        } catch {
+          // keep local capture even if auto-publish encounters quota issues
+        }
+      }
       return item;
     },
     [
       buildWatermarkLines,
+      elderPureMode,
+      erpContext.distributorId,
+      erpContext.operatorName,
       erpContext.scenario,
       erpContext.tenantId,
+      interfaceMode,
       settings.photoFormat,
       settings.photoQuality,
+      settings.seniorVoiceEnabled,
+      settings.watermarkOperator,
       settings.watermarkOrderCode,
+      showToast,
     ]
   );
 
   // Trigger single photo (with optional self-timer countdown)
   const triggerPhotoShutter = useCallback(() => {
     if (countdownVal !== null) return;
-    const isSeniorVoice = interfaceMode === 'senior' && settings.seniorVoiceEnabled;
+    const isSeniorVoice = (interfaceMode === 'senior' || elderPureMode) && settings.seniorVoiceEnabled;
 
     if (timerSec === 0) {
       capturePhotoNow().then((saved) => {
-        if (saved) {
+        if (saved && !autoPublishConfigRef.current.enabled) {
           showToast(`已儲存：${saved.name}`);
           speakSeniorGuidance('拍照完成，已存進媒體庫', isSeniorVoice);
         }
@@ -747,7 +805,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
         window.clearInterval(intervalId);
         setCountdownVal(null);
         capturePhotoNow().then((saved) => {
-          if (saved) {
+          if (saved && !autoPublishConfigRef.current.enabled) {
             showToast(`倒數拍攝完成：${saved.name}`);
             speakSeniorGuidance('拍照完成，已存進媒體庫', isSeniorVoice);
           }
@@ -760,6 +818,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
   }, [
     capturePhotoNow,
     countdownVal,
+    elderPureMode,
     interfaceMode,
     settings.seniorVoiceEnabled,
     showToast,
@@ -923,18 +982,40 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
 
         await saveLightBoxMedia(item);
         setMediaItems((prev) => [item, ...prev]);
-        showToast(`錄影已完成並存檔（${formatDuration(dur)}）`);
-        speakSeniorGuidance(
-          '錄影結束，影片已存進媒體庫',
-          interfaceMode === 'senior' && settings.seniorVoiceEnabled
-        );
+
+        const currentAutoCfg = autoPublishConfigRef.current;
+        if (currentAutoCfg.enabled) {
+          try {
+            const pubResult = await publishLightBoxMediaToNativeSystem(item, currentAutoCfg, {
+              memberMid: erpContext.distributorId || 'A-00064',
+              operatorName: settings.watermarkOperator || erpContext.operatorName,
+            });
+            autoPublishConfigRef.current = pubResult.nextConfig;
+            setAutoPublishConfig(pubResult.nextConfig);
+            showToast(
+              `錄影完成（${formatDuration(dur)}），已自動上架至「${pubResult.targetMeta.label}」：${pubResult.createdTitle}`
+            );
+            speakSeniorGuidance(
+              `錄影結束，已自動傳送到${pubResult.targetMeta.label}`,
+              (interfaceMode === 'senior' || elderPureMode) && settings.seniorVoiceEnabled
+            );
+          } catch {
+            showToast(`錄影已完成並存檔（${formatDuration(dur)}）`);
+          }
+        } else {
+          showToast(`錄影已完成並存檔（${formatDuration(dur)}）`);
+          speakSeniorGuidance(
+            '錄影結束，影片已存進媒體庫',
+            (interfaceMode === 'senior' || elderPureMode) && settings.seniorVoiceEnabled
+          );
+        }
       };
 
       recorderRef.current = recorder;
       recorder.start(250);
       speakSeniorGuidance(
         '開始錄影',
-        interfaceMode === 'senior' && settings.seniorVoiceEnabled
+        (interfaceMode === 'senior' || elderPureMode) && settings.seniorVoiceEnabled
       );
     } catch {
       setIsRecording(false);
@@ -943,6 +1024,9 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
   }, [
     aspectId,
     colorPresetId,
+    elderPureMode,
+    erpContext.distributorId,
+    erpContext.operatorName,
     erpContext.scenario,
     erpContext.tenantId,
     interfaceMode,
@@ -950,6 +1034,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
     settings.seniorVoiceEnabled,
     settings.videoBitrateMbps,
     settings.watermarkEnabled,
+    settings.watermarkOperator,
     settings.watermarkOrderCode,
     showToast,
   ]);
@@ -1231,6 +1316,86 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
     [erpContext.operatorName, latestItem, onExit, settings.watermarkOperator, showToast]
   );
 
+  const handleUpdateAutoPublishConfig = useCallback((next: LightBoxAutoPublishConfig) => {
+    autoPublishConfigRef.current = next;
+    setAutoPublishConfig(next);
+    saveLightBoxAutoPublishConfig(next);
+  }, []);
+
+  const handleConfirmOutlineAndShoot = useCallback(() => {
+    const next: LightBoxAutoPublishConfig = {
+      ...autoPublishConfigRef.current,
+      enabled: true,
+    };
+    handleUpdateAutoPublishConfig(next);
+    const meta = getSystemTargetMeta(next.activeTargetId);
+    setActiveTab('studio');
+    showToast(`已鎖定「${meta.label}」表單大綱！每拍一張將自動原生排版上架`);
+    speakSeniorGuidance(
+      `已鎖定${meta.label}表單大綱，現在每拍一張都會自動回傳上架`,
+      settings.seniorVoiceEnabled
+    );
+  }, [handleUpdateAutoPublishConfig, settings.seniorVoiceEnabled, showToast]);
+
+  const handleToggleElderPureMode = useCallback(
+    (forceValue?: boolean) => {
+      setElderPureMode((prev) => {
+        const next = typeof forceValue === 'boolean' ? forceValue : !prev;
+        if (next) {
+          setLeftDrawerOpen(false);
+          setRightDrawerOpen(false);
+          setActiveTab('studio');
+          showToast('已隱藏全部畫面，只留拍照與攝影 · 連點畫面 3 下恢復');
+          speakSeniorGuidance(
+            '已開啟極簡純拍畫面，只保留拍照與攝影；畫面連點三下即可恢復全部功能',
+            settings.seniorVoiceEnabled
+          );
+        } else {
+          showToast('已恢復光匣完整操作畫面');
+          speakSeniorGuidance('已恢復完整功能畫面', settings.seniorVoiceEnabled);
+        }
+        return next;
+      });
+    },
+    [settings.seniorVoiceEnabled, showToast]
+  );
+
+  // Triple-tap gesture handler on viewfinder canvas area (works smoothly for touch & mouse)
+  const handleViewfinderTap = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl && targetEl.closest('button, a, input, select')) {
+        return;
+      }
+      const now = Date.now();
+      const recent = tapTimestampsRef.current.filter((ts) => now - ts <= 850);
+      recent.push(now);
+      if (recent.length >= 3) {
+        tapTimestampsRef.current = [];
+        handleToggleElderPureMode();
+      } else {
+        tapTimestampsRef.current = recent;
+      }
+    },
+    [handleToggleElderPureMode]
+  );
+
+  const activeAutoTargetMeta = useMemo(
+    () => getSystemTargetMeta(autoPublishConfig.activeTargetId),
+    [autoPublishConfig.activeTargetId]
+  );
+  const activeAutoOutline = useMemo(
+    () =>
+      autoPublishConfig.outlines[activeAutoTargetMeta.id] ||
+      getDefaultOutlineForTarget(activeAutoTargetMeta.id),
+    [activeAutoTargetMeta.id, autoPublishConfig.outlines]
+  );
+  const activeNextAutoTitle = useMemo(() => {
+    const base = activeAutoOutline.titlePrefix.trim() || activeAutoTargetMeta.label;
+    const seq = Math.max(1, Number(activeAutoOutline.nextSeq) || 1);
+    return activeAutoOutline.autoSequence ? `${base} #${String(seq).padStart(2, '0')}` : base;
+  }, [activeAutoOutline.autoSequence, activeAutoOutline.nextSeq, activeAutoOutline.titlePrefix, activeAutoTargetMeta.label]);
+
   const showOnlyPhotoVideoBottom = bottomConfig.hideExtraControlsInDrawers;
 
   const studioContent = (
@@ -1245,7 +1410,8 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
           devicePreview !== 'desktop' ? `border-x ${shellBorder}` : ''
         }`}
       >
-        {/* ================= TOP BAR ================= */}
+        {/* ================= TOP BAR (Hidden in Elder Triple-Tap Pure Mode) ================= */}
+        {!elderPureMode && (
         <header
           style={{ backgroundColor: activeTheme.cardHex }}
           className={`shrink-0 border-b ${shellBorder} px-3 sm:px-4 flex items-center justify-between gap-2 ${
@@ -1410,9 +1576,10 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
             </button>
           </div>
         </header>
+        )}
 
         {/* ================= CRUD UNLOCKED INLINE PANEL ================= */}
-        {crudMode && (
+        {!elderPureMode && crudMode && (
           <div
             style={{ backgroundColor: activeTheme.cardHex }}
             className={`shrink-0 border-b ${shellBorder} px-3 sm:px-4 py-2.5 space-y-2.5 text-xs`}
@@ -1540,11 +1707,18 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
             style={{ backgroundColor: activeTheme.canvasHex }}
             className="flex-1 min-h-0 flex flex-col overflow-hidden"
           >
-            {/* Center Optical Viewfinder Stage (fits cleanly inside single screen without scroll) */}
-            <div className="flex-1 min-h-0 relative flex items-center justify-center p-2 sm:p-3 overflow-hidden">
+            {/* Center Optical Viewfinder Stage (Triple-tap anywhere to toggle Elder Pure Mode) */}
+            <div
+              onClick={handleViewfinderTap}
+              className={`flex-1 min-h-0 relative flex items-center justify-center overflow-hidden cursor-pointer ${
+                elderPureMode ? 'p-0 bg-black' : 'p-2 sm:p-3'
+              }`}
+            >
               <canvas
                 ref={previewCanvasRef}
-                className="max-w-full max-h-full object-contain border border-[#262B36] bg-black block"
+                className={`max-w-full max-h-full object-contain bg-black block ${
+                  elderPureMode ? '' : 'border border-[#262B36]'
+                }`}
               />
 
               {/* Shutter Flash Feedback */}
@@ -1552,41 +1726,100 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
                 <div className="pointer-events-none absolute inset-0 bg-white/80 z-20" />
               )}
 
-              {/* Subtle Top-Left Optical Readout (clean unboxed text, no pill clutter) */}
-              <div className="pointer-events-none absolute top-3 left-4 right-4 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-[#E5E7EB]/90">
-                <div className="bg-[#0B0C0E]/75 px-2 py-1 rounded flex items-center gap-2 min-w-0 truncate">
-                  <span className="text-[#E5A93B] font-sans font-semibold">{activeAspectSpec.label}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    {activeAspectSpec.outputWidth}×{activeAspectSpec.outputHeight}
-                  </span>
-                  <span className="hidden sm:inline" aria-hidden="true">·</span>
-                  <span className="hidden sm:inline font-sans">
-                    {cameraSource === 'hardware' ? '實體鏡頭' : '虛擬攝影棚'}
-                  </span>
-                  {centerLock && (
-                    <>
-                      <span className="hidden md:inline" aria-hidden="true">·</span>
-                      <span className="hidden md:inline font-sans text-[#E5A93B]">正中鎖定</span>
-                    </>
-                  )}
-                </div>
+              {/* Subtle Top-Left Optical Readout (Hidden in Elder Pure Mode except active REC) */}
+              {!elderPureMode ? (
+                <div className="pointer-events-none absolute top-3 left-4 right-4 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-[#E5E7EB]/90">
+                  <div className="bg-[#0B0C0E]/75 px-2 py-1 rounded flex items-center gap-2 min-w-0 truncate">
+                    <span className="text-[#E5A93B] font-sans font-semibold">{activeAspectSpec.label}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      {activeAspectSpec.outputWidth}×{activeAspectSpec.outputHeight}
+                    </span>
+                    <span className="hidden sm:inline" aria-hidden="true">·</span>
+                    <span className="hidden sm:inline font-sans">
+                      {cameraSource === 'hardware' ? '實體鏡頭' : '虛擬攝影棚'}
+                    </span>
+                    {centerLock && (
+                      <>
+                        <span className="hidden md:inline" aria-hidden="true">·</span>
+                        <span className="hidden md:inline font-sans text-[#E5A93B]">正中鎖定</span>
+                      </>
+                    )}
+                    <span className="hidden lg:inline" aria-hidden="true">·</span>
+                    <span className="hidden lg:inline font-sans text-[#9CA3AF]">
+                      連點畫面 3 下切換極簡純拍
+                    </span>
+                  </div>
 
-                {/* Real Recording or Timelapse Active Indicator */}
-                <div className="flex items-center gap-2 shrink-0">
-                  {isRecording && (
-                    <div className="bg-[#E11D48] text-white px-2.5 py-1 rounded font-mono font-bold flex items-center gap-1.5">
-                      <span>{isRecordPaused ? 'PAUSED' : 'REC'}</span>
-                      <span>{formatDuration(recordSeconds)}</span>
-                    </div>
-                  )}
-                  {timelapseActive && (
-                    <div className="bg-[#E5A93B] text-[#0B0C0E] px-2.5 py-1 rounded font-mono font-bold">
-                      縮時 #{timelapseCount}
-                    </div>
-                  )}
+                  {/* Real Recording or Timelapse Active Indicator */}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {isRecording && (
+                      <div className="bg-[#E11D48] text-white px-2.5 py-1 rounded font-mono font-bold flex items-center gap-1.5">
+                        <span>{isRecordPaused ? 'PAUSED' : 'REC'}</span>
+                        <span>{formatDuration(recordSeconds)}</span>
+                      </div>
+                    )}
+                    {timelapseActive && (
+                      <div className="bg-[#E5A93B] text-[#0B0C0E] px-2.5 py-1 rounded font-mono font-bold">
+                        縮時 #{timelapseCount}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
+              ) : (
+                isRecording && (
+                  <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 bg-[#E11D48] text-white px-4 py-1.5 rounded-full font-mono text-base font-bold flex items-center gap-2 z-20">
+                    <span>錄影中</span>
+                    <span>{formatDuration(recordSeconds)}</span>
+                  </div>
+                )
+              )}
+
+              {/* Locked Form Outline Auto-Publish Live Ribbon (Hidden in Elder Pure Mode to keep screen 100% spotless) */}
+              {!elderPureMode && autoPublishConfig.enabled && (
+                <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 bg-[#0B0C0E]/88 border border-emerald-500/70 text-white px-3 py-1.5 rounded-lg text-xs z-20">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Lock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span className="truncate font-semibold">
+                      每拍自動上架 → <span className="text-[#E5A93B]">{activeAutoTargetMeta.label}</span>
+                      <span className="hidden sm:inline text-slate-300 font-normal">
+                        {' '}· 下張：{activeNextAutoTitle}（{activeAutoOutline.category}
+                        {activeAutoOutline.price > 0 ? ` · $${activeAutoOutline.price}` : ''}）
+                      </span>
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setActiveTab('settings');
+                      }}
+                      className="px-2 py-1 rounded bg-white/10 hover:bg-white/20 text-[11px] font-semibold cursor-pointer"
+                    >
+                      改大綱
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleQuickSendToAiSystem({
+                          id: activeAutoTargetMeta.id,
+                          label: activeAutoTargetMeta.label,
+                          badge: activeAutoTargetMeta.badge,
+                          description: activeAutoTargetMeta.description,
+                          systemId: activeAutoTargetMeta.systemId,
+                          route: activeAutoTargetMeta.route,
+                          workspaceSysKey: activeAutoTargetMeta.workspaceSysKey,
+                        });
+                      }}
+                      className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer"
+                    >
+                      去主頁微調 ({autoPublishConfig.publishedCount})
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Self-Timer Big Countdown Overlay */}
               {countdownVal !== null && (
@@ -1598,7 +1831,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
               )}
 
               {/* Graceful Camera Fallback Notice */}
-              {cameraNotice && (
+              {!elderPureMode && cameraNotice && (
                 <div className="absolute bottom-3 left-1/2 -translate-x-1/2 max-w-[92%] bg-[#15181F]/95 border border-[#262B36] px-3 py-1.5 rounded-lg text-xs text-[#E5E7EB] flex items-center gap-2 z-20">
                   <span className="truncate">{cameraNotice}</span>
                   <button
@@ -1613,6 +1846,54 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
             </div>
 
             {/* ================= BOTTOM SHOOTING CONTROL DECK ================= */}
+            {elderPureMode ? (
+              /* Elder Triple-Tap Ultra-Clean Mode: ONLY Giant 拍照 & 攝影 buttons, zero menus/chrome */
+              <div className="shrink-0 bg-black px-4 pt-3 pb-4 flex flex-col items-center justify-center gap-2">
+                <div className="w-full max-w-md flex items-center justify-center gap-4">
+                  <button
+                    type="button"
+                    disabled={isRecording}
+                    onClick={() => {
+                      setCaptureKind('photo');
+                      triggerPhotoShutter();
+                    }}
+                    aria-label="立即拍照"
+                    className="flex-1 h-20 sm:h-24 rounded-full bg-[#E5A93B] hover:bg-[#D4972C] active:scale-95 text-[#0B0C0E] text-2xl sm:text-3xl font-black flex items-center justify-center gap-3 cursor-pointer transition-transform disabled:opacity-40"
+                  >
+                    <Camera className="w-8 h-8 sm:w-9 sm:h-9 shrink-0" />
+                    <span>拍照</span>
+                  </button>
+
+                  {!photoOnly && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCaptureKind('video');
+                        if (isRecording) stopRecording();
+                        else startRecording();
+                      }}
+                      aria-label={isRecording ? '停止攝影' : '開始攝影'}
+                      className="flex-1 h-20 sm:h-24 rounded-full bg-[#E11D48] hover:bg-[#BE123C] active:scale-95 text-white text-2xl sm:text-3xl font-black flex items-center justify-center gap-3 cursor-pointer transition-transform"
+                    >
+                      {isRecording ? (
+                        <>
+                          <Square className="w-7 h-7 fill-white text-white shrink-0" />
+                          <span>停止</span>
+                        </>
+                      ) : (
+                        <>
+                          <Video className="w-8 h-8 sm:w-9 sm:h-9 shrink-0" />
+                          <span>攝影</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+                <div className="text-[11px] text-white/45 tracking-wide select-none">
+                  畫面任意處連點 3 下恢復全部功能
+                </div>
+              </div>
+            ) : (
             <div
               style={{ backgroundColor: activeTheme.cardHex }}
               className={`shrink-0 border-t ${shellBorder} ${
@@ -1933,6 +2214,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
                 </div>
               )}
             </div>
+            )}
           </div>
         )}
 
@@ -1962,11 +2244,15 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
             activeTheme={activeTheme}
             latestItem={latestItem}
             onQuickSendToAiSystem={handleQuickSendToAiSystem}
+            autoPublishConfig={autoPublishConfig}
+            onChangeAutoPublishConfig={handleUpdateAutoPublishConfig}
+            onConfirmOutlineAndShoot={handleConfirmOutlineAndShoot}
+            onEnterElderPureMode={() => handleToggleElderPureMode(true)}
           />
         )}
 
         {/* ================= TABLET & MOBILE BOTTOM 3-TAB NAVIGATION ================= */}
-        {isCompactViewport && !showOnlyPhotoVideoBottom && (
+        {!elderPureMode && isCompactViewport && !showOnlyPhotoVideoBottom && (
           <nav
             aria-label="光匣行動底部導覽"
             style={{ backgroundColor: activeTheme.cardHex }}

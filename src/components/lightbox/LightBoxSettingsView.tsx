@@ -3,18 +3,25 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   ArrowUpRight,
   CalendarCheck,
+  Camera,
+  CheckCircle2,
+  ClipboardCheck,
   Database,
+  Hand,
   Images,
+  Lock,
+  RotateCcw,
   Scissors,
   Send,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
   Trash2,
+  Unlock,
   Users,
   UtensilsCrossed,
   Volume2,
@@ -27,6 +34,14 @@ import {
   LightBoxMediaItem,
 } from '../../services/lightBoxMediaStore';
 import { BreakfastPosThemeOption } from '../../services/breakfastPosEngine';
+import {
+  LIGHTBOX_ALL_SYSTEM_TARGET_META,
+  LightBoxAutoPublishConfig,
+  LightBoxSystemFormOutline,
+  getCategoryOptionsForTarget,
+  getDefaultOutlineForTarget,
+  getSystemTargetMeta,
+} from '../../services/lightBoxErpRouter';
 
 export interface LightBoxStudioSettings {
   photoFormat: 'image/jpeg' | 'image/webp';
@@ -73,7 +88,7 @@ export const LIGHTBOX_PRIMARY_AI_SYSTEM_TARGETS: LightBoxAiSystemQuickTarget[] =
     description: '傳送預約作品與服務圖文並直達 AI 個人預約主頁',
     systemId: 'workspace:BOOKING',
     route: 'booking_system',
-    workspaceSysKey: 'BOOKING',
+    workspaceSysKey: 'BOOKING_M',
   },
   {
     id: 'workspace_event',
@@ -191,6 +206,10 @@ interface LightBoxSettingsViewProps {
   activeTheme?: BreakfastPosThemeOption;
   latestItem?: LightBoxMediaItem | null;
   onQuickSendToAiSystem?: (target: LightBoxAiSystemQuickTarget) => void;
+  autoPublishConfig: LightBoxAutoPublishConfig;
+  onChangeAutoPublishConfig: (next: LightBoxAutoPublishConfig) => void;
+  onConfirmOutlineAndShoot: () => void;
+  onEnterElderPureMode?: () => void;
 }
 
 export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
@@ -205,6 +224,10 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
   activeTheme,
   latestItem = null,
   onQuickSendToAiSystem,
+  autoPublishConfig,
+  onChangeAutoPublishConfig,
+  onConfirmOutlineAndShoot,
+  onEnterElderPureMode,
 }) => {
   const isLight = Boolean(activeTheme?.isLight);
   const pageBg = activeTheme ? activeTheme.canvasHex : '#0B0C0E';
@@ -219,6 +242,72 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
   const inputCls = isLight
     ? 'bg-white border-slate-300 text-slate-900'
     : 'bg-[#0B0C0E] border-[#262B36] text-white';
+
+  const activeTargetMeta = useMemo(
+    () => getSystemTargetMeta(autoPublishConfig.activeTargetId),
+    [autoPublishConfig.activeTargetId]
+  );
+
+  const activeOutline: LightBoxSystemFormOutline = useMemo(
+    () =>
+      autoPublishConfig.outlines[activeTargetMeta.id] ||
+      getDefaultOutlineForTarget(activeTargetMeta.id),
+    [activeTargetMeta.id, autoPublishConfig.outlines]
+  );
+
+  const categoryOptions = useMemo(
+    () => getCategoryOptionsForTarget(activeTargetMeta.id),
+    [activeTargetMeta.id]
+  );
+
+  const nextPreviewTitle = useMemo(() => {
+    const base = activeOutline.titlePrefix.trim() || activeTargetMeta.label;
+    const seq = Math.max(1, Number(activeOutline.nextSeq) || 1);
+    return activeOutline.autoSequence ? `${base} #${String(seq).padStart(2, '0')}` : base;
+  }, [activeOutline.autoSequence, activeOutline.nextSeq, activeOutline.titlePrefix, activeTargetMeta.label]);
+
+  const handleSelectOutlineTarget = (targetId: string) => {
+    const existing = autoPublishConfig.outlines[targetId] || getDefaultOutlineForTarget(targetId);
+    onChangeAutoPublishConfig({
+      ...autoPublishConfig,
+      activeTargetId: targetId,
+      outlines: {
+        ...autoPublishConfig.outlines,
+        [targetId]: existing,
+      },
+    });
+  };
+
+  const handlePatchActiveOutline = (patch: Partial<LightBoxSystemFormOutline>) => {
+    const updated: LightBoxSystemFormOutline = {
+      ...activeOutline,
+      ...patch,
+      targetId: activeTargetMeta.id,
+    };
+    onChangeAutoPublishConfig({
+      ...autoPublishConfig,
+      outlines: {
+        ...autoPublishConfig.outlines,
+        [activeTargetMeta.id]: updated,
+      },
+    });
+  };
+
+  const handleJumpToActiveTarget = () => {
+    if (!onQuickSendToAiSystem) return;
+    const allTargets = [...LIGHTBOX_PRIMARY_AI_SYSTEM_TARGETS, ...LIGHTBOX_INDUSTRY_AI_TARGETS];
+    const found =
+      allTargets.find((t) => t.id === activeTargetMeta.id) || {
+        id: activeTargetMeta.id,
+        label: activeTargetMeta.label,
+        badge: activeTargetMeta.badge,
+        description: activeTargetMeta.description,
+        systemId: activeTargetMeta.systemId,
+        route: activeTargetMeta.route,
+        workspaceSysKey: activeTargetMeta.workspaceSysKey,
+      };
+    onQuickSendToAiSystem(found);
+  };
 
   const getTargetIcon = (id: string) => {
     switch (id) {
@@ -243,11 +332,385 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
       className={`flex-1 min-h-0 overflow-y-auto ${textCls} p-4 sm:p-6`}
     >
       <div className="max-w-4xl mx-auto space-y-6">
-        {/* 0. 傳送至「會員購買／體驗月租 AI 系統主頁」快捷按鈕 */}
+        {/* 0-A. 各系統主頁・表單大綱設定確認（每拍一張自動原生排版回傳） */}
+        <section
+          style={{ backgroundColor: cardBg }}
+          className={`rounded-xl border-2 ${
+            autoPublishConfig.enabled ? 'border-emerald-500' : 'border-[#E5A93B]'
+          } p-4 sm:p-5 space-y-4`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="space-y-1 min-w-0">
+              <div className="flex items-center gap-2">
+                <ClipboardCheck className="w-5 h-5 text-[#E5A93B] shrink-0" />
+                <h2 className={`text-sm sm:text-base font-bold ${headingCls}`}>
+                  各系統主頁「表單大綱設定確認」· 每拍一張自動回傳原生排版
+                </h2>
+              </div>
+              <p className={`text-xs leading-relaxed ${mutedCls}`}>
+                先選好目標系統主頁並設定一次共用表單大綱，確認鎖定後回到取景窗只管連續拍照／錄影，
+                <strong className={headingCls}>每拍一張自動套用相同大綱寫入該系統主頁的原生卡片排版</strong>
+                ，小細節有空再回主頁修改即可！
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() =>
+                onChangeAutoPublishConfig({
+                  ...autoPublishConfig,
+                  enabled: !autoPublishConfig.enabled,
+                })
+              }
+              className={`px-3.5 py-2 rounded-lg text-xs font-bold border inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors ${
+                autoPublishConfig.enabled
+                  ? 'bg-emerald-600 border-emerald-500 text-white hover:bg-emerald-500'
+                  : 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E] hover:bg-[#D4972C]'
+              }`}
+            >
+              {autoPublishConfig.enabled ? (
+                <>
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>已鎖定・自動回傳上架中</span>
+                </>
+              ) : (
+                <>
+                  <Unlock className="w-3.5 h-3.5" />
+                  <span>開啟自動回傳上架</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          {/* Step 1: Choose Target System Main Page */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className={`text-xs font-bold ${headingCls}`}>
+                ① 選擇自動回傳的目標系統主頁（共 {LIGHTBOX_ALL_SYSTEM_TARGET_META.length} 套系統）
+              </span>
+              <span className="text-[11px] font-semibold text-[#E5A93B]">
+                目前選定：{activeTargetMeta.label}
+              </span>
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+              {LIGHTBOX_ALL_SYSTEM_TARGET_META.map((t) => {
+                const selected = t.id === activeTargetMeta.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => handleSelectOutlineTarget(t.id)}
+                    className={`px-2.5 py-2 rounded-lg border text-left text-xs font-semibold transition-colors cursor-pointer flex items-center justify-between gap-1.5 ${
+                      selected
+                        ? 'bg-[#E5A93B]/15 border-[#E5A93B] text-[#E5A93B] ring-1 ring-[#E5A93B]'
+                        : subCardCls
+                    }`}
+                  >
+                    <span className={`truncate ${selected ? 'text-[#E5A93B] font-bold' : headingCls}`}>
+                      {t.label.replace('專屬', '').replace('全能五星・', '')}
+                    </span>
+                    {selected && <CheckCircle2 className="w-3.5 h-3.5 text-[#E5A93B] shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Step 2: Uniform Form Outline Fields */}
+          <div className={`rounded-xl border ${borderCls} p-3.5 sm:p-4 space-y-3.5 ${isLight ? 'bg-slate-50/80' : 'bg-[#0B0C0E]/70'}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className={`text-xs font-bold ${headingCls}`}>
+                  ② 設定「{activeTargetMeta.label}」共用表單大綱
+                </div>
+                <div className={`text-[11px] mt-0.5 ${mutedCls}`}>{activeTargetMeta.description}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => handlePatchActiveOutline(getDefaultOutlineForTarget(activeTargetMeta.id))}
+                className={`px-2.5 py-1 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer ${subCardCls}`}
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>重設此系統預設大綱</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {/* Category */}
+              <label className="block space-y-1">
+                <span className={`text-[11px] font-semibold ${mutedCls}`}>
+                  {activeTargetMeta.categoryLabel}（對齊主頁分類標籤）
+                </span>
+                <select
+                  value={
+                    categoryOptions.includes(activeOutline.category)
+                      ? activeOutline.category
+                      : categoryOptions[0] || activeOutline.category
+                  }
+                  onChange={(e) => handlePatchActiveOutline({ category: e.target.value })}
+                  className={`w-full h-9 px-2.5 rounded-lg border text-xs focus:border-[#E5A93B] focus:outline-none ${inputCls}`}
+                >
+                  {categoryOptions.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              {/* Title Prefix */}
+              <label className="block space-y-1">
+                <span className={`text-[11px] font-semibold ${mutedCls}`}>
+                  {activeTargetMeta.titleLabel}
+                </span>
+                <input
+                  type="text"
+                  value={activeOutline.titlePrefix}
+                  onChange={(e) => handlePatchActiveOutline({ titlePrefix: e.target.value })}
+                  placeholder="例如：新品早午餐、沙龍造型作品"
+                  className={`w-full h-9 px-2.5 rounded-lg border text-xs focus:border-[#E5A93B] focus:outline-none ${inputCls}`}
+                />
+              </label>
+
+              {/* Price / Amount */}
+              <label className="block space-y-1">
+                <span className={`text-[11px] font-semibold ${mutedCls}`}>
+                  {activeTargetMeta.priceLabel}
+                </span>
+                <input
+                  type="number"
+                  min={0}
+                  value={activeOutline.price}
+                  onChange={(e) =>
+                    handlePatchActiveOutline({ price: Math.max(0, Number(e.target.value) || 0) })
+                  }
+                  className={`w-full h-9 px-2.5 rounded-lg border text-xs font-mono focus:border-[#E5A93B] focus:outline-none ${inputCls}`}
+                />
+              </label>
+
+              {/* Unit / Duration */}
+              <label className="block space-y-1">
+                <span className={`text-[11px] font-semibold ${mutedCls}`}>
+                  {activeTargetMeta.unitLabel}
+                </span>
+                <input
+                  type="text"
+                  value={activeOutline.unitOrDuration}
+                  onChange={(e) => handlePatchActiveOutline({ unitOrDuration: e.target.value })}
+                  className={`w-full h-9 px-2.5 rounded-lg border text-xs focus:border-[#E5A93B] focus:outline-none ${inputCls}`}
+                />
+              </label>
+
+              {/* Location / Staff */}
+              <label className="block space-y-1">
+                <span className={`text-[11px] font-semibold ${mutedCls}`}>
+                  {activeTargetMeta.locationLabel}
+                </span>
+                <input
+                  type="text"
+                  value={activeOutline.locationOrStaff}
+                  onChange={(e) => handlePatchActiveOutline({ locationOrStaff: e.target.value })}
+                  className={`w-full h-9 px-2.5 rounded-lg border text-xs focus:border-[#E5A93B] focus:outline-none ${inputCls}`}
+                />
+              </label>
+
+              {/* Badge Tag */}
+              <label className="block space-y-1">
+                <span className={`text-[11px] font-semibold ${mutedCls}`}>
+                  待微調提醒標記（方便稍後回主頁修改）
+                </span>
+                <input
+                  type="text"
+                  value={activeOutline.badgeTag}
+                  onChange={(e) => handlePatchActiveOutline({ badgeTag: e.target.value })}
+                  placeholder="例如：光匣速拍・待微調"
+                  className={`w-full h-9 px-2.5 rounded-lg border text-xs focus:border-[#E5A93B] focus:outline-none ${inputCls}`}
+                />
+              </label>
+            </div>
+
+            {/* POS Station Selector (for Breakfast POS / Hair Salon POS) + Auto-Sequence Controls */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              {activeTargetMeta.supportsStation === 'breakfast' && (
+                <div className="flex items-center gap-2 text-xs">
+                  <span className={mutedCls}>廚房出餐工作站：</span>
+                  {(
+                    [
+                      { id: 'GRILL' as const, label: '熱煎料理台' },
+                      { id: 'DRINK' as const, label: '飲品吧台' },
+                    ] as const
+                  ).map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => handlePatchActiveOutline({ kitchenOrStation: st.id })}
+                      className={`px-2.5 py-1 rounded-md border text-xs font-semibold cursor-pointer ${
+                        activeOutline.kitchenOrStation === st.id
+                          ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
+                          : subCardCls
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {activeTargetMeta.supportsStation === 'salon' && (
+                <div className="flex items-center gap-2 text-xs">
+                  <span className={mutedCls}>沙龍施作工站：</span>
+                  {(
+                    [
+                      { id: 'STYLIST' as const, label: '設計師主責' },
+                      { id: 'ASSISTANT' as const, label: '助理洗護' },
+                    ] as const
+                  ).map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      onClick={() => handlePatchActiveOutline({ kitchenOrStation: st.id })}
+                      className={`px-2.5 py-1 rounded-md border text-xs font-semibold cursor-pointer ${
+                        activeOutline.kitchenOrStation === st.id
+                          ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
+                          : subCardCls
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2.5 text-xs ml-auto">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={activeOutline.autoSequence}
+                    onChange={(e) => handlePatchActiveOutline({ autoSequence: e.target.checked })}
+                    className="accent-[#E5A93B] w-4 h-4 cursor-pointer"
+                  />
+                  <span className={`font-semibold ${headingCls}`}>自動流水號 (#01, #02…)</span>
+                </label>
+
+                {activeOutline.autoSequence && (
+                  <div className="inline-flex items-center gap-1.5">
+                    <span className={mutedCls}>下張編號：</span>
+                    <input
+                      type="number"
+                      min={1}
+                      value={activeOutline.nextSeq}
+                      onChange={(e) =>
+                        handlePatchActiveOutline({
+                          nextSeq: Math.max(1, Number(e.target.value) || 1),
+                        })
+                      }
+                      className={`w-14 h-7 px-1.5 rounded border text-center text-xs font-mono ${inputCls}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handlePatchActiveOutline({ nextSeq: 1 })}
+                      className={`px-2 py-1 rounded border text-[11px] font-semibold cursor-pointer ${subCardCls}`}
+                    >
+                      歸零
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Common Notes */}
+            <label className="block space-y-1">
+              <span className={`text-[11px] font-semibold ${mutedCls}`}>
+                共用備註／商品介紹大綱（每張自動帶入，稍後可單獨改寫）
+              </span>
+              <input
+                type="text"
+                value={activeOutline.notes}
+                onChange={(e) => handlePatchActiveOutline({ notes: e.target.value })}
+                className={`w-full h-9 px-2.5 rounded-lg border text-xs focus:border-[#E5A93B] focus:outline-none ${inputCls}`}
+              />
+            </label>
+          </div>
+
+          {/* Step 3: Live Preview & Confirm Lock CTA */}
+          <div
+            className={`rounded-xl border ${
+              autoPublishConfig.enabled
+                ? 'border-emerald-500/60 bg-emerald-500/10'
+                : 'border-[#E5A93B]/50 bg-[#E5A93B]/10'
+            } p-3.5 flex flex-wrap items-center justify-between gap-3`}
+          >
+            <div className="space-y-0.5 min-w-0">
+              <div className={`text-xs font-bold ${headingCls}`}>
+                下張拍照自動建檔預覽：「{nextPreviewTitle}」
+              </div>
+              <div className={`text-[11px] ${mutedCls}`}>
+                主頁：{activeTargetMeta.label} · 分類：{activeOutline.category}
+                {activeOutline.price > 0 ? ` · NT$ ${activeOutline.price}` : ''}
+                {autoPublishConfig.publishedCount > 0
+                  ? ` · 累計已自動上架 ${autoPublishConfig.publishedCount} 張`
+                  : ''}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {onQuickSendToAiSystem && (
+                <button
+                  type="button"
+                  onClick={handleJumpToActiveTarget}
+                  className={`h-9 px-3 rounded-lg border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer ${subCardCls}`}
+                >
+                  <span>前往該主頁微調</span>
+                  <ArrowUpRight className="w-3.5 h-3.5 text-[#E5A93B]" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onConfirmOutlineAndShoot}
+                className="h-9 px-4 rounded-lg bg-[#E5A93B] hover:bg-[#D4972C] text-[#0B0C0E] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <span>確認大綱鎖定・立刻開拍</span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* 0-B. 長輩超友善：畫面連點 3 下極簡純拍模式 */}
+        <section
+          style={{ backgroundColor: cardBg }}
+          className={`rounded-xl border ${borderCls} p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3`}
+        >
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[#E5A93B]/15 text-[#E5A93B] flex items-center justify-center shrink-0">
+              <Hand className="w-5 h-5" />
+            </div>
+            <div className="space-y-0.5 min-w-0">
+              <h2 className={`text-sm font-bold ${headingCls}`}>
+                長輩極簡純拍手勢：畫面連點 3 下（隱藏全部，只留拍照／攝影）
+              </h2>
+              <p className={`text-xs leading-relaxed ${mutedCls}`}>
+                在取景窗任意空白處<strong className={headingCls}>快速連點 3 下</strong>，立即隱藏所有選單與按鈕，畫面只剩超大「拍照」與「攝影」兩顆鈕；需要調整設定時，<strong className={headingCls}>再連點畫面 3 下</strong>即可全部恢復！
+              </p>
+            </div>
+          </div>
+          {onEnterElderPureMode && (
+            <button
+              type="button"
+              onClick={onEnterElderPureMode}
+              className="h-10 px-4 rounded-lg bg-[#E5A93B] hover:bg-[#D4972C] text-[#0B0C0E] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <Camera className="w-4 h-4" />
+              <span>立即進入長輩極簡純拍</span>
+            </button>
+          )}
+        </section>
+
+        {/* 0-C. 傳送至「會員購買／體驗月租 AI 系統主頁」快捷按鈕 */}
         {onQuickSendToAiSystem && (
           <section
             style={{ backgroundColor: cardBg }}
-            className={`rounded-xl border-2 border-[#E5A93B]/70 p-4 sm:p-5 space-y-4`}
+            className={`rounded-xl border ${borderCls} p-4 sm:p-5 space-y-4`}
           >
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="space-y-1 min-w-0">
@@ -258,11 +721,11 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
                   </h2>
                 </div>
                 <p className={`text-xs ${mutedCls}`}>
-                  點選下方任一已購或體驗月租 AI 系統，即自動把最新拍攝照片／錄影寫入該系統主頁並直接跳轉前往。
+                  點選下方任一已購或體驗月租 AI 系統，即把最新拍攝照片／錄影寫入該系統主頁並直接跳轉前往查看排版。
                 </p>
               </div>
 
-              {/* Latest Media Status Pill-Free Strip */}
+              {/* Latest Media Status Strip */}
               <div
                 className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border shrink-0 max-w-full ${subCardCls}`}
               >
@@ -384,19 +847,21 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
                   type="button"
                   onClick={() => onApplyErpScenario(sc.id)}
                   className={`text-left p-3.5 rounded-lg border transition-colors cursor-pointer flex flex-col justify-between gap-2 ${
-                    active
-                      ? 'bg-[#E5A93B]/15 border-[#E5A93B]'
-                      : subCardCls
+                    active ? 'bg-[#E5A93B]/15 border-[#E5A93B]' : subCardCls
                   }`}
                 >
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className={`text-xs font-bold ${headingCls}`}>{sc.label}</span>
-                      {active && <span className="text-[11px] font-semibold text-[#E5A93B]">套用中</span>}
+                      {active && (
+                        <span className="text-[11px] font-semibold text-[#E5A93B]">套用中</span>
+                      )}
                     </div>
                     <p className={`text-[11px] leading-relaxed ${mutedCls}`}>{sc.description}</p>
                   </div>
-                  <div className={`text-[11px] font-mono pt-2 border-t ${borderCls} flex items-center justify-between ${mutedCls}`}>
+                  <div
+                    className={`text-[11px] font-mono pt-2 border-t ${borderCls} flex items-center justify-between ${mutedCls}`}
+                  >
                     <span>目標表：{sc.targetTable}</span>
                     <span className="text-[#E5A93B]">{sc.recommendedAspect}</span>
                   </div>
@@ -415,7 +880,9 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
             <div className="flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-[#E5A93B]" />
               <div>
-                <h2 className={`text-sm font-bold ${headingCls}`}>照片時間戳記浮水印（瀏覽器 Canvas 燒錄）</h2>
+                <h2 className={`text-sm font-bold ${headingCls}`}>
+                  照片時間戳記浮水印（瀏覽器 Canvas 燒錄）
+                </h2>
                 <p className={`text-xs ${mutedCls}`}>
                   物流出貨、驗收或退貨存證建議開啟，輸出時直接將單號與精準時間寫入影像左下角。
                 </p>
@@ -570,7 +1037,7 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
               <div>
                 <div className={`text-xs font-semibold ${headingCls}`}>樂齡大字中文語音提示</div>
                 <div className={`text-[11px] ${mutedCls}`}>
-                  於樂齡大字模式下播報倒數、拍照完成與錄影開始／結束語音。
+                  於樂齡大字與連點 3 下極簡純拍模式下，播報倒數、拍照完成與錄影開始／結束語音。
                 </div>
               </div>
             </div>

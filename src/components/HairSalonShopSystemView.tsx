@@ -59,6 +59,7 @@ import { HairSalonPosInventoryClientTab } from './HairSalonPosInventoryClientTab
 import { LightBoxCameraStudioView } from './LightBoxCameraStudioView';
 import { SystemLightBoxShowcaseStrip } from './lightbox/SystemLightBoxShowcaseStrip';
 import {
+  NATIVE_PUBLISHED_EVENT,
   compressLightBoxPhotoToDataUrl,
   saveSystemLightBoxAttachment,
 } from '../services/lightBoxErpRouter';
@@ -163,6 +164,22 @@ export const HairSalonShopSystemView: React.FC<HairSalonShopSystemViewProps> = (
   useEffect(() => writeSalonStorage(SALON_STORAGE_KEYS.CONSUMABLES, consumables), [consumables]);
   useEffect(() => writeSalonStorage(SALON_STORAGE_KEYS.MOVEMENTS, movements), [movements]);
   useEffect(() => writeSalonStorage(SALON_STORAGE_KEYS.CLIENTS, clients), [clients]);
+
+  // 即時接收「光匣 → 拍攝設定表單大綱」每拍一張自動建立的原生美髮服務卡
+  useEffect(() => {
+    const onNativePublished = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ targetId?: string; createdTitle?: string }>).detail;
+      if (detail?.targetId !== 'hair_salon_pos') return;
+      setServices(
+        readSalonStorage<SalonServiceItem[]>(SALON_STORAGE_KEYS.SERVICES, DEFAULT_SALON_SERVICES)
+      );
+      if (detail.createdTitle) {
+        showToast(`光匣已自動新增服務作品卡「${detail.createdTitle}」，有空可點選微調價位與細節！`);
+      }
+    };
+    window.addEventListener(NATIVE_PUBLISHED_EVENT, onNativePublished);
+    return () => window.removeEventListener(NATIVE_PUBLISHED_EVENT, onNativePublished);
+  }, []);
 
   // Generate QR Code for Salon Counter Standee
   const salonPortalUrl = useMemo(() => {

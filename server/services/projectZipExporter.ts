@@ -208,7 +208,7 @@ export function buildProjectSourceZip(
 /**
  * GitHub Web UI ("Upload files") rejects > 100 files in a single drag-and-drop.
  * Splits the repository cleanly into two GitHub-web-safe archives:
- * - Part 1: All source code, server, configs, and Code-v3.6.gs (96 files, < 100 GitHub web limit)
+ * - Part 1: All source code, server, configs, and Code-v3.7.gs (95 files, < 100 GitHub web limit)
  * - Part 2: All image assets under src/assets/images/ (19 files)
  */
 export function buildGitHubWebPartZip(

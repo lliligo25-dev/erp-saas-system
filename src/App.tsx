@@ -58,6 +58,15 @@ import { MobileDeviceShell, MobilePhonePreset } from './components/MobileDeviceS
 import welcomeSplashImg from './assets/images/welcome_splash_1795778610216.jpg';
 import { Search, RotateCcw, ShieldCheck, Menu, Camera } from 'lucide-react';
 import type { LightBoxErpContext, LightBoxMediaItem } from './services/lightBoxMediaStore';
+import {
+  NATIVE_PUBLISHED_EVENT,
+  LightBoxNativePublishPayload,
+  consumePendingErpBridgeRecords,
+} from './services/lightBoxErpRouter';
+import {
+  ensurePendingSyncAutoFlushListeners,
+  syncTaskWithReliableOutbox,
+} from './services/pendingSyncQueue';
 
 // 方案 B 保密原則：總部機密儀表板、閉環清算器、全網樹圖與 GAS/MySQL 程式碼僅動態延遲載入，
 // 一般會員、營業店、教育中心與未登入訪客的瀏覽器永遠不會下載到總部模組程式碼。
@@ -336,6 +345,60 @@ export default function App() {
     window.addEventListener('erp-lightbox-jump-system', onLightBoxJump);
     return () => window.removeEventListener('erp-lightbox-jump-system', onLightBoxJump);
   }, [session?.role]);
+
+  // 橋接「光匣表單大綱每拍自動原生上架」至 erpEngine（活動花絮、通訊錄）與可靠雲端補傳佇列
+  useEffect(() => {
+    const applyNativeBridgeRecord = (payload: LightBoxNativePublishPayload) => {
+      if (!payload) return;
+      if (payload.workspaceSysKey === 'EVENT_M') {
+        erpEngine.addEvent({
+          status: payload.category || '會議',
+          eventTheme: payload.createdTitle,
+          date: payload.date,
+          location: payload.locationOrStaff || '活動現場',
+          budget: Math.max(0, Number(payload.price) || 0),
+          leader: payload.unitOrDuration || payload.operatorName || '光匣快拍',
+          notes: payload.notes || '光匣自動上架（可稍後微調）',
+          photoUrl: payload.photoDataUrl,
+        });
+        setStats(erpEngine.getStats());
+      } else if (payload.workspaceSysKey === 'CONTACT_M') {
+        erpEngine.addContact({
+          status: payload.category || '親朋好友',
+          name: payload.createdTitle,
+          phone: payload.unitOrDuration || '0900-000-000',
+          address: [payload.locationOrStaff, payload.notes].filter(Boolean).join(' · '),
+          photoUrl: payload.photoDataUrl,
+          ownerMid: payload.memberMid || session?.userId || 'A-00064',
+        });
+        setStats(erpEngine.getStats());
+      } else if (payload.workspaceSysKey && payload.dynamicRecord && payload.recordId) {
+        ensurePendingSyncAutoFlushListeners();
+        void syncTaskWithReliableOutbox({
+          taskId: `WS:${payload.memberMid}:${payload.workspaceSysKey}:${payload.recordId}`,
+          kind: 'WORKSPACE_RECORD',
+          memberMid: payload.memberMid,
+          sysType: payload.workspaceSysKey,
+          recordId: payload.recordId,
+          record: payload.dynamicRecord,
+          createdAt: Date.now(),
+          attempts: 0,
+        });
+      }
+    };
+
+    const pending = consumePendingErpBridgeRecords();
+    pending.forEach(applyNativeBridgeRecord);
+
+    const onNativePublished = (ev: Event) => {
+      const detail = (ev as CustomEvent<LightBoxNativePublishPayload>).detail;
+      // Consume queue to avoid double-processing if already queued by router
+      consumePendingErpBridgeRecords();
+      if (detail) applyNativeBridgeRecord(detail);
+    };
+    window.addEventListener(NATIVE_PUBLISHED_EVENT, onNativePublished);
+    return () => window.removeEventListener(NATIVE_PUBLISHED_EVENT, onNativePublished);
+  }, [session?.userId]);
 
   const handleChangeFontPrefs = (next: FontPreferences) => {
     setFontPrefs(next);
@@ -647,7 +710,7 @@ export default function App() {
                   ? 'logistics_proof'
                   : 'product_catalog',
             operatorName: session?.displayName || '產銷操作員',
-            distributorId: session?.role === 'MEMBER' ? session.userId : '',
+            distributorId: session?.userId || 'A-00064',
             role: session?.role || 'HQ_STAFF',
             autoWatermark: session?.role === 'STORE',
             recommendedAspect:
