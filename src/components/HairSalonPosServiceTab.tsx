@@ -18,6 +18,7 @@ import {
   Minus,
   PauseCircle,
   Pencil,
+  Play,
   Plus,
   Scissors,
   Search,
@@ -48,6 +49,7 @@ import {
   SALON_FREE_PHOTO_GALLERY,
   resolveSalonServiceImage,
 } from '../services/hairSalonPosPhotos';
+import { InlineLightBoxVideoModal } from './lightbox/InlineLightBoxVideoModal';
 
 interface HairSalonPosServiceTabProps {
   isLightTheme: boolean;
@@ -136,6 +138,7 @@ export const HairSalonPosServiceTab: React.FC<HairSalonPosServiceTabProps> = ({
 
   // Configure modal when clicking a service card
   const [configService, setConfigService] = useState<SalonServiceItem | null>(null);
+  const [playingVideo, setPlayingVideo] = useState<{ mediaId: string; title: string } | null>(null);
   const [configLength, setConfigLength] = useState<SalonHairLengthKey>('SHORT');
   const [configStylistId, setConfigStylistId] = useState<string>(defaultStylistId);
   const [configAddons, setConfigAddons] = useState<string[]>([]);
@@ -658,6 +661,21 @@ export const HairSalonPosServiceTab: React.FC<HairSalonPosServiceTabProps> = ({
                   !srv.available ? 'opacity-55' : ''
                 }`}
               >
+                {srv.lightBoxVideoId && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPlayingVideo({ mediaId: srv.lightBoxVideoId!, title: srv.name });
+                    }}
+                    title="播放髮型作品影片"
+                    className="absolute top-2.5 right-2.5 z-20 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-rose-600/95 hover:bg-rose-500 text-white text-[11px] font-extrabold shadow-lg border border-white/25 cursor-pointer"
+                  >
+                    <Play className="w-3 h-3 fill-white" />
+                    <span>播放影片</span>
+                  </button>
+                )}
+
                 {/* 4:3 Editorial Salon Photo */}
                 <button
                   type="button"
@@ -1277,6 +1295,12 @@ export const HairSalonPosServiceTab: React.FC<HairSalonPosServiceTabProps> = ({
           </div>
         </div>
       )}
+
+      <InlineLightBoxVideoModal
+        videoMediaId={playingVideo?.mediaId || null}
+        title={playingVideo?.title}
+        onClose={() => setPlayingVideo(null)}
+      />
     </div>
   );
 };

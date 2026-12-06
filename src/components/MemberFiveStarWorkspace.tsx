@@ -32,6 +32,7 @@ import {
 } from './SeniorPhotoReceiptModal';
 import { LightBoxCameraStudioView } from './LightBoxCameraStudioView';
 import { SystemLightBoxShowcaseStrip } from './lightbox/SystemLightBoxShowcaseStrip';
+import { InlineLightBoxVideoModal } from './lightbox/InlineLightBoxVideoModal';
 import {
   NATIVE_PUBLISHED_EVENT,
   compressLightBoxPhotoToDataUrl,
@@ -538,6 +539,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
 }) => {
   const [refreshTick, setRefreshTick] = useState(0);
   const triggerRefresh = () => setRefreshTick((t) => t + 1);
+  const [playingCardVideo, setPlayingCardVideo] = useState<{ mediaId: string; title: string } | null>(null);
   const [workspaceCloudSyncing, setWorkspaceCloudSyncing] = useState(false);
   const lastCloudPullAtRef = useRef<number>(0);
   const lastWorkspaceSyncPromiseRef = useRef<Promise<{ synced: boolean }>>(
@@ -2382,8 +2384,11 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
       ? upgradeHdPhotoUrl(item.photoUrl, mode === 'preview' ? 1920 : 1200)
       : resolveAiModuleCoverImage(item.baseKey);
 
+    const videoIdRaw = item.rawFields?.['光匣影片ID'];
+    const videoMediaId = typeof videoIdRaw === 'string' && videoIdRaw.trim() ? videoIdRaw.trim() : null;
+
     return (
-      <div className="salon-photo-frame w-full h-full flex items-center justify-center">
+      <div className="salon-photo-frame w-full h-full flex items-center justify-center relative">
         <img
           src={resolvedSrc}
           alt={item.title}
@@ -2401,6 +2406,20 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
               : 'salon-photo-img w-full h-full object-cover object-center relative z-10 group-hover:scale-[1.04]'
           }
         />
+        {videoMediaId && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setPlayingCardVideo({ mediaId: videoMediaId, title: item.title });
+            }}
+            title="直接播放光匣影片"
+            className="absolute top-2 right-2 z-20 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-rose-600/95 hover:bg-rose-500 text-white text-[11px] font-extrabold shadow-lg border border-white/25 cursor-pointer"
+          >
+            <Play className="w-3 h-3 fill-white" />
+            <span>播放影片</span>
+          </button>
+        )}
       </div>
     );
   };
@@ -7091,6 +7110,11 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
       >
         {workspaceCardContent}
       </main>
+      <InlineLightBoxVideoModal
+        videoMediaId={playingCardVideo?.mediaId || null}
+        title={playingCardVideo?.title}
+        onClose={() => setPlayingCardVideo(null)}
+      />
     </>
   );
 };

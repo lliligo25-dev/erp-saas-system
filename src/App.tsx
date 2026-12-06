@@ -101,6 +101,11 @@ const LightBoxCameraStudioView = lazy(() =>
     default: m.LightBoxCameraStudioView,
   }))
 );
+const LightBoxLiveRoomView = lazy(() =>
+  import('./components/lightbox/LightBoxLiveRoomView').then((m) => ({
+    default: m.LightBoxLiveRoomView,
+  }))
+);
 
 const VIEWPORT_MODE_STORAGE_KEY = 'ais_viewport_mode';
 const MOBILE_PRESET_STORAGE_KEY = 'ais_mobile_phone_preset';
@@ -177,6 +182,16 @@ export default function App() {
     if (typeof window === 'undefined') return false;
     const p = new URLSearchParams(window.location.search).get('portal');
     return p === 'lightbox' || p === 'camera';
+  });
+  const [liveRoomPortalParam, setLiveRoomPortalParam] = useState<{
+    active: boolean;
+    roomId: string;
+  }>(() => {
+    if (typeof window === 'undefined') return { active: false, roomId: '' };
+    const sp = new URLSearchParams(window.location.search);
+    const p = sp.get('portal');
+    const r = (sp.get('room') || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24);
+    return { active: p === 'live' || Boolean(r && p === 'live'), roomId: r };
   });
 
   const [authChecked, setAuthChecked] = useState<boolean>(false);
@@ -725,6 +740,36 @@ export default function App() {
           exitLabel={session ? '返回 ERP' : '返回首頁'}
         />
       </Suspense>
+    );
+  }
+
+  // Standalone Public Live Broadcast & 2-Way Video Call Room (?portal=live&room=LIVE-XXXXXX)
+  if (liveRoomPortalParam.active) {
+    return (
+      <div className="min-h-screen h-screen bg-[#0B0C0E] text-[#F3F4F6] flex flex-col overflow-hidden">
+        <Suspense
+          fallback={
+            <div className="flex-1 flex items-center justify-center text-sm font-semibold text-white">
+              正在載入光匣即時直播與雙向視訊對話間...
+            </div>
+          }
+        >
+          <LightBoxLiveRoomView
+            initialRoomId={liveRoomPortalParam.roomId}
+            defaultDisplayName={session?.displayName || ''}
+            onExit={() => {
+              setLiveRoomPortalParam({ active: false, roomId: '' });
+              if (typeof window !== 'undefined') {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('portal');
+                url.searchParams.delete('room');
+                window.history.replaceState({}, '', url.toString());
+              }
+            }}
+            exitLabel={session ? '返回主系統' : '前往登入入口'}
+          />
+        </Suspense>
+      </div>
     );
   }
 

@@ -772,6 +772,7 @@ export async function publishLightBoxMediaToNativeSystem(
       station: outline.kitchenOrStation === 'DRINK' ? 'DRINK' : 'GRILL',
       available: true,
       imageUrl: photoDataUrl,
+      ...(mediaItem.kind === 'video' ? { lightBoxVideoId: mediaItem.id } : {}),
       bom: [],
     };
     writePosStorage(POS_STORAGE_KEYS.MENU, [newDish, ...existingMenu]);
@@ -797,6 +798,7 @@ export async function publishLightBoxMediaToNativeSystem(
       available: true,
       isHot: true,
       imageUrl: photoDataUrl,
+      ...(mediaItem.kind === 'video' ? { lightBoxVideoId: mediaItem.id } : {}),
       description: [outline.locationOrStaff, noteWithBadge].filter(Boolean).join(' · '),
       bom: [],
     };
@@ -826,6 +828,7 @@ export async function publishLightBoxMediaToNativeSystem(
       [schema.catField]: outline.category || schema.cats[0],
       [schema.nameField]: createdTitle,
       照片連結: photoDataUrl,
+      ...(mediaItem.kind === 'video' ? { 光匣影片ID: mediaItem.id } : {}),
       更新時間: nowStr,
     };
 

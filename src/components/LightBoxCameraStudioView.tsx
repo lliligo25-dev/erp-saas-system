@@ -23,6 +23,7 @@ import {
   Palette,
   Pause,
   Play,
+  Radio,
   Save,
   Settings,
   SlidersHorizontal,
@@ -60,7 +61,9 @@ import {
 } from '../services/lightBoxMediaStore';
 import {
   analyzeCanvasHistogram,
+  composeWatermarkLines,
   HistogramMetrics,
+  LightBoxWatermarkPosition,
   renderOpticalFrame,
   renderVirtualStudioSource,
 } from '../services/lightBoxCanvasEngine';
@@ -85,6 +88,7 @@ import {
   LightBoxSettingsView,
   LightBoxStudioSettings,
 } from './lightbox/LightBoxSettingsView';
+import { LightBoxLiveRoomView } from './lightbox/LightBoxLiveRoomView';
 import {
   LightBoxAutoPublishConfig,
   getDefaultOutlineForTarget,
@@ -230,16 +234,106 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
     recommendedAspect: initialContext?.recommendedAspect,
   });
 
-  const [settings, setSettings] = useState<LightBoxStudioSettings>({
-    photoFormat: 'image/jpeg',
-    photoQuality: 0.9,
-    videoBitrateMbps: 4,
-    timelapseIntervalSec: 5,
-    watermarkEnabled: Boolean(initialContext?.autoWatermark || initialContext?.scenario === 'logistics_proof'),
-    watermarkOrderCode: initialContext?.orderCode || initialContext?.productSku || '',
-    watermarkOperator: initialContext?.operatorName || '系統操作員',
-    seniorVoiceEnabled: true,
+  const [settings, setSettings] = useState<LightBoxStudioSettings>(() => {
+    const defaultEnabled = Boolean(
+      initialContext?.autoWatermark || initialContext?.scenario === 'logistics_proof'
+    );
+    const defaults: LightBoxStudioSettings = {
+      photoFormat: 'image/jpeg',
+      photoQuality: 0.9,
+      videoBitrateMbps: 4,
+      timelapseIntervalSec: 5,
+      watermarkEnabled: defaultEnabled,
+      watermarkPosition: 'bottom-left',
+      watermarkOpacity: 0.85,
+      watermarkShowTimestamp: true,
+      watermarkShowOrderCode: true,
+      watermarkShowLocation: true,
+      watermarkOrderCode: initialContext?.orderCode || initialContext?.productSku || '',
+      watermarkLocation: '',
+      watermarkOperator: initialContext?.operatorName || '系統操作員',
+      seniorVoiceEnabled: true,
+    };
+
+    if (typeof window === 'undefined') return defaults;
+    try {
+      const raw = window.localStorage.getItem('erp_lightbox_watermark_layer_v1');
+      if (raw) {
+        const saved = JSON.parse(raw) as Partial<LightBoxStudioSettings>;
+        const validPos: LightBoxWatermarkPosition =
+          saved.watermarkPosition === 'bottom-right' || saved.watermarkPosition === 'center'
+            ? saved.watermarkPosition
+            : 'bottom-left';
+        const validOpacity =
+          typeof saved.watermarkOpacity === 'number' && Number.isFinite(saved.watermarkOpacity)
+            ? Math.max(0.15, Math.min(1, saved.watermarkOpacity))
+            : 0.85;
+        return {
+          ...defaults,
+          watermarkEnabled:
+            initialContext?.autoWatermark || initialContext?.scenario === 'logistics_proof'
+              ? true
+              : typeof saved.watermarkEnabled === 'boolean'
+              ? saved.watermarkEnabled
+              : defaults.watermarkEnabled,
+          watermarkPosition: validPos,
+          watermarkOpacity: validOpacity,
+          watermarkShowTimestamp:
+            typeof saved.watermarkShowTimestamp === 'boolean' ? saved.watermarkShowTimestamp : true,
+          watermarkShowOrderCode:
+            typeof saved.watermarkShowOrderCode === 'boolean' ? saved.watermarkShowOrderCode : true,
+          watermarkShowLocation:
+            typeof saved.watermarkShowLocation === 'boolean' ? saved.watermarkShowLocation : true,
+          watermarkOrderCode:
+            initialContext?.orderCode ||
+            initialContext?.productSku ||
+            (typeof saved.watermarkOrderCode === 'string' ? saved.watermarkOrderCode : ''),
+          watermarkLocation:
+            typeof saved.watermarkLocation === 'string' ? saved.watermarkLocation : '',
+          watermarkOperator:
+            initialContext?.operatorName ||
+            (typeof saved.watermarkOperator === 'string' && saved.watermarkOperator.trim()
+              ? saved.watermarkOperator
+              : defaults.watermarkOperator),
+        };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return defaults;
   });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(
+        'erp_lightbox_watermark_layer_v1',
+        JSON.stringify({
+          watermarkEnabled: settings.watermarkEnabled,
+          watermarkPosition: settings.watermarkPosition,
+          watermarkOpacity: settings.watermarkOpacity,
+          watermarkShowTimestamp: settings.watermarkShowTimestamp,
+          watermarkShowOrderCode: settings.watermarkShowOrderCode,
+          watermarkShowLocation: settings.watermarkShowLocation,
+          watermarkOrderCode: settings.watermarkOrderCode,
+          watermarkLocation: settings.watermarkLocation,
+          watermarkOperator: settings.watermarkOperator,
+        })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [
+    settings.watermarkEnabled,
+    settings.watermarkPosition,
+    settings.watermarkOpacity,
+    settings.watermarkShowTimestamp,
+    settings.watermarkShowOrderCode,
+    settings.watermarkShowLocation,
+    settings.watermarkOrderCode,
+    settings.watermarkLocation,
+    settings.watermarkOperator,
+  ]);
 
   // Capture & Recording States
   const [isRecording, setIsRecording] = useState(false);
@@ -299,7 +393,13 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
     cinemaAssists,
     rollDegrees,
     watermarkEnabled: settings.watermarkEnabled,
+    watermarkPosition: settings.watermarkPosition,
+    watermarkOpacity: settings.watermarkOpacity,
+    watermarkShowTimestamp: settings.watermarkShowTimestamp,
+    watermarkShowOrderCode: settings.watermarkShowOrderCode,
+    watermarkShowLocation: settings.watermarkShowLocation,
     watermarkOrderCode: settings.watermarkOrderCode,
+    watermarkLocation: settings.watermarkLocation,
     watermarkOperator: settings.watermarkOperator,
     tenantId: erpContext.tenantId || '',
     isRecording,
@@ -319,7 +419,13 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
       cinemaAssists,
       rollDegrees,
       watermarkEnabled: settings.watermarkEnabled,
+      watermarkPosition: settings.watermarkPosition,
+      watermarkOpacity: settings.watermarkOpacity,
+      watermarkShowTimestamp: settings.watermarkShowTimestamp,
+      watermarkShowOrderCode: settings.watermarkShowOrderCode,
+      watermarkShowLocation: settings.watermarkShowLocation,
       watermarkOrderCode: settings.watermarkOrderCode,
+      watermarkLocation: settings.watermarkLocation,
       watermarkOperator: settings.watermarkOperator,
       tenantId: erpContext.tenantId || '',
       isRecording,
@@ -337,7 +443,13 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
     cinemaAssists,
     rollDegrees,
     settings.watermarkEnabled,
+    settings.watermarkPosition,
+    settings.watermarkOpacity,
+    settings.watermarkShowTimestamp,
+    settings.watermarkShowOrderCode,
+    settings.watermarkShowLocation,
     settings.watermarkOrderCode,
+    settings.watermarkLocation,
     settings.watermarkOperator,
     erpContext.tenantId,
     isRecording,
@@ -484,28 +596,26 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
     }
   }, [cameraSource, facingMode, micEnabled, showToast, startHardwareCamera]);
 
-  // Build dynamic watermark lines
+  // Build dynamic watermark lines from the Watermark Layer Editor settings
   const buildWatermarkLines = useCallback(
-    (orderCode: string, operatorName: string, tenantId: string): string[] => {
-      const nowStr = new Intl.DateTimeFormat('zh-TW', {
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        hour12: false,
-      }).format(new Date());
-      const lines = [`光匣存證 · ${nowStr}`];
-      const refParts: string[] = [];
-      if (orderCode.trim()) refParts.push(`單號 ${orderCode.trim()}`);
-      if (operatorName.trim()) refParts.push(`人員 ${operatorName.trim()}`);
-      if (tenantId.trim()) refParts.push(tenantId.trim());
-      if (refParts.length > 0) {
-        lines.push(refParts.join(' · '));
-      }
-      return lines;
-    },
+    (p: {
+      watermarkShowTimestamp: boolean;
+      watermarkShowOrderCode: boolean;
+      watermarkShowLocation: boolean;
+      watermarkOrderCode: string;
+      watermarkLocation: string;
+      watermarkOperator: string;
+      tenantId: string;
+    }): string[] =>
+      composeWatermarkLines({
+        showTimestamp: p.watermarkShowTimestamp,
+        showOrderCode: p.watermarkShowOrderCode,
+        showLocation: p.watermarkShowLocation,
+        orderCode: p.watermarkOrderCode,
+        location: p.watermarkLocation,
+        operatorName: p.watermarkOperator,
+        tenantId: p.tenantId,
+      }),
     []
   );
 
@@ -572,9 +682,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
           srcH = vc.height;
         }
 
-        const wmLines = p.watermarkEnabled
-          ? buildWatermarkLines(p.watermarkOrderCode, p.watermarkOperator, p.tenantId)
-          : [];
+        const wmLines = p.watermarkEnabled ? buildWatermarkLines(p) : [];
 
         // 1. Render HUD-assisted live viewfinder canvas
         renderOpticalFrame(previewCanvas, srcEl, srcW, srcH, {
@@ -590,6 +698,8 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
           rollDegrees: p.rollDegrees,
           watermarkEnabled: p.watermarkEnabled,
           watermarkLines: wmLines,
+          watermarkPosition: p.watermarkPosition,
+          watermarkOpacity: p.watermarkOpacity,
           includeHudOverlays: true,
         });
 
@@ -616,6 +726,8 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
             rollDegrees: p.rollDegrees,
             watermarkEnabled: p.watermarkEnabled,
             watermarkLines: wmLines,
+            watermarkPosition: p.watermarkPosition,
+            watermarkOpacity: p.watermarkOpacity,
             includeHudOverlays: false,
           });
         }
@@ -669,9 +781,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
       outCanvas.width = spec.outputWidth;
       outCanvas.height = spec.outputHeight;
 
-      const wmLines = p.watermarkEnabled
-        ? buildWatermarkLines(p.watermarkOrderCode, p.watermarkOperator, p.tenantId)
-        : [];
+      const wmLines = p.watermarkEnabled ? buildWatermarkLines(p) : [];
 
       renderOpticalFrame(outCanvas, srcEl, srcW, srcH, {
         aspectId: p.aspectId,
@@ -686,6 +796,8 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
         rollDegrees: p.rollDegrees,
         watermarkEnabled: p.watermarkEnabled,
         watermarkLines: wmLines,
+        watermarkPosition: p.watermarkPosition,
+        watermarkOpacity: p.watermarkOpacity,
         includeHudOverlays: false,
       });
 
@@ -982,6 +1094,8 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
 
         await saveLightBoxMedia(item);
         setMediaItems((prev) => [item, ...prev]);
+        // Automatically open fullscreen video player preview immediately upon recording stop
+        setLightboxItem(item);
 
         const currentAutoCfg = autoPublishConfigRef.current;
         if (currentAutoCfg.enabled) {
@@ -1479,6 +1593,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
               {(
                 [
                   { id: 'studio' as const, label: '拍攝工作台' },
+                  { id: 'live' as const, label: '直播・視訊通話' },
                   { id: 'library' as const, label: `媒體庫 (${mediaItems.length})` },
                   { id: 'settings' as const, label: '拍攝設定' },
                 ] as const
@@ -1491,11 +1606,16 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
                     onClick={() => setActiveTab(tab.id)}
                     className={`relative py-1.5 ${
                       isSenior ? 'text-base' : 'text-sm'
-                    } font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                      active ? 'text-[#E5A93B]' : `${shellMuted} hover:text-[#E5A93B]`
+                    } font-semibold whitespace-nowrap transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                      active
+                        ? 'text-[#E5A93B]'
+                        : tab.id === 'live'
+                        ? 'text-rose-400 hover:text-rose-300'
+                        : `${shellMuted} hover:text-[#E5A93B]`
                     }`}
                   >
-                    {tab.label}
+                    {tab.id === 'live' && <Radio className="w-3.5 h-3.5 text-rose-500 animate-pulse" />}
+                    <span>{tab.label}</span>
                     {active && (
                       <span className="absolute left-0 right-0 -bottom-[15px] h-[2px] bg-[#E5A93B]" />
                     )}
@@ -2218,6 +2338,16 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
           </div>
         )}
 
+        {activeTab === 'live' && (
+          <LightBoxLiveRoomView
+            defaultDisplayName={settings.watermarkOperator || erpContext.operatorName || '主播'}
+            latestItem={latestItem}
+            onExit={() => setActiveTab('studio')}
+            exitLabel="回到拍攝工作台"
+            isSenior={isSenior}
+          />
+        )}
+
         {activeTab === 'library' && (
           <LightBoxMediaLibrary
             items={mediaItems}
@@ -2251,18 +2381,19 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
           />
         )}
 
-        {/* ================= TABLET & MOBILE BOTTOM 3-TAB NAVIGATION ================= */}
+        {/* ================= TABLET & MOBILE BOTTOM 4-TAB NAVIGATION ================= */}
         {!elderPureMode && isCompactViewport && !showOnlyPhotoVideoBottom && (
           <nav
             aria-label="光匣行動底部導覽"
             style={{ backgroundColor: activeTheme.cardHex }}
-            className={`shrink-0 h-14 border-t ${shellBorder} grid grid-cols-3`}
+            className={`shrink-0 h-14 border-t ${shellBorder} grid grid-cols-4`}
           >
             {(
               [
-                { id: 'studio' as const, label: '拍攝工作台', icon: Camera },
-                { id: 'library' as const, label: `媒體庫 (${mediaItems.length})`, icon: FolderOpen },
-                { id: 'settings' as const, label: '拍攝設定', icon: Settings },
+                { id: 'studio' as const, label: '拍攝', icon: Camera },
+                { id: 'live' as const, label: '直播視訊', icon: Radio },
+                { id: 'library' as const, label: `媒體庫(${mediaItems.length})`, icon: FolderOpen },
+                { id: 'settings' as const, label: '設定', icon: Settings },
               ] as const
             ).map((tab) => {
               const Icon = tab.icon;
@@ -2273,7 +2404,11 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
                   className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer transition-colors ${
-                    active ? 'text-[#E5A93B]' : `${shellMuted} hover:text-[#E5A93B]`
+                    active
+                      ? 'text-[#E5A93B]'
+                      : tab.id === 'live'
+                      ? 'text-rose-400 hover:text-rose-300'
+                      : `${shellMuted} hover:text-[#E5A93B]`
                   }`}
                 >
                   <Icon className="w-4 h-4" />

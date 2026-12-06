@@ -22,6 +22,60 @@ export interface HistogramMetrics {
   highlightClipPct: number;
 }
 
+export type LightBoxWatermarkPosition = 'bottom-left' | 'bottom-right' | 'center';
+
+export interface LightBoxWatermarkComposeOptions {
+  showTimestamp: boolean;
+  showOrderCode: boolean;
+  showLocation: boolean;
+  orderCode: string;
+  location: string;
+  operatorName?: string;
+  tenantId?: string;
+  now?: Date;
+}
+
+/**
+ * Composes dynamic watermark overlay lines strictly from the enabled layer fields
+ * (timestamp, order code, shooting location, and optional operator).
+ */
+export function composeWatermarkLines(opts: LightBoxWatermarkComposeOptions): string[] {
+  const lines: string[] = [];
+
+  if (opts.showTimestamp) {
+    const nowStr = new Intl.DateTimeFormat('zh-TW', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }).format(opts.now ?? new Date());
+    lines.push(`光匣存證 · ${nowStr}`);
+  }
+
+  if (opts.showOrderCode) {
+    const code = opts.orderCode.trim();
+    const op = opts.operatorName?.trim() || '';
+    const tenant = opts.tenantId?.trim() || '';
+    const parts: string[] = [`訂單編號 ${code || '未填單號'}`];
+    if (op) {
+      parts.push(`人員 ${op}`);
+    } else if (tenant) {
+      parts.push(tenant);
+    }
+    lines.push(parts.join(' · '));
+  }
+
+  if (opts.showLocation) {
+    const loc = opts.location.trim();
+    lines.push(`拍攝地 ${loc || '現場實拍'}`);
+  }
+
+  return lines;
+}
+
 export interface OpticalRenderParams {
   aspectId: LightBoxAspectId;
   centerLock: boolean;
@@ -35,6 +89,8 @@ export interface OpticalRenderParams {
   rollDegrees: number;
   watermarkEnabled: boolean;
   watermarkLines: string[];
+  watermarkPosition?: LightBoxWatermarkPosition;
+  watermarkOpacity?: number; // 0.15 - 1.0
   includeHudOverlays: boolean;
 }
 
@@ -372,7 +428,14 @@ export function renderOpticalFrame(
 
   // Timestamp & ERP order watermark burn-in (burned into both preview & exported photo/video)
   if (params.watermarkEnabled && params.watermarkLines.length > 0) {
-    drawWatermarkOverlay(ctx, w, h, params.watermarkLines);
+    drawWatermarkOverlay(
+      ctx,
+      w,
+      h,
+      params.watermarkLines,
+      params.watermarkPosition ?? 'bottom-left',
+      params.watermarkOpacity ?? 0.85
+    );
   }
 
   // Viewfinder-only overlays (NEVER burned into exported photo/video when includeHudOverlays = false)
@@ -395,18 +458,25 @@ export function renderOpticalFrame(
   }
 }
 
-function drawWatermarkOverlay(
+export function drawWatermarkOverlay(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-  lines: string[]
+  lines: string[],
+  position: LightBoxWatermarkPosition = 'bottom-left',
+  opacity = 0.85
 ): void {
-  const fontSize = Math.max(12, Math.round(Math.min(w, h) * 0.024));
-  const lineH = Math.round(fontSize * 1.42);
-  const padX = Math.round(fontSize * 0.9);
-  const padY = Math.round(fontSize * 0.65);
+  if (!lines.length) return;
+  const safeOpacity = Math.max(0.15, Math.min(1, Number.isFinite(opacity) ? opacity : 0.85));
+  const minEdge = Math.min(w, h);
+  const fontSize = Math.max(12, Math.round(minEdge * 0.025));
+  const lineH = Math.round(fontSize * 1.44);
+  const padX = Math.round(fontSize * 0.95);
+  const padY = Math.round(fontSize * 0.68);
+  const margin = Math.max(10, Math.round(minEdge * 0.028));
 
   ctx.save();
+  ctx.globalAlpha = safeOpacity;
   ctx.font = `600 ${fontSize}px "JetBrains Mono", "Noto Sans TC", monospace`;
 
   let maxTextW = 0;
@@ -414,23 +484,58 @@ function drawWatermarkOverlay(
     maxTextW = Math.max(maxTextW, ctx.measureText(line).width);
   }
 
-  const boxW = Math.min(w - padX * 2, maxTextW + padX * 2);
+  const boxW = Math.min(w - margin * 2, maxTextW + padX * 2);
   const boxH = lines.length * lineH + padY * 1.5;
-  const x = padX;
-  const y = h - boxH - padX;
 
-  ctx.fillStyle = 'rgba(11, 12, 14, 0.78)';
-  ctx.fillRect(x, y, boxW, boxH);
-  ctx.strokeStyle = 'rgba(229, 169, 59, 0.75)';
-  ctx.lineWidth = Math.max(1, Math.round(fontSize * 0.1));
-  ctx.strokeRect(x, y, boxW, boxH);
+  let x = margin;
+  let y = h - boxH - margin;
+  let align: CanvasTextAlign = 'left';
+  let textX = x + padX;
 
-  ctx.fillStyle = '#F8FAFC';
+  if (position === 'bottom-right') {
+    x = w - boxW - margin;
+    y = h - boxH - margin;
+    align = 'right';
+    textX = x + boxW - padX;
+  } else if (position === 'center') {
+    x = (w - boxW) * 0.5;
+    y = (h - boxH) * 0.5;
+    align = 'center';
+    textX = x + boxW * 0.5;
+  }
+
+  const radius = Math.max(6, Math.round(fontSize * 0.4));
+  ctx.fillStyle = position === 'center' ? 'rgba(11, 12, 14, 0.68)' : 'rgba(11, 12, 14, 0.78)';
+  ctx.beginPath();
+  ctx.roundRect(x, y, boxW, boxH, radius);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(229, 169, 59, 0.85)';
+  ctx.lineWidth = Math.max(1.25, Math.round(fontSize * 0.1));
+  ctx.stroke();
+
+  // Accent bar inside watermark badge for crisp visual anchor
+  ctx.fillStyle = '#E5A93B';
+  if (position === 'center') {
+    const barW = Math.min(boxW * 0.36, 56);
+    ctx.fillRect(x + (boxW - barW) * 0.5, y + 3, barW, Math.max(2, Math.round(fontSize * 0.14)));
+  } else if (position === 'bottom-right') {
+    ctx.fillRect(x + boxW - Math.max(3, Math.round(fontSize * 0.18)) - 2, y + padY * 0.7, Math.max(3, Math.round(fontSize * 0.18)), boxH - padY * 1.4);
+  } else {
+    ctx.fillRect(x + 2, y + padY * 0.7, Math.max(3, Math.round(fontSize * 0.18)), boxH - padY * 1.4);
+  }
+
+  ctx.textAlign = align;
   ctx.textBaseline = 'top';
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+  ctx.shadowBlur = 3;
+  ctx.shadowOffsetY = 1;
+
   lines.forEach((line, idx) => {
-    ctx.fillStyle = idx === 0 ? '#E5A93B' : '#F1F5F9';
-    ctx.fillText(line, x + padX, y + padY * 0.8 + idx * lineH, boxW - padX * 2);
+    ctx.fillStyle = idx === 0 ? '#E5A93B' : '#F8FAFC';
+    ctx.fillText(line, textX, y + padY * 0.8 + idx * lineH, boxW - padX * 2);
   });
+
   ctx.restore();
 }
 

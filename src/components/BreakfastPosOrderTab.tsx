@@ -18,6 +18,7 @@ import {
   PauseCircle,
   Pencil,
   Phone,
+  Play,
   Plus,
   Receipt,
   Save,
@@ -57,6 +58,7 @@ import {
 } from '../services/breakfastPosPhotos';
 import { EditableSelect } from './EditableSelect';
 import { FreeImageSearchPicker } from './FreeImageSearchPicker';
+import { InlineLightBoxVideoModal } from './lightbox/InlineLightBoxVideoModal';
 
 interface BreakfastPosOrderTabProps {
   shopName: string;
@@ -367,6 +369,7 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
   const [dragOverDishId, setDragOverDishId] = useState<string | null>(null);
   const [pendingDishForModifiers, setPendingDishForModifiers] =
     useState<BreakfastPosMenuItem | null>(null);
+  const [playingVideo, setPlayingVideo] = useState<{ mediaId: string; title: string } | null>(null);
   const [pendingDishQty, setPendingDishQty] = useState<number>(1);
   const [showCrudModifierManager, setShowCrudModifierManager] = useState<boolean>(false);
   const [editingDishModifiersInPopup, setEditingDishModifiersInPopup] = useState<boolean>(false);
@@ -1875,6 +1878,24 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
                         >
                           <GripVertical className="w-3.5 h-3.5" />
                           <span>拖曳</span>
+                        </button>
+                      )}
+
+                      {dish.lightBoxVideoId && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPlayingVideo({
+                              mediaId: dish.lightBoxVideoId!,
+                              title: dish.name,
+                            });
+                          }}
+                          title="播放餐點實拍影片"
+                          className="absolute top-2 right-2 z-20 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-rose-600/95 hover:bg-rose-500 text-white text-[11px] font-extrabold shadow-lg border border-white/25 cursor-pointer"
+                        >
+                          <Play className="w-3 h-3 fill-white" />
+                          <span>播放影片</span>
                         </button>
                       )}
 
@@ -3493,6 +3514,12 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
           </div>
         );
       })()}
+
+      <InlineLightBoxVideoModal
+        videoMediaId={playingVideo?.mediaId || null}
+        title={playingVideo?.title}
+        onClose={() => setPlayingVideo(null)}
+      />
     </div>
   );
 };
