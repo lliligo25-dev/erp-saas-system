@@ -6,23 +6,35 @@
 import React, { useEffect, useRef } from 'react';
 import {
   Camera,
+  Check,
+  Clock,
   Film,
   FlipHorizontal2,
   FolderOpen,
   Grid3X3,
+  Images,
   Laptop,
+  Link2,
   Lock,
+  Mic,
+  MicOff,
   Monitor,
+  Palette,
+  Pause,
+  Play,
   RefreshCw,
   RotateCcw,
+  Save,
   Settings,
   Sliders,
+  SlidersHorizontal,
   Smartphone,
   Tablet,
   Timer,
   Unlock,
   Video,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import {
   DEFAULT_GRADING,
@@ -41,9 +53,34 @@ import {
   LightBoxInterfaceMode,
   LightBoxMediaItem,
 } from '../../services/lightBoxMediaStore';
+import {
+  BREAKFAST_POS_THEMES,
+  BreakfastPosThemeId,
+  BreakfastPosThemeOption,
+} from '../../services/breakfastPosEngine';
 import { HistogramMetrics } from '../../services/lightBoxCanvasEngine';
 
 export type LightBoxMainTab = 'studio' | 'library' | 'settings';
+
+export interface LightBoxBottomBarConfig {
+  hideExtraControlsInDrawers: boolean;
+  showThumbLibrary: boolean;
+  showBurst: boolean;
+  showTimelapse: boolean;
+  showZoom: boolean;
+  showMic: boolean;
+  showReturnBtn: boolean;
+}
+
+export const DEFAULT_LIGHTBOX_BOTTOM_BAR_CONFIG: LightBoxBottomBarConfig = {
+  hideExtraControlsInDrawers: true,
+  showThumbLibrary: false,
+  showBurst: false,
+  showTimelapse: false,
+  showZoom: false,
+  showMic: false,
+  showReturnBtn: false,
+};
 
 interface LeftDrawerProps {
   open: boolean;
@@ -70,6 +107,25 @@ interface LeftDrawerProps {
   onChangeGridOverlay: (grid: LightBoxGridOverlay) => void;
   timerSec: 0 | 3 | 5 | 10;
   onChangeTimerSec: (sec: 0 | 3 | 5 | 10) => void;
+  activeTheme: BreakfastPosThemeOption;
+  onChangeTheme: (id: BreakfastPosThemeId) => void;
+  crudMode: boolean;
+  onRequestCrudUnlock: () => void;
+  onSaveAndLockCrud: () => void;
+  bottomConfig: LightBoxBottomBarConfig;
+  onChangeBottomConfig: (next: LightBoxBottomBarConfig) => void;
+  latestItem: LightBoxMediaItem | null;
+  returnTargetLabel?: string;
+  attachingReturn?: boolean;
+  onReturnLatestToErp?: () => void;
+  isRecording: boolean;
+  isRecordPaused: boolean;
+  onTogglePauseRecording: () => void;
+  onVideoSnapshot: () => void;
+  isBurstRunning: boolean;
+  onBurstCapture: () => void;
+  timelapseActive: boolean;
+  onToggleTimelapse: () => void;
 }
 
 export const LightBoxLeftDrawer: React.FC<LeftDrawerProps> = ({
@@ -97,9 +153,37 @@ export const LightBoxLeftDrawer: React.FC<LeftDrawerProps> = ({
   onChangeGridOverlay,
   timerSec,
   onChangeTimerSec,
+  activeTheme,
+  onChangeTheme,
+  crudMode,
+  onRequestCrudUnlock,
+  onSaveAndLockCrud,
+  bottomConfig,
+  onChangeBottomConfig,
+  latestItem,
+  returnTargetLabel,
+  attachingReturn,
+  onReturnLatestToErp,
+  isRecording,
+  isRecordPaused,
+  onTogglePauseRecording,
+  onVideoSnapshot,
+  isBurstRunning,
+  onBurstCapture,
+  timelapseActive,
+  onToggleTimelapse,
 }) => {
   const isSenior = interfaceMode === 'senior';
   const currentSpec = getAspectSpec(aspectId);
+  const darkThemes = BREAKFAST_POS_THEMES.filter((t) => !t.isLight);
+  const lightThemes = BREAKFAST_POS_THEMES.filter((t) => t.isLight);
+  const isLight = activeTheme.isLight;
+  const drawerBorder = isLight ? 'border-slate-200' : 'border-[#262B36]';
+  const drawerText = isLight ? 'text-slate-900' : 'text-[#F3F4F6]';
+  const drawerMuted = isLight ? 'text-slate-500' : 'text-[#9CA3AF]';
+  const drawerItemBg = isLight
+    ? 'bg-slate-100 border-slate-200 text-slate-800 hover:border-slate-400'
+    : 'bg-[#0B0C0E] border-[#262B36] text-[#E5E7EB] hover:border-[#4B5563]';
 
   return (
     <div
@@ -113,22 +197,26 @@ export const LightBoxLeftDrawer: React.FC<LeftDrawerProps> = ({
         role="dialog"
         aria-modal={open}
         aria-label="左側光匣功能選單"
-        className={`absolute inset-y-0 left-0 w-[330px] max-w-[90%] bg-[#15181F] border-r border-[#262B36] text-[#F3F4F6] flex flex-col transform transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        style={{ backgroundColor: activeTheme.cardHex }}
+        className={`absolute inset-y-0 left-0 w-[336px] max-w-[92%] border-r ${drawerBorder} ${drawerText} flex flex-col transform transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
           open ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
         {/* Header */}
-        <div className="h-14 px-4 border-b border-[#262B36] flex items-center justify-between shrink-0 bg-[#0B0C0E]">
+        <div
+          style={{ backgroundColor: activeTheme.canvasHex }}
+          className={`h-14 px-4 border-b ${drawerBorder} flex items-center justify-between shrink-0`}
+        >
           <div className="min-w-0">
-            <div className={`${isSenior ? 'text-base' : 'text-sm'} font-bold tracking-tight text-white truncate`}>
-              光匣｜拍攝控制選單
+            <div className={`${isSenior ? 'text-base' : 'text-sm'} font-bold tracking-tight truncate`}>
+              光匣｜拍攝控制與主題選單
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="關閉左側選單"
-            className="w-10 h-10 rounded-lg bg-[#15181F] hover:bg-[#1E232D] border border-[#262B36] text-[#E5E7EB] flex items-center justify-center cursor-pointer shrink-0"
+            className={`w-10 h-10 rounded-lg border flex items-center justify-center cursor-pointer shrink-0 ${drawerItemBg}`}
           >
             <X className="w-4 h-4" />
           </button>
@@ -136,9 +224,363 @@ export const LightBoxLeftDrawer: React.FC<LeftDrawerProps> = ({
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
+          {/* 0A. 解鎖頁面修改（CRUD）與底部按鈕顯示配置 */}
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className={`text-xs font-semibold flex items-center gap-1.5 ${drawerMuted}`}>
+                <SlidersHorizontal className="w-3.5 h-3.5 text-[#E5A93B]" />
+                <span>頁面修改（CRUD）與底部按鈕管理</span>
+              </h3>
+              <span className={`text-[10px] font-mono ${drawerMuted}`}>
+                {crudMode ? '已解鎖' : '預設密碼 8888'}
+              </span>
+            </div>
+
+            {crudMode ? (
+              <div
+                className={`rounded-lg border p-3 space-y-2.5 ${
+                  isLight ? 'bg-amber-50 border-amber-300' : 'bg-[#0B0C0E] border-[#E5A93B]/60'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-[#E5A93B] flex items-center gap-1.5">
+                    <Unlock className="w-3.5 h-3.5" />
+                    <span>CRUD 修改模式啟用中</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onSaveAndLockCrud}
+                    className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Save className="w-3 h-3" />
+                    <span>存檔鎖定</span>
+                  </button>
+                </div>
+
+                {/* Preset Toggle: Minimal vs Full */}
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeBottomConfig({
+                        hideExtraControlsInDrawers: true,
+                        showThumbLibrary: false,
+                        showBurst: false,
+                        showTimelapse: false,
+                        showZoom: false,
+                        showMic: false,
+                        showReturnBtn: false,
+                      })
+                    }
+                    className={`px-2 py-1.5 rounded-md border text-[11px] font-bold cursor-pointer transition-colors ${
+                      bottomConfig.hideExtraControlsInDrawers
+                        ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
+                        : drawerItemBg
+                    }`}
+                  >
+                    只留拍照・攝影
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeBottomConfig({
+                        hideExtraControlsInDrawers: false,
+                        showThumbLibrary: true,
+                        showBurst: true,
+                        showTimelapse: true,
+                        showZoom: true,
+                        showMic: true,
+                        showReturnBtn: true,
+                      })
+                    }
+                    className={`px-2 py-1.5 rounded-md border text-[11px] font-bold cursor-pointer transition-colors ${
+                      !bottomConfig.hideExtraControlsInDrawers
+                        ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
+                        : drawerItemBg
+                    }`}
+                  >
+                    展開全部底部鈕
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5 pt-1">
+                  {(
+                    [
+                      { key: 'showThumbLibrary' as const, label: '縮圖與媒體庫' },
+                      { key: 'showBurst' as const, label: '三連拍鈕' },
+                      { key: 'showTimelapse' as const, label: '縮時連拍鈕' },
+                      { key: 'showZoom' as const, label: '變焦滑桿' },
+                      { key: 'showMic' as const, label: '麥克風開關' },
+                      { key: 'showReturnBtn' as const, label: '底部回傳鈕' },
+                    ] as const
+                  ).map((item) => {
+                    const checked = !bottomConfig.hideExtraControlsInDrawers && bottomConfig[item.key];
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => {
+                          const nextVal = !checked;
+                          const nextCfg: LightBoxBottomBarConfig = {
+                            ...bottomConfig,
+                            [item.key]: nextVal,
+                            hideExtraControlsInDrawers: false,
+                          };
+                          const anyShown =
+                            nextCfg.showThumbLibrary ||
+                            nextCfg.showBurst ||
+                            nextCfg.showTimelapse ||
+                            nextCfg.showZoom ||
+                            nextCfg.showMic ||
+                            nextCfg.showReturnBtn;
+                          nextCfg.hideExtraControlsInDrawers = !anyShown;
+                          onChangeBottomConfig(nextCfg);
+                        }}
+                        className={`px-2 py-1.5 rounded-md border text-[11px] font-semibold flex items-center justify-between gap-1 cursor-pointer ${
+                          checked
+                            ? 'bg-emerald-600/20 border-emerald-500 text-emerald-500'
+                            : drawerItemBg
+                        }`}
+                      >
+                        <span className="truncate">{item.label}</span>
+                        <span>{checked ? '顯示' : '藏≡'}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onRequestCrudUnlock();
+                }}
+                className={`w-full min-h-[42px] px-3 rounded-lg border flex items-center justify-between text-xs font-bold transition-colors cursor-pointer ${
+                  isLight
+                    ? 'bg-amber-50 border-amber-400 text-amber-900 hover:bg-amber-100'
+                    : 'bg-[#0B0C0E] border-[#E5A93B]/60 text-[#E5A93B] hover:bg-[#1E232D]'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
+                  <span>解鎖頁面修改（CRUD）自訂底部按鈕</span>
+                </span>
+                <span className="text-[10px] opacity-80">
+                  {bottomConfig.hideExtraControlsInDrawers ? '精簡雙鍵' : '展開模式'}
+                </span>
+              </button>
+            )}
+          </section>
+
+          {/* 0B. 底色主題（深色系 12 色 + 淺色系 12 色） */}
+          <section className={`space-y-2.5 pt-4 border-t ${drawerBorder}`}>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className={`text-xs font-semibold flex items-center gap-1.5 ${drawerMuted}`}>
+                <Palette className="w-3.5 h-3.5 text-[#E5A93B]" />
+                <span>底色主題（24 色）</span>
+              </h3>
+              <span className="text-[11px] font-bold text-[#E5A93B] truncate">
+                目前：{activeTheme.label}
+              </span>
+            </div>
+
+            {/* 深色系（12 色） */}
+            <div className="space-y-1.5">
+              <div className={`text-[11px] font-semibold ${drawerMuted}`}>
+                深色系（12 色）
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {darkThemes.map((t) => {
+                  const selected = t.id === activeTheme.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => onChangeTheme(t.id)}
+                      className={`px-2 py-1.5 rounded-lg border text-left flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        selected
+                          ? 'border-[#E5A93B] ring-1 ring-[#E5A93B] font-bold'
+                          : `${drawerItemBg}`
+                      }`}
+                    >
+                      <span
+                        className="w-3.5 h-3.5 rounded-full border border-white/30 shrink-0"
+                        style={{ backgroundColor: t.canvasHex }}
+                      />
+                      <span className="text-[10px] truncate">{t.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 淺色系（12 色） */}
+            <div className="space-y-1.5">
+              <div className={`text-[11px] font-semibold ${drawerMuted}`}>
+                淺色系（12 色）
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {lightThemes.map((t) => {
+                  const selected = t.id === activeTheme.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => onChangeTheme(t.id)}
+                      className={`px-2 py-1.5 rounded-lg border text-left flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        selected
+                          ? 'border-[#E5A93B] ring-1 ring-[#E5A93B] font-bold'
+                          : `${drawerItemBg}`
+                      }`}
+                    >
+                      <span
+                        className="w-3.5 h-3.5 rounded-full border border-slate-400/50 shrink-0"
+                        style={{ backgroundColor: t.canvasHex }}
+                      />
+                      <span className="text-[10px] truncate">{t.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          {/* 0C. 已收納的底部快捷工具（最新作品、回傳原系統、連拍、縮時、錄影暫停截圖） */}
+          <section className={`space-y-2.5 pt-4 border-t ${drawerBorder}`}>
+            <h3 className={`text-xs font-semibold ${drawerMuted}`}>
+              收納拍攝工具（原底部按鈕集中區）
+            </h3>
+
+            {/* Latest Thumbnail + Library + Return */}
+            <div className={`p-2.5 rounded-lg border flex items-center gap-2.5 ${drawerItemBg}`}>
+              <button
+                type="button"
+                onClick={() => {
+                  if (latestItem) {
+                    onOpenLightbox(latestItem);
+                  } else {
+                    onSelectTab('library');
+                  }
+                  onClose();
+                }}
+                className="w-11 h-11 rounded-md overflow-hidden bg-black border border-slate-700/50 shrink-0 flex items-center justify-center cursor-pointer"
+              >
+                {latestItem ? (
+                  <img
+                    src={latestItem.thumbnailDataUrl}
+                    alt={latestItem.name}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <Images className="w-4 h-4 text-slate-400" />
+                )}
+              </button>
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-semibold truncate">
+                  {latestItem ? latestItem.name : '尚無拍攝作品'}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectTab('library');
+                    onClose();
+                  }}
+                  className={`text-[11px] font-mono hover:text-[#E5A93B] cursor-pointer ${drawerMuted}`}
+                >
+                  開啟媒體庫 · {mediaItems.length} 件
+                </button>
+              </div>
+            </div>
+
+            {latestItem && onReturnLatestToErp && (
+              <button
+                type="button"
+                disabled={attachingReturn}
+                onClick={() => {
+                  onClose();
+                  onReturnLatestToErp();
+                }}
+                className="w-full min-h-[40px] px-3 rounded-lg bg-[#E5A93B] hover:bg-[#D4972C] text-[#0B0C0E] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {returnTargetLabel ? <Check className="w-4 h-4" /> : <Link2 className="w-4 h-4" />}
+                <span className="truncate">
+                  {attachingReturn
+                    ? '正在回傳...'
+                    : returnTargetLabel
+                      ? `回傳最新成品至「${returnTargetLabel}」`
+                      : '將最新成品掛載至 ERP'}
+                </span>
+              </button>
+            )}
+
+            <div className="grid grid-cols-2 gap-1.5">
+              {isRecording ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={onTogglePauseRecording}
+                    className={`min-h-[38px] px-2.5 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${drawerItemBg}`}
+                  >
+                    {isRecordPaused ? (
+                      <>
+                        <Play className="w-3.5 h-3.5 text-[#E5A93B]" />
+                        <span>繼續錄影</span>
+                      </>
+                    ) : (
+                      <>
+                        <Pause className="w-3.5 h-3.5 text-[#E5A93B]" />
+                        <span>暫停錄影</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onVideoSnapshot}
+                    className="min-h-[38px] px-2.5 rounded-lg border border-[#E5A93B] text-[#E5A93B] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>錄影截圖</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={isBurstRunning}
+                    onClick={() => {
+                      onClose();
+                      onBurstCapture();
+                    }}
+                    className={`min-h-[38px] px-2.5 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${drawerItemBg}`}
+                  >
+                    <Camera className="w-3.5 h-3.5 text-[#E5A93B]" />
+                    <span>{isBurstRunning ? '連拍中...' : '三連拍'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onToggleTimelapse();
+                    }}
+                    className={`min-h-[38px] px-2.5 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer ${
+                      timelapseActive
+                        ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
+                        : drawerItemBg
+                    }`}
+                  >
+                    <Clock className="w-3.5 h-3.5 text-[#E5A93B]" />
+                    <span>{timelapseActive ? '停止縮時' : '縮時連拍'}</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </section>
+
           {/* 1. 主導覽 */}
-          <section className="space-y-2">
-            <h3 className="text-xs font-semibold text-[#9CA3AF]">主導覽</h3>
+          <section className={`space-y-2 pt-4 border-t ${drawerBorder}`}>
+            <h3 className={`text-xs font-semibold ${drawerMuted}`}>主導覽</h3>
             <div className="grid grid-cols-1 gap-1.5">
               {(
                 [
@@ -160,7 +602,7 @@ export const LightBoxLeftDrawer: React.FC<LeftDrawerProps> = ({
                     className={`w-full ${isSenior ? 'min-h-[50px] text-base' : 'min-h-[40px] text-xs'} px-3 rounded-lg border flex items-center justify-between font-semibold transition-colors cursor-pointer ${
                       active
                         ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
-                        : 'bg-[#0B0C0E] border-[#262B36] text-[#E5E7EB] hover:border-[#4B5563]'
+                        : drawerItemBg
                     }`}
                   >
                     <span className="flex items-center gap-2.5 whitespace-nowrap">
@@ -515,6 +957,15 @@ interface RightDrawerProps {
   onChangeColorPresetId: (id: LightBoxColorPresetId) => void;
   grading: LightBoxGrading;
   onChangeGrading: (next: LightBoxGrading) => void;
+  activeTheme: BreakfastPosThemeOption;
+  zoom: number;
+  onChangeZoom: (z: number) => void;
+  micEnabled: boolean;
+  onToggleMic: () => void;
+  isBurstRunning: boolean;
+  onBurstCapture: () => void;
+  timelapseActive: boolean;
+  onToggleTimelapse: () => void;
 }
 
 export const LightBoxRightDrawer: React.FC<RightDrawerProps> = ({
@@ -529,9 +980,25 @@ export const LightBoxRightDrawer: React.FC<RightDrawerProps> = ({
   onChangeColorPresetId,
   grading,
   onChangeGrading,
+  activeTheme,
+  zoom,
+  onChangeZoom,
+  micEnabled,
+  onToggleMic,
+  isBurstRunning,
+  onBurstCapture,
+  timelapseActive,
+  onToggleTimelapse,
 }) => {
   const histCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const isCinema = interfaceMode === 'cinema';
+  const isLight = activeTheme.isLight;
+  const rBorder = isLight ? 'border-slate-200' : 'border-[#262B36]';
+  const rText = isLight ? 'text-slate-900' : 'text-[#F3F4F6]';
+  const rMuted = isLight ? 'text-slate-500' : 'text-[#9CA3AF]';
+  const rItemBg = isLight
+    ? 'bg-slate-100 border-slate-200 text-slate-800 hover:border-slate-400'
+    : 'bg-[#0B0C0E] border-[#262B36] text-[#E5E7EB] hover:border-[#4B5563]';
 
   useEffect(() => {
     const canvas = histCanvasRef.current;
@@ -613,20 +1080,24 @@ export const LightBoxRightDrawer: React.FC<RightDrawerProps> = ({
         role="dialog"
         aria-modal={open}
         aria-label="右側光學監看與調色選單"
-        className={`absolute inset-y-0 right-0 w-[330px] max-w-[90%] bg-[#15181F] border-l border-[#262B36] text-[#F3F4F6] flex flex-col transform transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        style={{ backgroundColor: activeTheme.cardHex }}
+        className={`absolute inset-y-0 right-0 w-[336px] max-w-[92%] border-l ${rBorder} ${rText} flex flex-col transform transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
           open ? 'translate-x-0' : 'translate-x-full'
         }`}
       >
         {/* Header */}
-        <div className="h-14 px-4 border-b border-[#262B36] flex items-center justify-between shrink-0 bg-[#0B0C0E]">
-          <div className="text-sm font-bold tracking-tight text-white truncate">
-            光學監看與暗房調色
+        <div
+          style={{ backgroundColor: activeTheme.canvasHex }}
+          className={`h-14 px-4 border-b ${rBorder} flex items-center justify-between shrink-0`}
+        >
+          <div className="text-sm font-bold tracking-tight truncate">
+            光學監看・變焦收音與調色
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="關閉右側選單"
-            className="w-10 h-10 rounded-lg bg-[#15181F] hover:bg-[#1E232D] border border-[#262B36] text-[#E5E7EB] flex items-center justify-center cursor-pointer shrink-0"
+            className={`w-10 h-10 rounded-lg border flex items-center justify-center cursor-pointer shrink-0 ${rItemBg}`}
           >
             <X className="w-4 h-4" />
           </button>
@@ -634,8 +1105,79 @@ export const LightBoxRightDrawer: React.FC<RightDrawerProps> = ({
 
         {/* Scrollable Body */}
         <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
-          {/* 1. 電影輔助監看（專業模式啟用） */}
+          {/* 0. 收納的變焦・麥克風・連拍快捷控制（原底部右側功能） */}
           <section className="space-y-2.5">
+            <div className={`text-xs font-semibold flex items-center gap-1.5 ${rMuted}`}>
+              <ZoomIn className="w-3.5 h-3.5 text-[#E5A93B]" />
+              <span>數位變焦・麥克風與連拍控制</span>
+            </div>
+
+            <div className={`p-3 rounded-lg border space-y-2.5 ${rItemBg}`}>
+              <div className="flex items-center gap-2">
+                <span className={`text-xs font-semibold whitespace-nowrap ${rMuted}`}>變焦</span>
+                <input
+                  type="range"
+                  min={1}
+                  max={3}
+                  step={0.1}
+                  value={zoom}
+                  aria-label="數位變焦倍率"
+                  onChange={(e) => onChangeZoom(Number(e.target.value))}
+                  className="flex-1 min-w-0 accent-[#E5A93B] cursor-pointer"
+                />
+                <span className="font-mono tabular-nums text-xs text-[#E5A93B] font-bold w-10 text-right">
+                  {zoom.toFixed(1)}×
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={onToggleMic}
+                  className={`h-9 px-2 rounded-lg border text-[11px] font-semibold flex items-center justify-center gap-1 cursor-pointer ${
+                    micEnabled
+                      ? rItemBg
+                      : 'bg-[#E11D48]/15 border-[#E11D48] text-[#E11D48]'
+                  }`}
+                >
+                  {micEnabled ? (
+                    <Mic className="w-3.5 h-3.5 text-[#E5A93B]" />
+                  ) : (
+                    <MicOff className="w-3.5 h-3.5" />
+                  )}
+                  <span>{micEnabled ? '麥克風開' : '靜音'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isBurstRunning}
+                  onClick={() => {
+                    onClose();
+                    onBurstCapture();
+                  }}
+                  className={`h-9 px-2 rounded-lg border text-[11px] font-semibold cursor-pointer ${rItemBg}`}
+                >
+                  {isBurstRunning ? '連拍中...' : '三連拍'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onToggleTimelapse();
+                  }}
+                  className={`h-9 px-2 rounded-lg border text-[11px] font-semibold cursor-pointer ${
+                    timelapseActive
+                      ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
+                      : rItemBg
+                  }`}
+                >
+                  {timelapseActive ? '停縮時' : '縮時連拍'}
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* 1. 電影輔助監看（專業模式啟用） */}
+          <section className={`space-y-2.5 pt-4 border-t ${rBorder}`}>
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-[#9CA3AF]">
                 <Film className="w-3.5 h-3.5 text-[#E5A93B]" />

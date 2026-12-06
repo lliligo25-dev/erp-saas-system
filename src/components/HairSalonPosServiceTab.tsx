@@ -5,6 +5,7 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  Camera,
   Check,
   Clock,
   Columns2,
@@ -75,6 +76,7 @@ interface HairSalonPosServiceTabProps {
   onSaveService: (item: SalonServiceItem, isNew: boolean) => void;
   onDeleteService: (id: string) => void;
   searchPlaceholder: string;
+  onOpenLightBoxForServicePhoto?: (onCaptured: (dataUrl: string) => void) => void;
 }
 
 const SEAT_PRESETS = ['1號鏡台', '2號鏡台', '3號鏡台', '4號鏡台', 'VIP包廂', '洗頭區A', '外帶髮品'];
@@ -111,6 +113,7 @@ export const HairSalonPosServiceTab: React.FC<HairSalonPosServiceTabProps> = ({
   onSaveService,
   onDeleteService,
   searchPlaceholder,
+  onOpenLightBoxForServicePhoto,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<'全部' | SalonServiceCategory>('全部');
   const [searchQuery, setSearchQuery] = useState('');
@@ -1166,16 +1169,32 @@ export const HairSalonPosServiceTab: React.FC<HairSalonPosServiceTabProps> = ({
 
               {/* Photo Selection */}
               <div className={`rounded-xl border p-3 ${surfaceSubtle}`}>
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold">服務封面圖（4:3）</span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setShowPhotoGallery((v) => !v)}
-                      className="text-xs font-semibold text-amber-500 hover:underline"
+                      className="text-xs font-semibold text-amber-500 hover:underline cursor-pointer"
                     >
                       {showPhotoGallery ? '收合內建圖庫' : '選擇內建沙龍圖庫'}
                     </button>
+                    {onOpenLightBoxForServicePhoto && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenLightBoxForServicePhoto((dataUrl) =>
+                            setEditingService((prev) =>
+                              prev ? { ...prev, imageUrl: dataUrl } : prev
+                            )
+                          )
+                        }
+                        className="flex cursor-pointer items-center gap-1 rounded-lg bg-[#E5A93B] hover:bg-[#D4972C] px-2.5 py-1 text-xs font-bold text-[#0B0C0E] transition-colors"
+                      >
+                        <Camera className="h-3.5 w-3.5" />
+                        <span>光匣拍攝</span>
+                      </button>
+                    )}
                     <label className="flex cursor-pointer items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-500">
                       <Upload className="h-3.5 w-3.5" />
                       {uploadingPhoto ? '壓縮中...' : '上傳照片'}

@@ -4,21 +4,32 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   Camera,
+  Check,
   Clock,
+  Eye,
+  EyeOff,
   FolderOpen,
   Images,
+  KeyRound,
   Link2,
+  Lock,
   Menu,
   Mic,
   MicOff,
+  Palette,
   Pause,
   Play,
+  Save,
   Settings,
+  SlidersHorizontal,
   Square,
+  Unlock,
   Video,
+  X,
   ZoomIn,
 } from 'lucide-react';
 import {
@@ -54,24 +65,37 @@ import {
   renderVirtualStudioSource,
 } from '../services/lightBoxCanvasEngine';
 import {
+  DEFAULT_LIGHTBOX_BOTTOM_BAR_CONFIG,
+  LightBoxBottomBarConfig,
   LightBoxLeftDrawer,
   LightBoxMainTab,
   LightBoxRightDrawer,
 } from './lightbox/LightBoxSideDrawers';
 import {
+  BREAKFAST_POS_THEMES,
+  BreakfastPosThemeId,
+  DEFAULT_CRUD_PASSCODE,
+} from '../services/breakfastPosEngine';
+import {
   LightBoxMediaLibrary,
   LightBoxPreviewModal,
 } from './lightbox/LightBoxMediaLibrary';
 import {
+  LightBoxAiSystemQuickTarget,
   LightBoxSettingsView,
   LightBoxStudioSettings,
 } from './lightbox/LightBoxSettingsView';
+import { saveSystemLightBoxAttachment } from '../services/lightBoxErpRouter';
 
 export interface LightBoxCameraStudioViewProps {
   initialContext?: Partial<LightBoxErpContext>;
   onAttachToErp?: LightBoxAttachCallback;
   onExit?: () => void;
   exitLabel?: string;
+  returnTargetLabel?: string;
+  autoReturnOnAttach?: boolean;
+  asModal?: boolean;
+  photoOnly?: boolean;
   defaultInterfaceMode?: LightBoxInterfaceMode;
 }
 
@@ -80,12 +104,67 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
   onAttachToErp,
   onExit,
   exitLabel = '返回 ERP',
+  returnTargetLabel,
+  autoReturnOnAttach,
+  asModal = false,
+  photoOnly = false,
   defaultInterfaceMode = 'standard',
 }) => {
   // Navigation & Drawers
   const [activeTab, setActiveTab] = useState<LightBoxMainTab>('studio');
   const [leftDrawerOpen, setLeftDrawerOpen] = useState(false);
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
+
+  // 24-Color Background Theme (12 Dark + 12 Light, default: 極簡純白)
+  const [bgThemeId, setBgThemeId] = useState<BreakfastPosThemeId>(() => {
+    if (typeof window === 'undefined') return 'snow';
+    try {
+      const saved = window.localStorage.getItem('erp_lightbox_bg_theme_v1') as BreakfastPosThemeId | null;
+      if (saved && BREAKFAST_POS_THEMES.some((t) => t.id === saved)) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'snow';
+  });
+
+  // Password-Protected Page Modification (CRUD) & Bottom Control Visibility
+  const [crudMode, setCrudMode] = useState(false);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [passcodeInput, setPasscodeInput] = useState('');
+  const [passcodeError, setPasscodeError] = useState('');
+  const [showPasscode, setShowPasscode] = useState(false);
+  const [crudThemeTone, setCrudThemeTone] = useState<'dark' | 'light'>('light');
+  const [bottomConfig, setBottomConfig] = useState<LightBoxBottomBarConfig>(() => {
+    if (typeof window === 'undefined') return { ...DEFAULT_LIGHTBOX_BOTTOM_BAR_CONFIG };
+    try {
+      const raw = window.localStorage.getItem('erp_lightbox_bottom_bar_cfg_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<LightBoxBottomBarConfig>;
+        return { ...DEFAULT_LIGHTBOX_BOTTOM_BAR_CONFIG, ...parsed };
+      }
+    } catch {
+      // ignore
+    }
+    return { ...DEFAULT_LIGHTBOX_BOTTOM_BAR_CONFIG };
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem('erp_lightbox_bg_theme_v1', bgThemeId);
+    } catch {
+      // ignore
+    }
+  }, [bgThemeId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem('erp_lightbox_bottom_bar_cfg_v1', JSON.stringify(bottomConfig));
+    } catch {
+      // ignore
+    }
+  }, [bottomConfig]);
 
   // Interface Mode & 4-Device Preview
   const [interfaceMode, setInterfaceMode] = useState<LightBoxInterfaceMode>(defaultInterfaceMode);
@@ -973,34 +1052,65 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
     showToast('已清空本機 IndexedDB 離線媒體暫存庫');
   }, [showToast]);
 
+  const [attachingReturn, setAttachingReturn] = useState(false);
+
   const handleAttachToErp = useCallback(
     async (item: LightBoxMediaItem, scenario: LightBoxErpScenario) => {
-      const preset = LIGHTBOX_ERP_SCENARIO_PRESETS.find((s) => s.id === scenario);
-      const targetLabel = preset?.label || 'ERP 業務模組';
-      const nextContext: LightBoxErpContext = {
-        ...erpContext,
-        scenario,
-        targetTable: preset?.targetTable || erpContext.targetTable || 'products',
-        orderCode: settings.watermarkOrderCode || erpContext.orderCode,
-        operatorName: settings.watermarkOperator || erpContext.operatorName,
-      };
+      if (attachingReturn) return;
+      setAttachingReturn(true);
+      try {
+        const preset = LIGHTBOX_ERP_SCENARIO_PRESETS.find((s) => s.id === scenario);
+        const targetLabel = returnTargetLabel || preset?.label || 'ERP 業務模組';
+        const nextContext: LightBoxErpContext = {
+          ...erpContext,
+          scenario,
+          targetTable: preset?.targetTable || erpContext.targetTable || 'products',
+          orderCode: settings.watermarkOrderCode || erpContext.orderCode,
+          operatorName: settings.watermarkOperator || erpContext.operatorName,
+        };
 
-      const updated = await updateLightBoxMedia(item.id, {
-        erpScenario: scenario,
-        erpAttachedTarget: targetLabel,
-        erpRecordRef: nextContext.orderCode || nextContext.productSku || nextContext.distributorId || nextContext.targetTable,
-      });
+        const updated = await updateLightBoxMedia(item.id, {
+          erpScenario: scenario,
+          erpAttachedTarget: targetLabel,
+          erpRecordRef:
+            nextContext.orderCode ||
+            nextContext.productSku ||
+            nextContext.distributorId ||
+            nextContext.targetTable,
+        });
 
-      const finalItem = updated || item;
-      setMediaItems((prev) => prev.map((m) => (m.id === item.id ? finalItem : m)));
-      setLightboxItem((curr) => (curr?.id === item.id ? finalItem : curr));
+        const finalItem = updated || item;
+        setMediaItems((prev) => prev.map((m) => (m.id === item.id ? finalItem : m)));
+        setLightboxItem((curr) => (curr?.id === item.id ? finalItem : curr));
 
-      if (onAttachToErp) {
-        await onAttachToErp(finalItem, nextContext);
+        if (onAttachToErp) {
+          await onAttachToErp(finalItem, nextContext);
+        }
+
+        const shouldAutoReturn = autoReturnOnAttach ?? Boolean(returnTargetLabel);
+        if (shouldAutoReturn && onExit) {
+          setLightboxItem(null);
+          stopHardwareStream();
+          onExit();
+          return;
+        }
+        showToast(`已成功掛載至「${targetLabel}」`);
+      } finally {
+        setAttachingReturn(false);
       }
-      showToast(`已成功掛載至「${targetLabel}」（資料表：${nextContext.targetTable}）`);
     },
-    [erpContext, onAttachToErp, settings.watermarkOperator, settings.watermarkOrderCode, showToast]
+    [
+      attachingReturn,
+      autoReturnOnAttach,
+      erpContext,
+      onAttachToErp,
+      onExit,
+      returnTargetLabel,
+      settings.watermarkOperator,
+      settings.watermarkOrderCode,
+      showToast,
+      stopHardwareStream,
+    ]
   );
 
   // Derived Layout Values
@@ -1029,18 +1139,116 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
     };
   }, [activeDeviceSpec.widthPx, devicePreview]);
 
-  return (
-    <div className="h-[100dvh] w-full bg-[#060708] text-[#F3F4F6] flex flex-col items-center justify-center overflow-hidden select-none">
-      {/* Device-Responsive Darkroom Workstation Shell */}
+  const activeTheme = useMemo(
+    () =>
+      BREAKFAST_POS_THEMES.find((t) => t.id === bgThemeId) ||
+      BREAKFAST_POS_THEMES.find((t) => t.id === 'snow') ||
+      BREAKFAST_POS_THEMES[0],
+    [bgThemeId]
+  );
+  const isLightTheme = activeTheme.isLight;
+  const shellBorder = isLightTheme ? 'border-slate-200' : 'border-[#262B36]';
+  const shellText = isLightTheme ? 'text-slate-900' : 'text-[#F3F4F6]';
+  const shellMuted = isLightTheme ? 'text-slate-500' : 'text-[#9CA3AF]';
+  const ctrlBtnCls = isLightTheme
+    ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-900'
+    : 'bg-[#0B0C0E] hover:bg-[#1E232D] border-[#262B36] text-white';
+
+  const handleOpenCrudUnlock = useCallback(() => {
+    setPasscodeInput('');
+    setPasscodeError('');
+    setShowPasscode(false);
+    setPasswordModalOpen(true);
+  }, []);
+
+  const handleSubmitCrudPasscode = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      if (passcodeInput.trim() === DEFAULT_CRUD_PASSCODE) {
+        setCrudMode(true);
+        setPasswordModalOpen(false);
+        setPasscodeInput('');
+        setPasscodeError('');
+        showToast('已解鎖光匣頁面修改（CRUD）模式，可自訂底色主題與底部顯示按鈕');
+      } else {
+        setPasscodeError(`密碼錯誤，請輸入管理密碼（預設 ${DEFAULT_CRUD_PASSCODE}）`);
+      }
+    },
+    [passcodeInput, showToast]
+  );
+
+  const handleSaveAndLockCrud = useCallback(() => {
+    setCrudMode(false);
+    showToast(
+      bottomConfig.hideExtraControlsInDrawers
+        ? '已存檔並鎖定：底部只保留拍照・攝影與左右三條線'
+        : '已存檔並鎖定光匣頁面設定'
+    );
+  }, [bottomConfig.hideExtraControlsInDrawers, showToast]);
+
+  const handleReturnLatestToErp = useCallback(() => {
+    if (!latestItem || !onAttachToErp) return;
+    handleAttachToErp(
+      latestItem,
+      erpContext.scenario === 'general' ? 'product_catalog' : erpContext.scenario
+    );
+  }, [erpContext.scenario, handleAttachToErp, latestItem, onAttachToErp]);
+
+  const handleQuickSendToAiSystem = useCallback(
+    (target: LightBoxAiSystemQuickTarget) => {
+      if (latestItem) {
+        saveSystemLightBoxAttachment(target.systemId, target.label, latestItem, {
+          operatorName: erpContext.operatorName || settings.watermarkOperator,
+          erpRecordRef: target.badge,
+        });
+      }
+      if (typeof window !== 'undefined') {
+        if (target.workspaceSysKey) {
+          try {
+            window.sessionStorage.setItem('erp_fivestar_pending_sys_v1', target.workspaceSysKey);
+          } catch {
+            // ignore storage errors
+          }
+        }
+        window.dispatchEvent(
+          new CustomEvent('erp-lightbox-jump-system', {
+            detail: {
+              ...target,
+              sentMediaName: latestItem?.name || null,
+            },
+          })
+        );
+      }
+      showToast(
+        latestItem
+          ? `已將「${latestItem.name}」傳送至「${target.label}」並立即前往！`
+          : `正在前往「${target.label}」...`
+      );
+      if (onExit) {
+        onExit();
+      }
+    },
+    [erpContext.operatorName, latestItem, onExit, settings.watermarkOperator, showToast]
+  );
+
+  const showOnlyPhotoVideoBottom = bottomConfig.hideExtraControlsInDrawers;
+
+  const studioContent = (
+    <div
+      style={{ backgroundColor: activeTheme.canvasHex }}
+      className={`h-[100dvh] w-full ${shellText} flex flex-col items-center justify-center overflow-hidden select-none transition-colors duration-200`}
+    >
+      {/* Device-Responsive Workstation Shell */}
       <div
-        style={frameStyle}
-        className={`relative h-full bg-[#0B0C0E] flex flex-col overflow-hidden transition-[max-width] duration-200 ${
-          devicePreview !== 'desktop' ? 'border-x border-[#262B36]' : ''
+        style={{ ...frameStyle, backgroundColor: activeTheme.canvasHex }}
+        className={`relative h-full flex flex-col overflow-hidden transition-[max-width] duration-200 ${
+          devicePreview !== 'desktop' ? `border-x ${shellBorder}` : ''
         }`}
       >
         {/* ================= TOP BAR ================= */}
         <header
-          className={`shrink-0 bg-[#15181F] border-b border-[#262B36] px-3 sm:px-4 flex items-center justify-between gap-2 ${
+          style={{ backgroundColor: activeTheme.cardHex }}
+          className={`shrink-0 border-b ${shellBorder} px-3 sm:px-4 flex items-center justify-between gap-2 ${
             isSenior ? 'h-16' : 'h-14'
           }`}
         >
@@ -1055,7 +1263,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
               aria-label="開啟左側拍攝控制選單"
               className={`${
                 isSenior ? 'w-12 h-12' : 'w-10 h-10'
-              } rounded-lg bg-[#0B0C0E] hover:bg-[#1E232D] border border-[#262B36] text-white flex items-center justify-center cursor-pointer shrink-0 transition-colors`}
+              } rounded-lg border flex items-center justify-center cursor-pointer shrink-0 transition-colors ${ctrlBtnCls}`}
             >
               <Menu className={isSenior ? 'w-5 h-5' : 'w-4 h-4'} />
             </button>
@@ -1064,7 +1272,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
               <button
                 type="button"
                 onClick={onExit}
-                className="h-9 px-2.5 rounded-lg bg-[#0B0C0E] hover:bg-[#1E232D] border border-[#262B36] text-[#D1D5DB] hover:text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                className={`h-9 px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${ctrlBtnCls}`}
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span>{exitLabel}</span>
@@ -1073,10 +1281,10 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
 
             {!isCompactViewport && (
               <div className="flex items-center gap-2 min-w-0">
-                <span className={`${isSenior ? 'text-lg' : 'text-base'} font-bold tracking-tight text-white whitespace-nowrap`}>
+                <span className={`${isSenior ? 'text-lg' : 'text-base'} font-bold tracking-tight whitespace-nowrap`}>
                   光匣
                 </span>
-                <span className="hidden lg:inline text-xs text-[#9CA3AF] whitespace-nowrap">
+                <span className={`hidden lg:inline text-xs whitespace-nowrap ${shellMuted}`}>
                   專業拍照與錄影模組
                 </span>
               </div>
@@ -1091,12 +1299,12 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
                   type="button"
                   onClick={onExit}
                   aria-label={exitLabel}
-                  className="w-9 h-9 rounded-lg bg-[#0B0C0E] border border-[#262B36] text-[#D1D5DB] flex items-center justify-center cursor-pointer shrink-0"
+                  className={`w-9 h-9 rounded-lg border flex items-center justify-center cursor-pointer shrink-0 ${ctrlBtnCls}`}
                 >
                   <ArrowLeft className="w-4 h-4" />
                 </button>
               )}
-              <span className={`${isSenior ? 'text-lg' : 'text-base'} font-bold tracking-tight text-white whitespace-nowrap truncate`}>
+              <span className={`${isSenior ? 'text-lg' : 'text-base'} font-bold tracking-tight whitespace-nowrap truncate`}>
                 光匣
               </span>
             </div>
@@ -1118,7 +1326,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
                     className={`relative py-1.5 ${
                       isSenior ? 'text-base' : 'text-sm'
                     } font-semibold whitespace-nowrap transition-colors cursor-pointer ${
-                      active ? 'text-[#E5A93B]' : 'text-[#9CA3AF] hover:text-white'
+                      active ? 'text-[#E5A93B]' : `${shellMuted} hover:text-[#E5A93B]`
                     }`}
                   >
                     {tab.label}
@@ -1131,8 +1339,45 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
             </nav>
           )}
 
-          {/* Right Zone: Camera Source Toggle + Right Three-Line (≡) */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/* Right Zone: Return-to-Origin (when captured) + CRUD Unlock + Camera Source Toggle + Right Three-Line (≡) */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {latestItem && returnTargetLabel && onAttachToErp && (
+              <button
+                type="button"
+                disabled={attachingReturn}
+                onClick={handleReturnLatestToErp}
+                className="h-9 px-2.5 sm:px-3 rounded-lg bg-[#E5A93B] hover:bg-[#D4972C] text-[#0B0C0E] text-xs font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-60"
+              >
+                <Check className="w-3.5 h-3.5 shrink-0" />
+                <span className="max-w-[120px] truncate">
+                  {attachingReturn ? '回傳中...' : `回傳${returnTargetLabel}`}
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => (crudMode ? handleSaveAndLockCrud() : handleOpenCrudUnlock())}
+              title={crudMode ? '存檔並鎖定頁面修改（CRUD）' : '解鎖頁面修改（CRUD）自訂底色與底部按鈕'}
+              className={`h-9 px-2 sm:px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                crudMode
+                  ? 'bg-emerald-600 border-emerald-500 text-white hover:bg-emerald-500'
+                  : ctrlBtnCls
+              }`}
+            >
+              {crudMode ? (
+                <>
+                  <Save className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">存檔鎖定</span>
+                </>
+              ) : (
+                <>
+                  <Lock className="w-3.5 h-3.5 text-[#E5A93B]" />
+                  <span className="hidden md:inline">頁面修改</span>
+                </>
+              )}
+            </button>
+
             <button
               type="button"
               onClick={handleToggleCameraSource}
@@ -1141,11 +1386,11 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
               } rounded-lg border font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
                 cameraSource === 'hardware'
                   ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
-                  : 'bg-[#0B0C0E] border-[#262B36] text-[#E5E7EB] hover:border-[#E5A93B]'
+                  : ctrlBtnCls
               }`}
             >
               <Video className="w-3.5 h-3.5 shrink-0" />
-              <span className={isCompactViewport && windowWidth < 460 ? 'hidden sm:inline' : ''}>
+              <span className={isCompactViewport && windowWidth < 520 ? 'hidden sm:inline' : ''}>
                 {cameraSource === 'hardware' ? '實體鏡頭' : '啟用實體鏡頭'}
               </span>
             </button>
@@ -1159,18 +1404,144 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
               aria-label="開啟右側光學監看與調色選單"
               className={`${
                 isSenior ? 'w-12 h-12' : 'w-10 h-10'
-              } rounded-lg bg-[#0B0C0E] hover:bg-[#1E232D] border border-[#262B36] text-white flex items-center justify-center cursor-pointer shrink-0 transition-colors`}
+              } rounded-lg border flex items-center justify-center cursor-pointer shrink-0 transition-colors ${ctrlBtnCls}`}
             >
               <Menu className={isSenior ? 'w-5 h-5' : 'w-4 h-4'} />
             </button>
           </div>
         </header>
 
+        {/* ================= CRUD UNLOCKED INLINE PANEL ================= */}
+        {crudMode && (
+          <div
+            style={{ backgroundColor: activeTheme.cardHex }}
+            className={`shrink-0 border-b ${shellBorder} px-3 sm:px-4 py-2.5 space-y-2.5 text-xs`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-bold text-[#E5A93B]">
+                <Unlock className="w-4 h-4 shrink-0" />
+                <span>頁面修改（CRUD）已解鎖 · 底色主題：{activeTheme.label}</span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBottomConfig({
+                      hideExtraControlsInDrawers: true,
+                      showThumbLibrary: false,
+                      showBurst: false,
+                      showTimelapse: false,
+                      showZoom: false,
+                      showMic: false,
+                      showReturnBtn: false,
+                    })
+                  }
+                  className={`px-2.5 py-1 rounded-md border font-bold cursor-pointer ${
+                    bottomConfig.hideExtraControlsInDrawers
+                      ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
+                      : ctrlBtnCls
+                  }`}
+                >
+                  只留拍照・攝影（隱藏其餘進三條線）
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBottomConfig({
+                      hideExtraControlsInDrawers: false,
+                      showThumbLibrary: true,
+                      showBurst: true,
+                      showTimelapse: true,
+                      showZoom: true,
+                      showMic: true,
+                      showReturnBtn: true,
+                    })
+                  }
+                  className={`px-2.5 py-1 rounded-md border font-bold cursor-pointer ${
+                    !bottomConfig.hideExtraControlsInDrawers
+                      ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
+                      : ctrlBtnCls
+                  }`}
+                >
+                  展開全部底部功能鈕
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveAndLockCrud}
+                  className="px-3 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>存檔並鎖定</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Quick 24-Color Theme Switcher (12 Dark / 12 Light) */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center gap-1 shrink-0">
+                <Palette className="w-3.5 h-3.5 text-[#E5A93B]" />
+                <button
+                  type="button"
+                  onClick={() => setCrudThemeTone('dark')}
+                  className={`px-2 py-0.5 rounded border text-[11px] font-bold cursor-pointer ${
+                    crudThemeTone === 'dark'
+                      ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
+                      : ctrlBtnCls
+                  }`}
+                >
+                  深色系（12 色）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCrudThemeTone('light')}
+                  className={`px-2 py-0.5 rounded border text-[11px] font-bold cursor-pointer ${
+                    crudThemeTone === 'light'
+                      ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
+                      : ctrlBtnCls
+                  }`}
+                >
+                  淺色系（12 色）
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 flex-1 min-w-0">
+                {BREAKFAST_POS_THEMES.filter((t) =>
+                  crudThemeTone === 'dark' ? !t.isLight : t.isLight
+                ).map((t) => {
+                  const selected = t.id === activeTheme.id;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setBgThemeId(t.id)}
+                      className={`px-2 py-1 rounded-md border text-[11px] whitespace-nowrap shrink-0 flex items-center gap-1.5 cursor-pointer ${
+                        selected
+                          ? 'border-[#E5A93B] ring-1 ring-[#E5A93B] font-bold'
+                          : ctrlBtnCls
+                      }`}
+                    >
+                      <span
+                        className="w-3 h-3 rounded-full border border-slate-400/50 shrink-0"
+                        style={{ backgroundColor: t.canvasHex }}
+                      />
+                      <span>{t.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* ================= MAIN WORKSPACE BODY ================= */}
         {activeTab === 'studio' && (
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[#0B0C0E]">
+          <div
+            style={{ backgroundColor: activeTheme.canvasHex }}
+            className="flex-1 min-h-0 flex flex-col overflow-hidden"
+          >
             {/* Center Optical Viewfinder Stage (fits cleanly inside single screen without scroll) */}
-            <div className="flex-1 min-h-0 relative flex items-center justify-center p-2 sm:p-3 overflow-hidden bg-[#0B0C0E]">
+            <div className="flex-1 min-h-0 relative flex items-center justify-center p-2 sm:p-3 overflow-hidden">
               <canvas
                 ref={previewCanvasRef}
                 className="max-w-full max-h-full object-contain border border-[#262B36] bg-black block"
@@ -1243,465 +1614,322 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
 
             {/* ================= BOTTOM SHOOTING CONTROL DECK ================= */}
             <div
-              className={`shrink-0 bg-[#15181F] border-t border-[#262B36] ${
+              style={{ backgroundColor: activeTheme.cardHex }}
+              className={`shrink-0 border-t ${shellBorder} ${
                 isCompactViewport ? 'px-3 py-2.5 space-y-2' : 'px-4 py-3'
               }`}
             >
-              {isCompactViewport ? (
-                /* Tablet & Mobile One-Hand Ergonomic Shutter Layout */
-                <div className="space-y-2">
-                  {/* Row 1: Zoom Slider + Mic + Quick Mode */}
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 flex-1 min-w-0">
-                      <ZoomIn className="w-3.5 h-3.5 text-[#E5A93B] shrink-0" />
-                      <input
-                        type="range"
-                        min={1}
-                        max={3}
-                        step={0.1}
-                        value={zoom}
-                        aria-label="數位變焦倍率"
-                        onChange={(e) => setZoom(Number(e.target.value))}
-                        className="flex-1 min-w-0 accent-[#E5A93B] cursor-pointer"
-                      />
-                      <span className="font-mono tabular-nums text-xs text-[#E5A93B] w-9 text-right shrink-0">
-                        {zoom.toFixed(1)}×
-                      </span>
-                    </div>
+              {showOnlyPhotoVideoBottom ? (
+                /* Minimal Pure Deck: [Bottom-Left ≡]  [拍照] [攝影]  [Bottom-Right ≡] */
+                <div className="flex items-center justify-between gap-3">
+                  {/* Bottom-Left Three-Line Button (≡) */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRightDrawerOpen(false);
+                      setLeftDrawerOpen((v) => !v);
+                    }}
+                    aria-label="開啟底部左側功能與底色選單"
+                    title="左側三條線選單（24色底色主題、比例、媒體庫、CRUD）"
+                    className={`${
+                      isSenior ? 'w-13 h-13' : 'w-11 h-11'
+                    } rounded-xl border flex items-center justify-center cursor-pointer shrink-0 transition-colors ${ctrlBtnCls}`}
+                  >
+                    <Menu className={isSenior ? 'w-6 h-6' : 'w-5 h-5'} />
+                  </button>
 
+                  {/* Center: Dedicated Photo Shutter + Dedicated Video Record Button */}
+                  <div className="flex items-center justify-center gap-3 sm:gap-5 flex-1 min-w-0">
+                    {/* Photo Button */}
                     <button
                       type="button"
-                      onClick={() => setMicEnabled((v) => !v)}
-                      aria-label={micEnabled ? '關閉麥克風' : '開啟麥克風'}
-                      className={`h-8 px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-1 cursor-pointer shrink-0 ${
-                        micEnabled
-                          ? 'bg-[#0B0C0E] border-[#262B36] text-white'
-                          : 'bg-[#E11D48]/20 border-[#E11D48] text-[#FCA5A5]'
-                      }`}
+                      disabled={isRecording}
+                      onClick={() => {
+                        setCaptureKind('photo');
+                        triggerPhotoShutter();
+                      }}
+                      aria-label="立即拍照"
+                      className={`${
+                        isSenior ? 'h-14 px-6 text-base' : 'h-12 px-5 sm:px-7 text-sm'
+                      } rounded-full bg-[#E5A93B] hover:bg-[#D4972C] text-[#0B0C0E] font-bold flex items-center justify-center gap-2 cursor-pointer transition-transform active:scale-95 disabled:opacity-45 shrink-0`}
                     >
-                      {micEnabled ? <Mic className="w-3.5 h-3.5 text-[#E5A93B]" /> : <MicOff className="w-3.5 h-3.5" />}
-                      <span>{micEnabled ? '麥克風開' : '靜音'}</span>
+                      <Camera className={isSenior ? 'w-5 h-5' : 'w-4 h-4'} />
+                      <span>拍照</span>
                     </button>
-                  </div>
 
-                  {/* Row 2: Thumbnail (Left) | Shutter & Mode (Center) | Burst/Timelapse or Rec Controls (Right) */}
-                  <div className="grid grid-cols-3 items-center gap-2">
-                    {/* Left: Latest Thumb */}
-                    <div className="flex items-center gap-2 min-w-0">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          latestItem ? setLightboxItem(latestItem) : setActiveTab('library')
-                        }
-                        aria-label="檢視最新拍攝作品"
-                        className="w-11 h-11 rounded-lg overflow-hidden bg-[#0B0C0E] border border-[#262B36] shrink-0 flex items-center justify-center cursor-pointer"
-                      >
-                        {latestItem ? (
-                          <img
-                            src={latestItem.thumbnailDataUrl}
-                            alt={latestItem.name}
-                            referrerPolicy="no-referrer"
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <Images className="w-4 h-4 text-[#6B7280]" />
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('library')}
-                        className="min-w-0 text-left cursor-pointer"
-                      >
-                        <div className="text-[11px] font-semibold text-white truncate">
-                          媒體庫 · {mediaItems.length} 件
-                        </div>
-                        <div className="text-[10px] text-[#9CA3AF] truncate font-mono">
-                          {latestItem ? latestItem.aspectLabel : '尚無作品'}
-                        </div>
-                      </button>
-                    </div>
-
-                    {/* Center: Main Shutter + Photo/Video Switch */}
-                    <div className="flex flex-col items-center gap-1.5">
-                      <div className="flex items-center bg-[#0B0C0E] border border-[#262B36] rounded-md p-0.5">
-                        <button
-                          type="button"
-                          disabled={isRecording}
-                          onClick={() => setCaptureKind('photo')}
-                          className={`px-2 py-0.5 rounded text-[11px] font-bold cursor-pointer ${
-                            captureKind === 'photo'
-                              ? 'bg-[#E5A93B] text-[#0B0C0E]'
-                              : 'text-[#9CA3AF]'
-                          }`}
-                        >
-                          拍照
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isRecording}
-                          onClick={() => setCaptureKind('video')}
-                          className={`px-2 py-0.5 rounded text-[11px] font-bold cursor-pointer ${
-                            captureKind === 'video'
-                              ? 'bg-[#E11D48] text-white'
-                              : 'text-[#9CA3AF]'
-                          }`}
-                        >
-                          錄影
-                        </button>
-                      </div>
-
+                    {/* Video Record Button (hidden only in photoOnly mode) */}
+                    {!photoOnly && (
                       <button
                         type="button"
                         onClick={() => {
-                          if (captureKind === 'photo') {
-                            triggerPhotoShutter();
-                          } else if (isRecording) {
+                          setCaptureKind('video');
+                          if (isRecording) {
                             stopRecording();
                           } else {
                             startRecording();
                           }
                         }}
-                        aria-label={
-                          captureKind === 'photo'
-                            ? '按下快門拍照'
-                            : isRecording
-                              ? '停止錄影'
-                              : '開始錄影'
-                        }
+                        aria-label={isRecording ? '停止攝影' : '開始攝影'}
                         className={`${
-                          isSenior ? 'w-16 h-16' : 'w-14 h-14'
-                        } rounded-full border-2 flex items-center justify-center cursor-pointer transition-transform active:scale-95 ${
-                          captureKind === 'photo'
-                            ? 'border-[#E5A93B] bg-[#0B0C0E]'
-                            : 'border-[#E11D48] bg-[#0B0C0E]'
+                          isSenior ? 'h-14 px-6 text-base' : 'h-12 px-5 sm:px-7 text-sm'
+                        } rounded-full font-bold flex items-center justify-center gap-2 cursor-pointer transition-transform active:scale-95 shrink-0 ${
+                          isRecording
+                            ? 'bg-[#E11D48] hover:bg-[#BE123C] text-white'
+                            : 'bg-[#E11D48] hover:bg-[#BE123C] text-white'
                         }`}
                       >
-                        {captureKind === 'photo' ? (
-                          <span
-                            className={`${
-                              isSenior ? 'w-12 h-12' : 'w-10 h-10'
-                            } rounded-full bg-white block`}
-                          />
-                        ) : isRecording ? (
-                          <span className="w-5 h-5 rounded-sm bg-[#E11D48] block" />
+                        {isRecording ? (
+                          <>
+                            <Square className="w-4 h-4 fill-white text-white" />
+                            <span className="font-mono tabular-nums">
+                              停止 {formatDuration(recordSeconds)}
+                            </span>
+                          </>
                         ) : (
-                          <span
-                            className={`${
-                              isSenior ? 'w-12 h-12' : 'w-10 h-10'
-                            } rounded-full bg-[#E11D48] block`}
-                          />
+                          <>
+                            <Video className={isSenior ? 'w-5 h-5' : 'w-4 h-4'} />
+                            <span>攝影</span>
+                          </>
                         )}
                       </button>
-                    </div>
-
-                    {/* Right: Burst / Timelapse OR Recording Pause & Snapshot */}
-                    <div className="flex flex-col items-end gap-1.5">
-                      {isRecording ? (
-                        <>
-                          <button
-                            type="button"
-                            onClick={togglePauseRecording}
-                            className="h-8 px-2.5 rounded-lg bg-[#0B0C0E] border border-[#262B36] text-xs font-semibold text-white flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                          >
-                            {isRecordPaused ? (
-                              <>
-                                <Play className="w-3.5 h-3.5 text-[#E5A93B]" />
-                                <span>繼續</span>
-                              </>
-                            ) : (
-                              <>
-                                <Pause className="w-3.5 h-3.5 text-[#E5A93B]" />
-                                <span>暫停</span>
-                              </>
-                            )}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleVideoSnapshot}
-                            className="h-8 px-2.5 rounded-lg bg-[#0B0C0E] border border-[#E5A93B] text-xs font-semibold text-[#E5A93B] flex items-center gap-1 cursor-pointer whitespace-nowrap"
-                          >
-                            <Camera className="w-3.5 h-3.5" />
-                            <span>錄影截圖</span>
-                          </button>
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            disabled={isBurstRunning}
-                            onClick={handleBurstCapture}
-                            className={`${
-                              isSenior ? 'h-10 px-3 text-sm' : 'h-8 px-2.5 text-xs'
-                            } rounded-lg bg-[#0B0C0E] hover:bg-[#1E232D] border border-[#262B36] font-semibold text-[#E5E7EB] cursor-pointer whitespace-nowrap`}
-                          >
-                            {isBurstRunning ? '連拍中...' : '三連拍'}
-                          </button>
-                          {isCinema && (
-                            <button
-                              type="button"
-                              onClick={handleToggleTimelapse}
-                              className={`h-8 px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-1 cursor-pointer whitespace-nowrap ${
-                                timelapseActive
-                                  ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
-                                  : 'bg-[#0B0C0E] border-[#262B36] text-[#E5A93B]'
-                              }`}
-                            >
-                              <Clock className="w-3 h-3" />
-                              <span>{timelapseActive ? '停縮時' : '縮時連拍'}</span>
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </div>
+                    )}
                   </div>
+
+                  {/* Bottom-Right Three-Line Button (≡) */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLeftDrawerOpen(false);
+                      setRightDrawerOpen((v) => !v);
+                    }}
+                    aria-label="開啟底部右側變焦、收音與調色選單"
+                    title="右側三條線選單（變焦、麥克風、監看波形、色彩調光）"
+                    className={`${
+                      isSenior ? 'w-13 h-13' : 'w-11 h-11'
+                    } rounded-xl border flex items-center justify-center cursor-pointer shrink-0 transition-colors ${ctrlBtnCls}`}
+                  >
+                    <Menu className={isSenior ? 'w-6 h-6' : 'w-5 h-5'} />
+                  </button>
                 </div>
               ) : (
-                /* Desktop & Laptop 3-Column Darkroom Control Bar */
-                <div className="grid grid-cols-12 items-center gap-4">
-                  {/* Left: Latest Thumbnail + Filename + Media Library Count */}
-                  <div className="col-span-4 flex items-center gap-3 min-w-0">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        latestItem ? setLightboxItem(latestItem) : setActiveTab('library')
-                      }
-                      aria-label="開啟最新拍攝大圖燈箱"
-                      className={`${
-                        isSenior ? 'w-14 h-14' : 'w-12 h-12'
-                      } rounded-lg overflow-hidden bg-[#0B0C0E] border border-[#262B36] hover:border-[#E5A93B] shrink-0 flex items-center justify-center cursor-pointer transition-colors`}
-                    >
-                      {latestItem ? (
-                        <img
-                          src={latestItem.thumbnailDataUrl}
-                          alt={latestItem.name}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover object-center"
-                        />
-                      ) : (
-                        <Images className="w-5 h-5 text-[#6B7280]" />
-                      )}
-                    </button>
+                /* Expanded CRUD-Configurable Deck (still flanked by Bottom-Left ≡ and Bottom-Right ≡) */
+                <div className="flex items-center justify-between gap-2.5 sm:gap-3">
+                  {/* Bottom-Left Three-Line Button (≡) */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRightDrawerOpen(false);
+                      setLeftDrawerOpen((v) => !v);
+                    }}
+                    aria-label="開啟底部左側功能與底色選單"
+                    className={`${
+                      isSenior ? 'w-12 h-12' : 'w-10 h-10'
+                    } rounded-lg border flex items-center justify-center cursor-pointer shrink-0 transition-colors ${ctrlBtnCls}`}
+                  >
+                    <Menu className={isSenior ? 'w-5 h-5' : 'w-4 h-4'} />
+                  </button>
 
-                    <div className="min-w-0 flex-1">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          latestItem ? setLightboxItem(latestItem) : setActiveTab('library')
-                        }
-                        className={`block max-w-full text-left ${
-                          isSenior ? 'text-sm' : 'text-xs'
-                        } font-semibold text-white hover:text-[#E5A93B] truncate cursor-pointer`}
-                      >
-                        {latestItem ? latestItem.name : '尚無拍攝作品'}
-                      </button>
-                      <div className="flex items-center gap-2 mt-0.5">
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab('library')}
-                          className="text-xs text-[#9CA3AF] hover:text-white font-mono tabular-nums cursor-pointer"
-                        >
-                          媒體庫 · {mediaItems.length} 件
-                        </button>
-                        {latestItem && onAttachToErp && (
+                  {/* Configurable Inner Controls */}
+                  <div className="flex-1 min-w-0 flex flex-wrap items-center justify-between gap-2.5">
+                    {/* Optional Thumb & Library + Return */}
+                    {(bottomConfig.showThumbLibrary || bottomConfig.showReturnBtn) && (
+                      <div className="flex items-center gap-2 min-w-0">
+                        {bottomConfig.showThumbLibrary && (
                           <button
                             type="button"
                             onClick={() =>
-                              handleAttachToErp(
-                                latestItem,
-                                erpContext.scenario === 'general'
-                                  ? 'product_catalog'
-                                  : erpContext.scenario
-                              )
+                              latestItem ? setLightboxItem(latestItem) : setActiveTab('library')
                             }
-                            className="text-[11px] font-semibold text-[#E5A93B] hover:underline inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                            aria-label="檢視最新拍攝作品"
+                            className={`w-10 h-10 rounded-lg overflow-hidden border shrink-0 flex items-center justify-center cursor-pointer ${ctrlBtnCls}`}
                           >
-                            <Link2 className="w-3 h-3" />
-                            <span>掛載 ERP</span>
+                            {latestItem ? (
+                              <img
+                                src={latestItem.thumbnailDataUrl}
+                                alt={latestItem.name}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <Images className="w-4 h-4 opacity-60" />
+                            )}
+                          </button>
+                        )}
+                        {bottomConfig.showReturnBtn && latestItem && onAttachToErp && (
+                          <button
+                            type="button"
+                            disabled={attachingReturn}
+                            onClick={handleReturnLatestToErp}
+                            className="h-9 px-2.5 rounded-lg bg-[#E5A93B] hover:bg-[#D4972C] text-[#0B0C0E] text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap disabled:opacity-60"
+                          >
+                            {returnTargetLabel ? (
+                              <Check className="w-3.5 h-3.5" />
+                            ) : (
+                              <Link2 className="w-3.5 h-3.5" />
+                            )}
+                            <span>
+                              {attachingReturn
+                                ? '回傳中...'
+                                : returnTargetLabel
+                                  ? `回傳${returnTargetLabel}`
+                                  : '掛載 ERP'}
+                            </span>
                           </button>
                         )}
                       </div>
-                    </div>
-                  </div>
+                    )}
 
-                  {/* Center: Mode Switch + Shutter/Record + Burst / Timelapse / Recording Controls */}
-                  <div className="col-span-4 flex items-center justify-center gap-3">
-                    {/* Photo / Video Switch */}
-                    <div className="flex items-center bg-[#0B0C0E] border border-[#262B36] rounded-lg p-1 shrink-0">
+                    {/* Center: Photo + Video + Optional Burst/Timelapse/Rec controls */}
+                    <div className="flex items-center justify-center gap-2 sm:gap-3 mx-auto">
                       <button
                         type="button"
                         disabled={isRecording}
-                        onClick={() => setCaptureKind('photo')}
-                        className={`${
-                          isSenior ? 'px-3.5 py-2 text-sm' : 'px-2.5 py-1.5 text-xs'
-                        } rounded-md font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                          captureKind === 'photo'
-                            ? 'bg-[#E5A93B] text-[#0B0C0E]'
-                            : 'text-[#9CA3AF] hover:text-white'
-                        }`}
-                      >
-                        拍照
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isRecording}
-                        onClick={() => setCaptureKind('video')}
-                        className={`${
-                          isSenior ? 'px-3.5 py-2 text-sm' : 'px-2.5 py-1.5 text-xs'
-                        } rounded-md font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                          captureKind === 'video'
-                            ? 'bg-[#E11D48] text-white'
-                            : 'text-[#9CA3AF] hover:text-white'
-                        }`}
-                      >
-                        錄影
-                      </button>
-                    </div>
-
-                    {/* Primary Shutter / Record Button */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (captureKind === 'photo') {
+                        onClick={() => {
+                          setCaptureKind('photo');
                           triggerPhotoShutter();
-                        } else if (isRecording) {
-                          stopRecording();
-                        } else {
-                          startRecording();
-                        }
-                      }}
-                      aria-label={
-                        captureKind === 'photo'
-                          ? '按下主快門拍照'
-                          : isRecording
-                            ? '停止錄影'
-                            : '開始錄影'
-                      }
-                      className={`${
-                        isSenior ? 'w-16 h-16' : 'w-14 h-14'
-                      } rounded-full border-2 flex items-center justify-center shrink-0 cursor-pointer transition-transform active:scale-95 ${
-                        captureKind === 'photo'
-                          ? 'border-[#E5A93B] bg-[#0B0C0E] hover:border-white'
-                          : 'border-[#E11D48] bg-[#0B0C0E]'
-                      }`}
-                    >
-                      {captureKind === 'photo' ? (
-                        <span
-                          className={`${
-                            isSenior ? 'w-12 h-12' : 'w-10 h-10'
-                          } rounded-full bg-white block`}
-                        />
-                      ) : isRecording ? (
-                        <Square className="w-5 h-5 fill-[#E11D48] text-[#E11D48]" />
-                      ) : (
-                        <span
-                          className={`${
-                            isSenior ? 'w-12 h-12' : 'w-10 h-10'
-                          } rounded-full bg-[#E11D48] block`}
-                        />
-                      )}
-                    </button>
+                        }}
+                        className="h-11 px-4 rounded-full bg-[#E5A93B] hover:bg-[#D4972C] text-[#0B0C0E] text-xs sm:text-sm font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-45"
+                      >
+                        <Camera className="w-4 h-4" />
+                        <span>拍照</span>
+                      </button>
 
-                    {/* Secondary Action: Recording Pause + Snapshot OR Burst + Cinema Timelapse */}
-                    <div className="flex items-center gap-2 shrink-0">
+                      {!photoOnly && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCaptureKind('video');
+                            if (isRecording) stopRecording();
+                            else startRecording();
+                          }}
+                          className="h-11 px-4 rounded-full bg-[#E11D48] hover:bg-[#BE123C] text-white text-xs sm:text-sm font-bold flex items-center gap-1.5 cursor-pointer"
+                        >
+                          {isRecording ? (
+                            <>
+                              <Square className="w-3.5 h-3.5 fill-white" />
+                              <span className="font-mono tabular-nums">
+                                停止 {formatDuration(recordSeconds)}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <Video className="w-4 h-4" />
+                              <span>攝影</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+
                       {isRecording ? (
                         <>
                           <button
                             type="button"
                             onClick={togglePauseRecording}
-                            className="h-10 px-3 rounded-lg bg-[#0B0C0E] hover:bg-[#1E232D] border border-[#262B36] text-xs font-semibold text-white flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                            className={`h-9 px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-1 cursor-pointer ${ctrlBtnCls}`}
                           >
                             {isRecordPaused ? (
-                              <>
-                                <Play className="w-3.5 h-3.5 text-[#E5A93B]" />
-                                <span>繼續</span>
-                              </>
+                              <Play className="w-3.5 h-3.5 text-[#E5A93B]" />
                             ) : (
-                              <>
-                                <Pause className="w-3.5 h-3.5 text-[#E5A93B]" />
-                                <span>暫停</span>
-                              </>
+                              <Pause className="w-3.5 h-3.5 text-[#E5A93B]" />
                             )}
+                            <span>{isRecordPaused ? '繼續' : '暫停'}</span>
                           </button>
                           <button
                             type="button"
                             onClick={handleVideoSnapshot}
-                            className="h-10 px-3 rounded-lg bg-[#0B0C0E] hover:bg-[#1E232D] border border-[#E5A93B] text-xs font-semibold text-[#E5A93B] flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                            className="h-9 px-2.5 rounded-lg border border-[#E5A93B] text-[#E5A93B] text-xs font-semibold flex items-center gap-1 cursor-pointer"
                           >
                             <Camera className="w-3.5 h-3.5" />
-                            <span>錄影截圖</span>
+                            <span>截圖</span>
                           </button>
                         </>
                       ) : (
                         <>
-                          <button
-                            type="button"
-                            disabled={isBurstRunning}
-                            onClick={handleBurstCapture}
-                            className={`${
-                              isSenior ? 'h-12 px-4 text-sm' : 'h-10 px-3 text-xs'
-                            } rounded-lg bg-[#0B0C0E] hover:bg-[#1E232D] border border-[#262B36] font-semibold text-[#E5E7EB] cursor-pointer whitespace-nowrap`}
-                          >
-                            {isBurstRunning ? '連拍中...' : '三連拍'}
-                          </button>
-
-                          {isCinema && (
+                          {bottomConfig.showBurst && (
+                            <button
+                              type="button"
+                              disabled={isBurstRunning}
+                              onClick={handleBurstCapture}
+                              className={`h-9 px-2.5 rounded-lg border text-xs font-semibold cursor-pointer ${ctrlBtnCls}`}
+                            >
+                              {isBurstRunning ? '連拍中...' : '三連拍'}
+                            </button>
+                          )}
+                          {bottomConfig.showTimelapse && (
                             <button
                               type="button"
                               onClick={handleToggleTimelapse}
-                              className={`h-10 px-3 rounded-lg border text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                              className={`h-9 px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-1 cursor-pointer ${
                                 timelapseActive
                                   ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
-                                  : 'bg-[#0B0C0E] border-[#262B36] hover:border-[#E5A93B] text-[#E5A93B]'
+                                  : ctrlBtnCls
                               }`}
                             >
-                              <Clock className="w-3.5 h-3.5" />
-                              <span>{timelapseActive ? '停止縮時' : '縮時連拍'}</span>
+                              <Clock className="w-3.5 h-3.5 text-[#E5A93B]" />
+                              <span>{timelapseActive ? '停縮時' : '縮時'}</span>
                             </button>
                           )}
                         </>
                       )}
                     </div>
+
+                    {/* Optional Zoom + Mic */}
+                    {(bottomConfig.showZoom || bottomConfig.showMic) && (
+                      <div className="flex items-center gap-2 shrink-0">
+                        {bottomConfig.showZoom && (
+                          <div className="flex items-center gap-1.5 w-28 sm:w-36">
+                            <ZoomIn className="w-3.5 h-3.5 text-[#E5A93B] shrink-0" />
+                            <input
+                              type="range"
+                              min={1}
+                              max={3}
+                              step={0.1}
+                              value={zoom}
+                              aria-label="數位變焦倍率"
+                              onChange={(e) => setZoom(Number(e.target.value))}
+                              className="flex-1 min-w-0 accent-[#E5A93B] cursor-pointer"
+                            />
+                            <span className="font-mono tabular-nums text-[11px] text-[#E5A93B] w-8 text-right">
+                              {zoom.toFixed(1)}×
+                            </span>
+                          </div>
+                        )}
+                        {bottomConfig.showMic && (
+                          <button
+                            type="button"
+                            onClick={() => setMicEnabled((v) => !v)}
+                            className={`h-9 px-2.5 rounded-lg border text-xs font-semibold flex items-center gap-1 cursor-pointer ${
+                              micEnabled
+                                ? ctrlBtnCls
+                                : 'bg-[#E11D48]/15 border-[#E11D48] text-[#E11D48]'
+                            }`}
+                          >
+                            {micEnabled ? (
+                              <Mic className="w-3.5 h-3.5 text-[#E5A93B]" />
+                            ) : (
+                              <MicOff className="w-3.5 h-3.5" />
+                            )}
+                            <span>{micEnabled ? '麥克風開' : '靜音'}</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  {/* Right: Digital Zoom Slider (1.0× - 3.0×) + Mic Switch */}
-                  <div className="col-span-4 flex items-center justify-end gap-3 min-w-0">
-                    <div className="flex items-center gap-2 min-w-0 max-w-[200px] flex-1">
-                      <span className="text-[11px] text-[#9CA3AF] whitespace-nowrap">變焦</span>
-                      <input
-                        type="range"
-                        min={1}
-                        max={3}
-                        step={0.1}
-                        value={zoom}
-                        aria-label="數位變焦倍率"
-                        onChange={(e) => setZoom(Number(e.target.value))}
-                        className="flex-1 min-w-[70px] accent-[#E5A93B] cursor-pointer"
-                      />
-                      <span className="font-mono tabular-nums text-xs text-[#E5A93B] font-semibold w-9 text-right shrink-0">
-                        {zoom.toFixed(1)}×
-                      </span>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => setMicEnabled((v) => !v)}
-                      aria-label={micEnabled ? '關閉麥克風' : '開啟麥克風'}
-                      className={`${
-                        isSenior ? 'h-11 px-3.5 text-sm' : 'h-10 px-3 text-xs'
-                      } rounded-lg border font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
-                        micEnabled
-                          ? 'bg-[#0B0C0E] border-[#262B36] text-white hover:border-[#4B5563]'
-                          : 'bg-[#E11D48]/20 border-[#E11D48] text-[#FCA5A5]'
-                      }`}
-                    >
-                      {micEnabled ? (
-                        <Mic className="w-4 h-4 text-[#E5A93B]" />
-                      ) : (
-                        <MicOff className="w-4 h-4" />
-                      )}
-                      <span>{micEnabled ? '麥克風開' : '已靜音'}</span>
-                    </button>
-                  </div>
+                  {/* Bottom-Right Three-Line Button (≡) */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLeftDrawerOpen(false);
+                      setRightDrawerOpen((v) => !v);
+                    }}
+                    aria-label="開啟底部右側變焦、收音與調色選單"
+                    className={`${
+                      isSenior ? 'w-12 h-12' : 'w-10 h-10'
+                    } rounded-lg border flex items-center justify-center cursor-pointer shrink-0 transition-colors ${ctrlBtnCls}`}
+                  >
+                    <Menu className={isSenior ? 'w-5 h-5' : 'w-4 h-4'} />
+                  </button>
                 </div>
               )}
             </div>
@@ -1731,14 +1959,18 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
             totalStorageBytes={totalStorageBytes}
             onClearVault={handleClearVault}
             isCinemaMode={isCinema}
+            activeTheme={activeTheme}
+            latestItem={latestItem}
+            onQuickSendToAiSystem={handleQuickSendToAiSystem}
           />
         )}
 
         {/* ================= TABLET & MOBILE BOTTOM 3-TAB NAVIGATION ================= */}
-        {isCompactViewport && (
+        {isCompactViewport && !showOnlyPhotoVideoBottom && (
           <nav
             aria-label="光匣行動底部導覽"
-            className="shrink-0 h-14 bg-[#0B0C0E] border-t border-[#262B36] grid grid-cols-3"
+            style={{ backgroundColor: activeTheme.cardHex }}
+            className={`shrink-0 h-14 border-t ${shellBorder} grid grid-cols-3`}
           >
             {(
               [
@@ -1755,7 +1987,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
                   className={`flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer transition-colors ${
-                    active ? 'text-[#E5A93B]' : 'text-[#9CA3AF] hover:text-white'
+                    active ? 'text-[#E5A93B]' : `${shellMuted} hover:text-[#E5A93B]`
                   }`}
                 >
                   <Icon className="w-4 h-4" />
@@ -1797,6 +2029,29 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
           onChangeGridOverlay={setGridOverlay}
           timerSec={timerSec}
           onChangeTimerSec={setTimerSec}
+          activeTheme={activeTheme}
+          onChangeTheme={(id) => {
+            setBgThemeId(id);
+            const found = BREAKFAST_POS_THEMES.find((t) => t.id === id);
+            if (found) showToast(`已切換底色主題：${found.label}`);
+          }}
+          crudMode={crudMode}
+          onRequestCrudUnlock={handleOpenCrudUnlock}
+          onSaveAndLockCrud={handleSaveAndLockCrud}
+          bottomConfig={bottomConfig}
+          onChangeBottomConfig={setBottomConfig}
+          latestItem={latestItem}
+          returnTargetLabel={returnTargetLabel}
+          attachingReturn={attachingReturn}
+          onReturnLatestToErp={onAttachToErp ? handleReturnLatestToErp : undefined}
+          isRecording={isRecording}
+          isRecordPaused={isRecordPaused}
+          onTogglePauseRecording={togglePauseRecording}
+          onVideoSnapshot={handleVideoSnapshot}
+          isBurstRunning={isBurstRunning}
+          onBurstCapture={handleBurstCapture}
+          timelapseActive={timelapseActive}
+          onToggleTimelapse={handleToggleTimelapse}
         />
 
         <LightBoxRightDrawer
@@ -1814,7 +2069,104 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
           onChangeColorPresetId={setColorPresetId}
           grading={grading}
           onChangeGrading={setGrading}
+          activeTheme={activeTheme}
+          zoom={zoom}
+          onChangeZoom={setZoom}
+          micEnabled={micEnabled}
+          onToggleMic={() => setMicEnabled((v) => !v)}
+          isBurstRunning={isBurstRunning}
+          onBurstCapture={handleBurstCapture}
+          timelapseActive={timelapseActive}
+          onToggleTimelapse={handleToggleTimelapse}
         />
+
+        {/* Password Modal for Page Modification (CRUD) Unlock */}
+        {passwordModalOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="解鎖光匣頁面修改（CRUD）"
+            className="absolute inset-0 z-[70] bg-black/75 flex items-center justify-center p-4"
+            onClick={() => setPasswordModalOpen(false)}
+          >
+            <form
+              onSubmit={handleSubmitCrudPasscode}
+              onClick={(e) => e.stopPropagation()}
+              style={{ backgroundColor: activeTheme.cardHex }}
+              className={`w-full max-w-sm rounded-2xl border ${shellBorder} ${shellText} p-5 space-y-4 shadow-2xl`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <KeyRound className="w-5 h-5 text-[#E5A93B]" />
+                  <h3 className="text-sm font-bold">解鎖頁面修改（CRUD）</h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPasswordModalOpen(false)}
+                  aria-label="關閉視窗"
+                  className={`p-1.5 rounded-lg cursor-pointer ${shellMuted}`}
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <p className={`text-xs ${shellMuted}`}>
+                輸入管理密碼解鎖後，可切換 24 色底色主題，並自由隱藏或展開底部功能按鈕（只留拍照・攝影與左右三條線）。
+              </p>
+
+              <div className="space-y-1.5">
+                <div className="relative">
+                  <input
+                    type={showPasscode ? 'text' : 'password'}
+                    autoFocus
+                    value={passcodeInput}
+                    onChange={(e) => {
+                      setPasscodeInput(e.target.value);
+                      if (passcodeError) setPasscodeError('');
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') setPasswordModalOpen(false);
+                    }}
+                    placeholder={`請輸入管理密碼（預設 ${DEFAULT_CRUD_PASSCODE}）`}
+                    className={`w-full rounded-xl border pl-3.5 pr-10 py-2.5 text-sm font-mono tracking-widest focus:outline-none focus:border-[#E5A93B] ${ctrlBtnCls}`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPasscode((v) => !v)}
+                    aria-label={showPasscode ? '隱藏密碼' : '顯示密碼'}
+                    className={`absolute right-2.5 top-1/2 -translate-y-1/2 p-1 cursor-pointer ${shellMuted}`}
+                  >
+                    {showPasscode ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+                {passcodeError ? (
+                  <div className="text-xs text-[#E11D48] font-semibold">{passcodeError}</div>
+                ) : (
+                  <div className={`text-[11px] ${shellMuted}`}>
+                    預設密碼：<span className="font-mono font-bold text-[#E5A93B]">{DEFAULT_CRUD_PASSCODE}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setPasswordModalOpen(false)}
+                  className={`px-3.5 py-2 rounded-lg border text-xs font-semibold cursor-pointer ${ctrlBtnCls}`}
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-[#E5A93B] hover:bg-[#D4972C] text-[#0B0C0E] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Unlock className="w-3.5 h-3.5" />
+                  <span>驗證並解鎖</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
 
         {/* Subtle Non-Intrusive Toast Banner */}
         {toastMsg && (
@@ -1839,4 +2191,13 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
       />
     </div>
   );
+
+  if (asModal && typeof document !== 'undefined') {
+    return createPortal(
+      <div className="fixed inset-0 z-[90]">{studioContent}</div>,
+      document.body
+    );
+  }
+
+  return studioContent;
 };

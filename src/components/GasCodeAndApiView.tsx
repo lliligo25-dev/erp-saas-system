@@ -232,7 +232,7 @@ export const GasCodeAndApiView: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'Code-v3.5.gs';
+    link.download = 'Code-v3.6.gs';
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -244,12 +244,12 @@ export const GasCodeAndApiView: React.FC = () => {
     const res = await apiDownloadHqProjectZip();
     setZipDownloading(false);
     if (!res.ok) {
-      setZipStatusMsg({ ok: false, text: res.error || '下載 erp-saas-system-v3.5.zip 失敗' });
+      setZipStatusMsg({ ok: false, text: res.error || '下載 erp-saas-system-v3.6.zip 失敗' });
       return;
     }
     setZipStatusMsg({
       ok: true,
-      text: `已下載最新版完整專案壓縮檔 (erp-saas-system-v3.5.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''})！若改用 GitHub 網頁版拖拉上傳，請點「GitHub Part 1」與「GitHub Part 2」分兩次上傳（避開 GitHub 單次 100 檔限制）。`,
+      text: `已下載最新版完整專案壓縮檔 (erp-saas-system-v3.6.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''})！若改用 GitHub 網頁版拖拉上傳，請點「GitHub Part 1」與「GitHub Part 2」分兩次上傳（避開 GitHub 單次 100 檔限制）。`,
     });
   };
 
@@ -2284,8 +2284,8 @@ export const GasCodeAndApiView: React.FC = () => {
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs text-slate-400">
-              最新檔案：<code className="text-indigo-300 font-mono">Code-v3.5.gs</code>{' '}
-              （已清除舊版，含光匣拍照錄影模組、防照片遺失強化、MySQL JDBC 預置橋接與自動雙寫掛勾）
+              最新檔案：<code className="text-indigo-300 font-mono">Code-v3.6.gs</code>{' '}
+              （已清除舊版，含光匣全站主頁串接、24 色底色、CRUD 精簡雙鍵與一鍵傳送月租 AI 系統主頁）
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -2314,7 +2314,7 @@ export const GasCodeAndApiView: React.FC = () => {
               >
                 <Download className={`w-3.5 h-3.5 ${zipDownloading ? 'animate-bounce' : ''}`} />
                 <span>
-                  {zipDownloading ? '正在打包壓縮...' : '下載完整 erp-saas-system-v3.5.zip'}
+                  {zipDownloading ? '正在打包壓縮...' : '下載完整 erp-saas-system-v3.6.zip'}
                 </span>
               </button>
               <button
@@ -2338,7 +2338,7 @@ export const GasCodeAndApiView: React.FC = () => {
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-slate-200 bg-slate-800 hover:bg-slate-700 rounded-lg transition-colors cursor-pointer"
               >
                 {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                <span>{copied ? '已複製 Code-v3.5.gs' : '複製 Code-v3.5.gs'}</span>
+                <span>{copied ? '已複製 Code-v3.6.gs' : '複製 Code-v3.6.gs'}</span>
               </button>
               <button
                 type="button"
@@ -2346,7 +2346,7 @@ export const GasCodeAndApiView: React.FC = () => {
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-500 rounded-lg transition-colors cursor-pointer shadow-sm"
               >
                 <Download className="w-3.5 h-3.5" />
-                <span>下載 Code-v3.5.gs</span>
+                <span>下載 Code-v3.6.gs</span>
               </button>
             </div>
           </div>

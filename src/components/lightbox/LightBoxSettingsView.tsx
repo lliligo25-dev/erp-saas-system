@@ -4,13 +4,29 @@
  */
 
 import React from 'react';
-import { Database, ShieldCheck, Trash2, Volume2 } from 'lucide-react';
+import {
+  ArrowUpRight,
+  CalendarCheck,
+  Database,
+  Images,
+  Scissors,
+  Send,
+  ShieldCheck,
+  ShoppingBag,
+  Sparkles,
+  Trash2,
+  Users,
+  UtensilsCrossed,
+  Volume2,
+} from 'lucide-react';
 import {
   formatBytes,
   LIGHTBOX_ERP_SCENARIO_PRESETS,
   LightBoxErpContext,
   LightBoxErpScenario,
+  LightBoxMediaItem,
 } from '../../services/lightBoxMediaStore';
+import { BreakfastPosThemeOption } from '../../services/breakfastPosEngine';
 
 export interface LightBoxStudioSettings {
   photoFormat: 'image/jpeg' | 'image/webp';
@@ -23,6 +39,146 @@ export interface LightBoxStudioSettings {
   seniorVoiceEnabled: boolean;
 }
 
+export interface LightBoxAiSystemQuickTarget {
+  id: string;
+  label: string;
+  badge: string;
+  description: string;
+  systemId: string;
+  route: 'breakfast_pos' | 'hair_salon_pos' | 'booking_system' | 'member_fivestar' | 'software_order';
+  workspaceSysKey?: string;
+}
+
+export const LIGHTBOX_PRIMARY_AI_SYSTEM_TARGETS: LightBoxAiSystemQuickTarget[] = [
+  {
+    id: 'breakfast_pos',
+    label: '專屬早餐店 POS 主頁',
+    badge: '30天體驗 · 月租 500 元',
+    description: '傳送餐點實拍／宣傳影片並直達早餐店 POS 主頁',
+    systemId: 'breakfast_pos',
+    route: 'breakfast_pos',
+  },
+  {
+    id: 'hair_salon_pos',
+    label: '美髮沙龍 POS 主頁',
+    badge: '體驗 · 月租 500 元',
+    description: '傳送髮型作品照／剪染影片並直達美髮沙龍 POS 主頁',
+    systemId: 'hair_salon_pos',
+    route: 'hair_salon_pos',
+  },
+  {
+    id: 'booking_system',
+    label: 'AI 個人預約系統主頁',
+    badge: '30天體驗 · 月租 100 元',
+    description: '傳送預約作品與服務圖文並直達 AI 個人預約主頁',
+    systemId: 'workspace:BOOKING',
+    route: 'booking_system',
+    workspaceSysKey: 'BOOKING',
+  },
+  {
+    id: 'workspace_event',
+    label: '全能五星・活動花絮主頁',
+    badge: '會員 1+1 AI 標配',
+    description: '傳送聚餐合照／活動簽收花絮並直達活動行銷主頁',
+    systemId: 'workspace:EVENT',
+    route: 'member_fivestar',
+    workspaceSysKey: 'EVENT_M',
+  },
+  {
+    id: 'workspace_contact',
+    label: '全能五星・通訊錄 CRM 主頁',
+    badge: '會員 1+1 AI 標配',
+    description: '傳送名片／客戶拜訪實拍並直達通訊錄 CRM 主頁',
+    systemId: 'workspace:CONTACT',
+    route: 'member_fivestar',
+    workspaceSysKey: 'CONTACT_M',
+  },
+  {
+    id: 'software_order',
+    label: '會員購買／體驗月租 AI 訂購主頁',
+    badge: 'AI 軟體訂購與續約中心',
+    description: '傳送推廣素材並直達會員購買／體驗月租 AI 系統主頁',
+    systemId: 'workspace:ORDER_STORE',
+    route: 'software_order',
+    workspaceSysKey: 'ORDER_STORE',
+  },
+];
+
+export const LIGHTBOX_INDUSTRY_AI_TARGETS: LightBoxAiSystemQuickTarget[] = [
+  {
+    id: 'ind_atomy',
+    label: '經銷組織主頁',
+    badge: '月租 AI 模組',
+    description: '寫入經銷組織主頁',
+    systemId: 'workspace:ATOMY',
+    route: 'member_fivestar',
+    workspaceSysKey: 'ATOMY_M',
+  },
+  {
+    id: 'ind_elder',
+    label: '銀髮關懷主頁',
+    badge: '月租 AI 模組',
+    description: '寫入銀髮關懷主頁',
+    systemId: 'workspace:ELDER',
+    route: 'member_fivestar',
+    workspaceSysKey: 'ELDER_M',
+  },
+  {
+    id: 'ind_product',
+    label: '產銷訂單主頁',
+    badge: '月租 AI 模組',
+    description: '寫入產銷訂單主頁',
+    systemId: 'workspace:PRODUCT',
+    route: 'member_fivestar',
+    workspaceSysKey: 'PRODUCT_M',
+  },
+  {
+    id: 'ind_fruit',
+    label: '生鮮蔬果主頁',
+    badge: '月租 AI 模組',
+    description: '寫入生鮮蔬果主頁',
+    systemId: 'workspace:FRUIT',
+    route: 'member_fivestar',
+    workspaceSysKey: 'FRUIT_M',
+  },
+  {
+    id: 'ind_grocery',
+    label: '居家庫存主頁',
+    badge: '月租 AI 模組',
+    description: '寫入居家庫存主頁',
+    systemId: 'workspace:GROCERY',
+    route: 'member_fivestar',
+    workspaceSysKey: 'GROCERY_M',
+  },
+  {
+    id: 'ind_nail',
+    label: '美甲預約主頁',
+    badge: '月租 AI 模組',
+    description: '寫入美甲預約主頁',
+    systemId: 'workspace:NAIL',
+    route: 'member_fivestar',
+    workspaceSysKey: 'NAIL_M',
+  },
+  {
+    id: 'ind_assoc',
+    label: '公會聯誼主頁',
+    badge: '月租 AI 模組',
+    description: '寫入公會聯誼主頁',
+    systemId: 'workspace:ASSOC',
+    route: 'member_fivestar',
+    workspaceSysKey: 'ASSOC_M',
+  },
+  {
+    id: 'ind_tcm',
+    label: '推拿養生主頁',
+    badge: '月租 AI 模組',
+    description: '寫入推拿養生主頁',
+    systemId: 'workspace:TCM',
+    route: 'member_fivestar',
+    workspaceSysKey: 'TCM_M',
+  },
+];
+
 interface LightBoxSettingsViewProps {
   settings: LightBoxStudioSettings;
   onChangeSettings: (next: LightBoxStudioSettings) => void;
@@ -32,6 +188,9 @@ interface LightBoxSettingsViewProps {
   totalStorageBytes: number;
   onClearVault: () => void;
   isCinemaMode: boolean;
+  activeTheme?: BreakfastPosThemeOption;
+  latestItem?: LightBoxMediaItem | null;
+  onQuickSendToAiSystem?: (target: LightBoxAiSystemQuickTarget) => void;
 }
 
 export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
@@ -43,16 +202,169 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
   totalStorageBytes,
   onClearVault,
   isCinemaMode,
+  activeTheme,
+  latestItem = null,
+  onQuickSendToAiSystem,
 }) => {
+  const isLight = Boolean(activeTheme?.isLight);
+  const pageBg = activeTheme ? activeTheme.canvasHex : '#0B0C0E';
+  const cardBg = activeTheme ? activeTheme.cardHex : '#15181F';
+  const borderCls = isLight ? 'border-slate-200' : 'border-[#262B36]';
+  const textCls = isLight ? 'text-slate-900' : 'text-[#F3F4F6]';
+  const headingCls = isLight ? 'text-slate-900' : 'text-white';
+  const mutedCls = isLight ? 'text-slate-500' : 'text-[#9CA3AF]';
+  const subCardCls = isLight
+    ? 'bg-slate-50 border-slate-200 text-slate-800 hover:border-[#E5A93B]'
+    : 'bg-[#0B0C0E] border-[#262B36] text-[#D1D5DB] hover:border-[#E5A93B]';
+  const inputCls = isLight
+    ? 'bg-white border-slate-300 text-slate-900'
+    : 'bg-[#0B0C0E] border-[#262B36] text-white';
+
+  const getTargetIcon = (id: string) => {
+    switch (id) {
+      case 'breakfast_pos':
+        return UtensilsCrossed;
+      case 'hair_salon_pos':
+        return Scissors;
+      case 'booking_system':
+        return CalendarCheck;
+      case 'workspace_event':
+        return Sparkles;
+      case 'workspace_contact':
+        return Users;
+      default:
+        return ShoppingBag;
+    }
+  };
+
   return (
-    <div className="flex-1 min-h-0 overflow-y-auto bg-[#0B0C0E] text-[#F3F4F6] p-4 sm:p-6">
+    <div
+      style={{ backgroundColor: pageBg }}
+      className={`flex-1 min-h-0 overflow-y-auto ${textCls} p-4 sm:p-6`}
+    >
       <div className="max-w-4xl mx-auto space-y-6">
+        {/* 0. 傳送至「會員購買／體驗月租 AI 系統主頁」快捷按鈕 */}
+        {onQuickSendToAiSystem && (
+          <section
+            style={{ backgroundColor: cardBg }}
+            className={`rounded-xl border-2 border-[#E5A93B]/70 p-4 sm:p-5 space-y-4`}
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <Send className="w-4 h-4 text-[#E5A93B] shrink-0" />
+                  <h2 className={`text-sm sm:text-base font-bold ${headingCls}`}>
+                    傳送到「會員購買／體驗月租 AI 系統主頁」快捷按鈕
+                  </h2>
+                </div>
+                <p className={`text-xs ${mutedCls}`}>
+                  點選下方任一已購或體驗月租 AI 系統，即自動把最新拍攝照片／錄影寫入該系統主頁並直接跳轉前往。
+                </p>
+              </div>
+
+              {/* Latest Media Status Pill-Free Strip */}
+              <div
+                className={`flex items-center gap-2 px-2.5 py-1.5 rounded-lg border shrink-0 max-w-full ${subCardCls}`}
+              >
+                <div className="w-8 h-8 rounded overflow-hidden bg-black shrink-0 flex items-center justify-center">
+                  {latestItem ? (
+                    <img
+                      src={latestItem.thumbnailDataUrl}
+                      alt={latestItem.name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <Images className="w-3.5 h-3.5 text-slate-400" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <div className={`text-[11px] font-bold truncate max-w-[160px] ${headingCls}`}>
+                    {latestItem ? latestItem.name : '尚無待傳成品'}
+                  </div>
+                  <div className={`text-[10px] font-mono ${mutedCls}`}>
+                    {latestItem
+                      ? `${latestItem.kind === 'video' ? '錄影' : '照片'} · ${latestItem.aspectLabel}`
+                      : '點擊將直接前往該主頁'}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Primary 6 Purchased / Rental AI System Shortcuts */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {LIGHTBOX_PRIMARY_AI_SYSTEM_TARGETS.map((target) => {
+                const Icon = getTargetIcon(target.id);
+                return (
+                  <button
+                    key={target.id}
+                    type="button"
+                    onClick={() => onQuickSendToAiSystem(target)}
+                    className={`group text-left p-3.5 rounded-xl border transition-colors cursor-pointer flex flex-col justify-between gap-2.5 ${subCardCls}`}
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span className="w-7 h-7 rounded-lg bg-[#E5A93B]/15 text-[#E5A93B] flex items-center justify-center shrink-0">
+                            <Icon className="w-4 h-4" />
+                          </span>
+                          <span className={`text-xs font-bold truncate ${headingCls}`}>
+                            {target.label}
+                          </span>
+                        </span>
+                        <ArrowUpRight className="w-4 h-4 text-[#E5A93B] shrink-0 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
+                      </div>
+                      <p className={`text-[11px] leading-relaxed ${mutedCls}`}>
+                        {target.description}
+                      </p>
+                    </div>
+                    <div
+                      className={`pt-2 border-t ${borderCls} flex items-center justify-between gap-2 text-[11px]`}
+                    >
+                      <span className="font-semibold text-[#E5A93B] truncate">{target.badge}</span>
+                      <span className={`font-bold shrink-0 ${headingCls}`}>
+                        {latestItem ? '一鍵傳送並前往' : '直接前往主頁'}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Secondary 8 Industry Dual-Track Monthly Rental AI Modules */}
+            <div className={`pt-3 border-t ${borderCls} space-y-2`}>
+              <div className="flex items-center justify-between gap-2">
+                <span className={`text-xs font-semibold ${mutedCls}`}>
+                  8 大產業月租 AI 系統主頁（一鍵傳送並跳轉）
+                </span>
+                <span className="text-[11px] font-mono text-[#E5A93B]">全能五星雙軌模組</span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {LIGHTBOX_INDUSTRY_AI_TARGETS.map((ind) => (
+                  <button
+                    key={ind.id}
+                    type="button"
+                    onClick={() => onQuickSendToAiSystem(ind)}
+                    className={`h-9 px-2.5 rounded-lg border text-xs font-semibold flex items-center justify-between gap-1.5 cursor-pointer transition-colors ${subCardCls}`}
+                  >
+                    <span className={`truncate ${headingCls}`}>{ind.label}</span>
+                    <ArrowUpRight className="w-3.5 h-3.5 text-[#E5A93B] shrink-0" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
+
         {/* 1. ERP 業務場景快速連動 */}
-        <section className="rounded-xl bg-[#15181F] border border-[#262B36] p-4 sm:p-5 space-y-3">
+        <section
+          style={{ backgroundColor: cardBg }}
+          className={`rounded-xl border ${borderCls} p-4 sm:p-5 space-y-3`}
+        >
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-bold text-white">ERP 業務場景快速套用</h2>
-              <p className="text-xs text-[#9CA3AF] mt-0.5">
+              <h2 className={`text-sm font-bold ${headingCls}`}>ERP 業務場景快速套用</h2>
+              <p className={`text-xs mt-0.5 ${mutedCls}`}>
                 一鍵切換對應比例、浮水印與介面模式，拍攝後可透過 onAttachToErp 直接掛載至 ERP 資料表。
               </p>
             </div>
@@ -73,18 +385,18 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
                   onClick={() => onApplyErpScenario(sc.id)}
                   className={`text-left p-3.5 rounded-lg border transition-colors cursor-pointer flex flex-col justify-between gap-2 ${
                     active
-                      ? 'bg-[#E5A93B]/15 border-[#E5A93B] text-white'
-                      : 'bg-[#0B0C0E] border-[#262B36] text-[#D1D5DB] hover:border-[#4B5563]'
+                      ? 'bg-[#E5A93B]/15 border-[#E5A93B]'
+                      : subCardCls
                   }`}
                 >
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-white">{sc.label}</span>
+                      <span className={`text-xs font-bold ${headingCls}`}>{sc.label}</span>
                       {active && <span className="text-[11px] font-semibold text-[#E5A93B]">套用中</span>}
                     </div>
-                    <p className="text-[11px] text-[#9CA3AF] leading-relaxed">{sc.description}</p>
+                    <p className={`text-[11px] leading-relaxed ${mutedCls}`}>{sc.description}</p>
                   </div>
-                  <div className="text-[11px] font-mono text-[#9CA3AF] pt-2 border-t border-[#262B36] flex items-center justify-between">
+                  <div className={`text-[11px] font-mono pt-2 border-t ${borderCls} flex items-center justify-between ${mutedCls}`}>
                     <span>目標表：{sc.targetTable}</span>
                     <span className="text-[#E5A93B]">{sc.recommendedAspect}</span>
                   </div>
@@ -95,13 +407,16 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
         </section>
 
         {/* 2. 物流與產銷浮水印存證設定 */}
-        <section className="rounded-xl bg-[#15181F] border border-[#262B36] p-4 sm:p-5 space-y-4">
+        <section
+          style={{ backgroundColor: cardBg }}
+          className={`rounded-xl border ${borderCls} p-4 sm:p-5 space-y-4`}
+        >
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <ShieldCheck className="w-4 h-4 text-[#E5A93B]" />
               <div>
-                <h2 className="text-sm font-bold text-white">照片時間戳記浮水印（瀏覽器 Canvas 燒錄）</h2>
-                <p className="text-xs text-[#9CA3AF]">
+                <h2 className={`text-sm font-bold ${headingCls}`}>照片時間戳記浮水印（瀏覽器 Canvas 燒錄）</h2>
+                <p className={`text-xs ${mutedCls}`}>
                   物流出貨、驗收或退貨存證建議開啟，輸出時直接將單號與精準時間寫入影像左下角。
                 </p>
               </div>
@@ -115,7 +430,7 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
               className={`px-3.5 py-2 rounded-lg text-xs font-bold border cursor-pointer shrink-0 ${
                 settings.watermarkEnabled
                   ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
-                  : 'bg-[#0B0C0E] border-[#262B36] text-[#D1D5DB]'
+                  : subCardCls
               }`}
             >
               {settings.watermarkEnabled ? '已開啟浮水印' : '未開啟浮水印'}
@@ -124,7 +439,7 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <label className="block space-y-1">
-              <span className="text-xs text-[#9CA3AF]">綁定訂單／物流單號／商品 SKU</span>
+              <span className={`text-xs ${mutedCls}`}>綁定訂單／物流單號／商品 SKU</span>
               <input
                 type="text"
                 value={settings.watermarkOrderCode}
@@ -132,11 +447,11 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
                   onChangeSettings({ ...settings, watermarkOrderCode: e.target.value })
                 }
                 placeholder="例如：ORD-20261205-001 或 SKU-TEA01"
-                className="w-full h-10 px-3 rounded-lg bg-[#0B0C0E] border border-[#262B36] text-xs text-white focus:border-[#E5A93B] focus:outline-none font-mono"
+                className={`w-full h-10 px-3 rounded-lg border text-xs focus:border-[#E5A93B] focus:outline-none font-mono ${inputCls}`}
               />
             </label>
             <label className="block space-y-1">
-              <span className="text-xs text-[#9CA3AF]">拍攝／驗收人員姓名</span>
+              <span className={`text-xs ${mutedCls}`}>拍攝／驗收人員姓名</span>
               <input
                 type="text"
                 value={settings.watermarkOperator}
@@ -144,19 +459,22 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
                   onChangeSettings({ ...settings, watermarkOperator: e.target.value })
                 }
                 placeholder="例如：總部倉儲驗收員"
-                className="w-full h-10 px-3 rounded-lg bg-[#0B0C0E] border border-[#262B36] text-xs text-white focus:border-[#E5A93B] focus:outline-none"
+                className={`w-full h-10 px-3 rounded-lg border text-xs focus:border-[#E5A93B] focus:outline-none ${inputCls}`}
               />
             </label>
           </div>
         </section>
 
         {/* 3. 編碼畫質、縮時與語音 */}
-        <section className="rounded-xl bg-[#15181F] border border-[#262B36] p-4 sm:p-5 space-y-4">
-          <h2 className="text-sm font-bold text-white">純前端編碼與輔助設定</h2>
+        <section
+          style={{ backgroundColor: cardBg }}
+          className={`rounded-xl border ${borderCls} p-4 sm:p-5 space-y-4`}
+        >
+          <h2 className={`text-sm font-bold ${headingCls}`}>純前端編碼與輔助設定</h2>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <div className="text-xs text-[#9CA3AF]">靜態照片格式</div>
+              <div className={`text-xs ${mutedCls}`}>靜態照片格式</div>
               <div className="grid grid-cols-2 gap-2">
                 {(
                   [
@@ -171,7 +489,7 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
                     className={`h-9 rounded-lg border text-xs font-semibold cursor-pointer ${
                       settings.photoFormat === fmt.id
                         ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
-                        : 'bg-[#0B0C0E] border-[#262B36] text-[#D1D5DB]'
+                        : subCardCls
                     }`}
                   >
                     {fmt.label}
@@ -182,7 +500,7 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
 
             <label className="space-y-1.5 block">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-[#9CA3AF]">照片壓縮品質</span>
+                <span className={mutedCls}>照片壓縮品質</span>
                 <span className="font-mono tabular-nums text-[#E5A93B]">
                   {Math.round(settings.photoQuality * 100)}%
                 </span>
@@ -201,7 +519,7 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
             </label>
 
             <div className="space-y-1.5">
-              <div className="text-xs text-[#9CA3AF]">
+              <div className={`text-xs ${mutedCls}`}>
                 錄影編碼碼率 {isCinemaMode ? '（專業電影已解鎖高碼率）' : ''}
               </div>
               <div className="grid grid-cols-2 gap-2">
@@ -216,7 +534,7 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
                     className={`h-9 rounded-lg border text-xs font-semibold cursor-pointer ${
                       settings.videoBitrateMbps === opt.mbps
                         ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
-                        : 'bg-[#0B0C0E] border-[#262B36] text-[#D1D5DB]'
+                        : subCardCls
                     }`}
                   >
                     {opt.label}
@@ -226,7 +544,7 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <div className="text-xs text-[#9CA3AF]">縮時連拍間隔（專業模式）</div>
+              <div className={`text-xs ${mutedCls}`}>縮時連拍間隔（專業模式）</div>
               <div className="grid grid-cols-3 gap-2">
                 {([2, 5, 10] as const).map((sec) => (
                   <button
@@ -236,7 +554,7 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
                     className={`h-9 rounded-lg border text-xs font-mono tabular-nums font-semibold cursor-pointer ${
                       settings.timelapseIntervalSec === sec
                         ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
-                        : 'bg-[#0B0C0E] border-[#262B36] text-[#D1D5DB]'
+                        : subCardCls
                     }`}
                   >
                     每 {sec} 秒
@@ -246,12 +564,12 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
             </div>
           </div>
 
-          <div className="pt-3 border-t border-[#262B36] flex items-center justify-between gap-3">
+          <div className={`pt-3 border-t ${borderCls} flex items-center justify-between gap-3`}>
             <div className="flex items-center gap-2">
               <Volume2 className="w-4 h-4 text-[#E5A93B]" />
               <div>
-                <div className="text-xs font-semibold text-white">樂齡大字中文語音提示</div>
-                <div className="text-[11px] text-[#9CA3AF]">
+                <div className={`text-xs font-semibold ${headingCls}`}>樂齡大字中文語音提示</div>
+                <div className={`text-[11px] ${mutedCls}`}>
                   於樂齡大字模式下播報倒數、拍照完成與錄影開始／結束語音。
                 </div>
               </div>
@@ -267,7 +585,7 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
               className={`px-3.5 py-1.5 rounded-lg text-xs font-bold border cursor-pointer shrink-0 ${
                 settings.seniorVoiceEnabled
                   ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
-                  : 'bg-[#0B0C0E] border-[#262B36] text-[#D1D5DB]'
+                  : subCardCls
               }`}
             >
               {settings.seniorVoiceEnabled ? '語音開啟' : '語音關閉'}
@@ -276,12 +594,15 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
         </section>
 
         {/* 4. IndexedDB 離線暫存管理 */}
-        <section className="rounded-xl bg-[#15181F] border border-[#262B36] p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+        <section
+          style={{ backgroundColor: cardBg }}
+          className={`rounded-xl border ${borderCls} p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3`}
+        >
           <div className="flex items-center gap-2.5">
             <Database className="w-4 h-4 text-[#E5A93B] shrink-0" />
             <div>
-              <div className="text-sm font-bold text-white">本機 IndexedDB 離線媒體暫存庫</div>
-              <div className="text-xs text-[#9CA3AF] font-mono tabular-nums mt-0.5">
+              <div className={`text-sm font-bold ${headingCls}`}>本機 IndexedDB 離線媒體暫存庫</div>
+              <div className={`text-xs font-mono tabular-nums mt-0.5 ${mutedCls}`}>
                 已暫存 {totalMediaCount} 件作品 · 佔用約 {formatBytes(totalStorageBytes)} · 斷網仍可先拍後傳
               </div>
             </div>
@@ -291,7 +612,7 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
             type="button"
             disabled={totalMediaCount === 0}
             onClick={onClearVault}
-            className="px-3.5 py-2 rounded-lg bg-[#0B0C0E] hover:bg-[#E11D48] disabled:opacity-40 border border-[#262B36] text-xs font-semibold text-[#E5E7EB] hover:text-white flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors"
+            className={`px-3.5 py-2 rounded-lg hover:bg-[#E11D48] hover:text-white hover:border-[#E11D48] disabled:opacity-40 border text-xs font-semibold flex items-center gap-1.5 cursor-pointer disabled:cursor-not-allowed transition-colors ${subCardCls}`}
           >
             <Trash2 className="w-3.5 h-3.5" />
             <span>清空離線暫存</span>

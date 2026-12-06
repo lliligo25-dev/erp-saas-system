@@ -293,6 +293,50 @@ export default function App() {
     };
   }, [showBreakfastPortal, session?.role, session?.userId]);
 
+  // 接收「光匣拍攝設定 → 傳送到會員購買／體驗月租 AI 系統主頁」快捷指令並即時切換至目標主頁
+  useEffect(() => {
+    const onLightBoxJump = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{
+          route?: 'breakfast_pos' | 'hair_salon_pos' | 'booking_system' | 'member_fivestar' | 'software_order';
+          workspaceSysKey?: string;
+        }>
+      ).detail;
+      if (!detail?.route) return;
+      setShowLightBoxStudio(false);
+      if (detail.route === 'breakfast_pos') {
+        setShowHairSalonPortal(false);
+        setShowBreakfastPortal(true);
+        return;
+      }
+      if (detail.route === 'hair_salon_pos') {
+        setShowBreakfastPortal(false);
+        setShowHairSalonPortal(true);
+        return;
+      }
+      setShowBreakfastPortal(false);
+      setShowHairSalonPortal(false);
+      if (detail.route === 'software_order') {
+        setCurrentTab('software_order');
+        return;
+      }
+      if (detail.route === 'booking_system') {
+        setCurrentTab(session?.role === 'MEMBER' ? 'member_fivestar' : 'booking_system');
+      } else {
+        setCurrentTab('member_fivestar');
+      }
+      if (detail.workspaceSysKey) {
+        window.dispatchEvent(
+          new CustomEvent('erp-fivestar-focus-sys', {
+            detail: { sysKey: detail.workspaceSysKey },
+          })
+        );
+      }
+    };
+    window.addEventListener('erp-lightbox-jump-system', onLightBoxJump);
+    return () => window.removeEventListener('erp-lightbox-jump-system', onLightBoxJump);
+  }, [session?.role]);
+
   const handleChangeFontPrefs = (next: FontPreferences) => {
     setFontPrefs(next);
     saveFontPreferences(next);

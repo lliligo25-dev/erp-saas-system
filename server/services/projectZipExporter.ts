@@ -208,7 +208,7 @@ export function buildProjectSourceZip(
 /**
  * GitHub Web UI ("Upload files") rejects > 100 files in a single drag-and-drop.
  * Splits the repository cleanly into two GitHub-web-safe archives:
- * - Part 1: All source code, server, configs, and Code-v3.5.gs (< 100 files, ~2 MB)
+ * - Part 1: All source code, server, configs, and Code-v3.6.gs (96 files, < 100 GitHub web limit)
  * - Part 2: All image assets under src/assets/images/ (19 files)
  */
 export function buildGitHubWebPartZip(
@@ -264,6 +264,14 @@ const STANDALONE_BREAKFAST_DISK_FILES = [
   'src/components/MobileDeviceShell.tsx',
   'src/services/breakfastPosEngine.ts',
   'src/services/breakfastPosPhotos.ts',
+  'src/components/LightBoxCameraStudioView.tsx',
+  'src/components/lightbox/LightBoxSideDrawers.tsx',
+  'src/components/lightbox/LightBoxMediaLibrary.tsx',
+  'src/components/lightbox/LightBoxSettingsView.tsx',
+  'src/components/lightbox/SystemLightBoxShowcaseStrip.tsx',
+  'src/services/lightBoxMediaStore.ts',
+  'src/services/lightBoxCanvasEngine.ts',
+  'src/services/lightBoxErpRouter.ts',
 ];
 
 function buildStandaloneBreakfastGeneratedFiles(): ZipExtraFile[] {
