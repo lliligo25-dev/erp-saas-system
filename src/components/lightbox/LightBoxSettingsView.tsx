@@ -3,17 +3,25 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
   ArrowUpRight,
   CalendarCheck,
   Camera,
   CheckCircle2,
   ClipboardCheck,
+  Clock,
+  Crosshair,
   Database,
   Hand,
+  Hash,
   Images,
+  Layers,
   Lock,
+  MapPin,
   RotateCcw,
   Scissors,
   Send,
@@ -33,6 +41,12 @@ import {
   LightBoxErpScenario,
   LightBoxMediaItem,
 } from '../../services/lightBoxMediaStore';
+import {
+  composeWatermarkLines,
+  drawWatermarkOverlay,
+  LightBoxWatermarkPosition,
+  renderVirtualStudioSource,
+} from '../../services/lightBoxCanvasEngine';
 import { BreakfastPosThemeOption } from '../../services/breakfastPosEngine';
 import {
   LIGHTBOX_ALL_SYSTEM_TARGET_META,
@@ -49,7 +63,13 @@ export interface LightBoxStudioSettings {
   videoBitrateMbps: number; // 4 or 10
   timelapseIntervalSec: 2 | 5 | 10;
   watermarkEnabled: boolean;
+  watermarkPosition: LightBoxWatermarkPosition;
+  watermarkOpacity: number; // 0.15 - 1.0
+  watermarkShowTimestamp: boolean;
+  watermarkShowOrderCode: boolean;
+  watermarkShowLocation: boolean;
   watermarkOrderCode: string;
+  watermarkLocation: string;
   watermarkOperator: string;
   seniorVoiceEnabled: boolean;
 }
@@ -242,6 +262,106 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
   const inputCls = isLight
     ? 'bg-white border-slate-300 text-slate-900'
     : 'bg-[#0B0C0E] border-[#262B36] text-white';
+
+  // Watermark Layer Editor live Canvas preview state
+  const wmPreviewCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [wmClockTick, setWmClockTick] = useState<number>(() => Date.now());
+  const [geoLoading, setGeoLoading] = useState(false);
+  const [geoHint, setGeoHint] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!settings.watermarkShowTimestamp) return;
+    const timer = window.setInterval(() => setWmClockTick(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [settings.watermarkShowTimestamp]);
+
+  const watermarkPreviewLines = useMemo(
+    () =>
+      composeWatermarkLines({
+        showTimestamp: settings.watermarkShowTimestamp,
+        showOrderCode: settings.watermarkShowOrderCode,
+        showLocation: settings.watermarkShowLocation,
+        orderCode: settings.watermarkOrderCode,
+        location: settings.watermarkLocation,
+        operatorName: settings.watermarkOperator,
+        tenantId: erpContext.tenantId || '',
+        now: new Date(wmClockTick),
+      }),
+    [
+      settings.watermarkShowTimestamp,
+      settings.watermarkShowOrderCode,
+      settings.watermarkShowLocation,
+      settings.watermarkOrderCode,
+      settings.watermarkLocation,
+      settings.watermarkOperator,
+      erpContext.tenantId,
+      wmClockTick,
+    ]
+  );
+
+  // Render exact Canvas watermark burn-in preview onto mini stage canvas
+  useEffect(() => {
+    const canvas = wmPreviewCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const w = 720;
+    const h = 405;
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+
+    const paintOverlay = () => {
+      if (settings.watermarkEnabled && watermarkPreviewLines.length > 0) {
+        drawWatermarkOverlay(
+          ctx,
+          w,
+          h,
+          watermarkPreviewLines,
+          settings.watermarkPosition,
+          settings.watermarkOpacity
+        );
+      }
+    };
+
+    renderVirtualStudioSource(ctx, w, h, 1800);
+    paintOverlay();
+  }, [
+    settings.watermarkEnabled,
+    settings.watermarkPosition,
+    settings.watermarkOpacity,
+    watermarkPreviewLines,
+  ]);
+
+  const handleFillGeoLocation = () => {
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGeoHint('目前瀏覽器不支援定位，請手動輸入拍攝地點');
+      return;
+    }
+    setGeoLoading(true);
+    setGeoHint('正在取得目前拍攝位置...');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = pos.coords.latitude.toFixed(4);
+        const lng = pos.coords.longitude.toFixed(4);
+        const label = `現場定位 (${lat}, ${lng})`;
+        onChangeSettings({
+          ...settings,
+          watermarkShowLocation: true,
+          watermarkLocation: label,
+        });
+        setGeoLoading(false);
+        setGeoHint('已帶入即時定位座標');
+      },
+      () => {
+        setGeoLoading(false);
+        setGeoHint('無法取得定位權限，請改以手動輸入或點選下方快速地點');
+      },
+      { enableHighAccuracy: false, timeout: 6000, maximumAge: 60000 }
+    );
+  };
 
   const activeTargetMeta = useMemo(
     () => getSystemTargetMeta(autoPublishConfig.activeTargetId),
@@ -871,20 +991,27 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
           </div>
         </section>
 
-        {/* 2. 物流與產銷浮水印存證設定 */}
+        {/* 2. 浮水印圖層編輯器（Canvas 即時渲染燒錄） */}
         <section
           style={{ backgroundColor: cardBg }}
-          className={`rounded-xl border ${borderCls} p-4 sm:p-5 space-y-4`}
+          className={`rounded-xl border-2 ${
+            settings.watermarkEnabled ? 'border-[#E5A93B]' : borderCls
+          } p-4 sm:p-5 space-y-4`}
         >
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-[#E5A93B]" />
-              <div>
-                <h2 className={`text-sm font-bold ${headingCls}`}>
-                  照片時間戳記浮水印（瀏覽器 Canvas 燒錄）
-                </h2>
-                <p className={`text-xs ${mutedCls}`}>
-                  物流出貨、驗收或退貨存證建議開啟，輸出時直接將單號與精準時間寫入影像左下角。
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div className="w-9 h-9 rounded-lg bg-[#E5A93B]/15 text-[#E5A93B] flex items-center justify-center shrink-0">
+                <Layers className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className={`text-sm sm:text-base font-bold ${headingCls}`}>
+                    浮水印圖層編輯器（Canvas 即時渲染燒錄）
+                  </h2>
+                  <span className="text-[11px] font-mono text-[#E5A93B]">即時預覽 · 拍照與錄影同步燒錄</span>
+                </div>
+                <p className={`text-xs mt-0.5 leading-relaxed ${mutedCls}`}>
+                  自由設定浮水印位置（左下、右下、中間）、圖層透明度與預設顯示資訊（時間戳、訂單編號、拍攝地），拍攝當下由瀏覽器 Canvas 直接燒錄進影像像素。
                 </p>
               </div>
             </div>
@@ -894,31 +1021,281 @@ export const LightBoxSettingsView: React.FC<LightBoxSettingsViewProps> = ({
               onClick={() =>
                 onChangeSettings({ ...settings, watermarkEnabled: !settings.watermarkEnabled })
               }
-              className={`px-3.5 py-2 rounded-lg text-xs font-bold border cursor-pointer shrink-0 ${
+              className={`px-3.5 py-2 rounded-lg text-xs font-bold border inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors ${
                 settings.watermarkEnabled
                   ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
                   : subCardCls
               }`}
             >
-              {settings.watermarkEnabled ? '已開啟浮水印' : '未開啟浮水印'}
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>{settings.watermarkEnabled ? '已開啟浮水印燒錄' : '未開啟浮水印'}</span>
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+            {/* Left: Live WYSIWYG Canvas Preview Stage */}
+            <div className="lg:col-span-6 space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className={`font-bold ${headingCls}`}>即時 Canvas 燒錄預覽</span>
+                <span className={`font-mono text-[11px] ${mutedCls}`}>
+                  位置：
+                  {settings.watermarkPosition === 'bottom-left'
+                    ? '左下'
+                    : settings.watermarkPosition === 'bottom-right'
+                    ? '右下'
+                    : '中間'}{' '}
+                  · 透明度 {Math.round(settings.watermarkOpacity * 100)}%
+                </span>
+              </div>
+
+              <div className="relative rounded-xl overflow-hidden border border-[#262B36] bg-[#0B0C0E] aspect-video shadow-inner">
+                <canvas
+                  ref={wmPreviewCanvasRef}
+                  className="w-full h-full block object-contain"
+                />
+                {!settings.watermarkEnabled && (
+                  <div className="absolute inset-0 bg-black/55 flex items-center justify-center p-4 text-center">
+                    <div className="px-3.5 py-2 rounded-lg bg-[#15181F]/90 border border-[#262B36] text-xs text-[#D1D5DB]">
+                      浮水印目前為關閉狀態，點右上角「開啟」即可於拍攝時即時燒錄
+                    </div>
+                  </div>
+                )}
+                {settings.watermarkEnabled && watermarkPreviewLines.length === 0 && (
+                  <div className="absolute inset-0 bg-black/45 flex items-center justify-center p-4 text-center">
+                    <div className="px-3.5 py-2 rounded-lg bg-amber-950/90 border border-[#E5A93B] text-xs text-amber-200">
+                      請至少勾選一項「預設顯示資訊」（時間戳／訂單編號／拍攝地）
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className={`text-[11px] leading-relaxed ${mutedCls}`}>
+                上圖直接由光匣 Canvas 繪圖引擎即時渲染，與實際按下快門／錄影輸出的浮水印比例與位置完全一致。
+              </div>
+            </div>
+
+            {/* Right: Layer Controls (Position + Opacity + Display Info Toggles) */}
+            <div className="lg:col-span-6 space-y-4">
+              {/* Position Selector */}
+              <div className="space-y-1.5">
+                <div className={`text-xs font-bold ${headingCls}`}>浮水印位置</div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      { id: 'bottom-left' as const, label: '左下', icon: AlignLeft },
+                      { id: 'center' as const, label: '中間', icon: AlignCenter },
+                      { id: 'bottom-right' as const, label: '右下', icon: AlignRight },
+                    ] as const
+                  ).map((pos) => {
+                    const Icon = pos.icon;
+                    const active = settings.watermarkPosition === pos.id;
+                    return (
+                      <button
+                        key={pos.id}
+                        type="button"
+                        onClick={() =>
+                          onChangeSettings({
+                            ...settings,
+                            watermarkEnabled: true,
+                            watermarkPosition: pos.id,
+                          })
+                        }
+                        className={`h-10 rounded-lg border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
+                            : subCardCls
+                        }`}
+                      >
+                        <Icon className="w-3.5 h-3.5" />
+                        <span>{pos.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Opacity Slider + Quick Presets */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className={`font-bold ${headingCls}`}>圖層透明度</span>
+                  <span className="font-mono tabular-nums font-bold text-[#E5A93B]">
+                    {Math.round(settings.watermarkOpacity * 100)}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={15}
+                  max={100}
+                  step={5}
+                  value={Math.round(settings.watermarkOpacity * 100)}
+                  onChange={(e) =>
+                    onChangeSettings({
+                      ...settings,
+                      watermarkEnabled: true,
+                      watermarkOpacity: Number(e.target.value) / 100,
+                    })
+                  }
+                  className="w-full accent-[#E5A93B] cursor-pointer"
+                />
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[
+                    { pct: 35, label: '35% 柔和' },
+                    { pct: 65, label: '65% 半透' },
+                    { pct: 85, label: '85% 標準' },
+                    { pct: 100, label: '100% 實色' },
+                  ].map((preset) => {
+                    const active = Math.round(settings.watermarkOpacity * 100) === preset.pct;
+                    return (
+                      <button
+                        key={preset.pct}
+                        type="button"
+                        onClick={() =>
+                          onChangeSettings({
+                            ...settings,
+                            watermarkEnabled: true,
+                            watermarkOpacity: preset.pct / 100,
+                          })
+                        }
+                        className={`h-7 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[#E5A93B]/20 border-[#E5A93B] text-[#E5A93B]'
+                            : subCardCls
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Default Display Info Toggles */}
+              <div className="space-y-1.5">
+                <div className={`text-xs font-bold ${headingCls}`}>預設顯示資訊（可多選）</div>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeSettings({
+                        ...settings,
+                        watermarkEnabled: true,
+                        watermarkShowTimestamp: !settings.watermarkShowTimestamp,
+                      })
+                    }
+                    className={`h-10 px-2 rounded-lg border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      settings.watermarkShowTimestamp
+                        ? 'bg-[#E5A93B]/15 border-[#E5A93B] text-[#E5A93B]'
+                        : subCardCls
+                    }`}
+                  >
+                    <Clock className="w-3.5 h-3.5 shrink-0" />
+                    <span>時間戳</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeSettings({
+                        ...settings,
+                        watermarkEnabled: true,
+                        watermarkShowOrderCode: !settings.watermarkShowOrderCode,
+                      })
+                    }
+                    className={`h-10 px-2 rounded-lg border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      settings.watermarkShowOrderCode
+                        ? 'bg-[#E5A93B]/15 border-[#E5A93B] text-[#E5A93B]'
+                        : subCardCls
+                    }`}
+                  >
+                    <Hash className="w-3.5 h-3.5 shrink-0" />
+                    <span>訂單編號</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onChangeSettings({
+                        ...settings,
+                        watermarkEnabled: true,
+                        watermarkShowLocation: !settings.watermarkShowLocation,
+                      })
+                    }
+                    className={`h-10 px-2 rounded-lg border text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      settings.watermarkShowLocation
+                        ? 'bg-[#E5A93B]/15 border-[#E5A93B] text-[#E5A93B]'
+                        : subCardCls
+                    }`}
+                  >
+                    <MapPin className="w-3.5 h-3.5 shrink-0" />
+                    <span>拍攝地</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Watermark Text Field Inputs */}
+          <div className={`pt-3 border-t ${borderCls} grid grid-cols-1 sm:grid-cols-3 gap-3`}>
             <label className="block space-y-1">
-              <span className={`text-xs ${mutedCls}`}>綁定訂單／物流單號／商品 SKU</span>
+              <span className={`text-xs font-semibold ${mutedCls}`}>
+                訂單編號／物流單號／SKU
+              </span>
               <input
                 type="text"
                 value={settings.watermarkOrderCode}
                 onChange={(e) =>
                   onChangeSettings({ ...settings, watermarkOrderCode: e.target.value })
                 }
-                placeholder="例如：ORD-20261205-001 或 SKU-TEA01"
+                placeholder="例如：ORD-20261206-001"
                 className={`w-full h-10 px-3 rounded-lg border text-xs focus:border-[#E5A93B] focus:outline-none font-mono ${inputCls}`}
               />
             </label>
+
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className={`text-xs font-semibold ${mutedCls}`}>拍攝地</span>
+                <button
+                  type="button"
+                  disabled={geoLoading}
+                  onClick={handleFillGeoLocation}
+                  className="text-[11px] font-semibold text-[#E5A93B] hover:underline inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                >
+                  <Crosshair className="w-3 h-3" />
+                  <span>{geoLoading ? '定位中...' : '帶入 GPS 定位'}</span>
+                </button>
+              </div>
+              <input
+                type="text"
+                value={settings.watermarkLocation}
+                onChange={(e) =>
+                  onChangeSettings({ ...settings, watermarkLocation: e.target.value })
+                }
+                placeholder="例如：台中產地倉儲／門市現場"
+                className={`w-full h-10 px-3 rounded-lg border text-xs focus:border-[#E5A93B] focus:outline-none ${inputCls}`}
+              />
+              <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                {['門市現場', '產地倉儲', '外送簽收點', '活動會場'].map((loc) => (
+                  <button
+                    key={loc}
+                    type="button"
+                    onClick={() =>
+                      onChangeSettings({
+                        ...settings,
+                        watermarkShowLocation: true,
+                        watermarkLocation: loc,
+                      })
+                    }
+                    className={`px-2 py-0.5 rounded border text-[10px] font-semibold cursor-pointer ${subCardCls}`}
+                  >
+                    {loc}
+                  </button>
+                ))}
+              </div>
+              {geoHint && <div className="text-[11px] text-[#E5A93B]">{geoHint}</div>}
+            </div>
+
             <label className="block space-y-1">
-              <span className={`text-xs ${mutedCls}`}>拍攝／驗收人員姓名</span>
+              <span className={`text-xs font-semibold ${mutedCls}`}>拍攝／驗收人員姓名</span>
               <input
                 type="text"
                 value={settings.watermarkOperator}

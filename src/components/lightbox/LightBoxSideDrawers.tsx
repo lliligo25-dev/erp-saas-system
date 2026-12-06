@@ -22,6 +22,7 @@ import {
   Palette,
   Pause,
   Play,
+  Radio,
   RefreshCw,
   RotateCcw,
   Save,
@@ -60,7 +61,7 @@ import {
 } from '../../services/breakfastPosEngine';
 import { HistogramMetrics } from '../../services/lightBoxCanvasEngine';
 
-export type LightBoxMainTab = 'studio' | 'library' | 'settings';
+export type LightBoxMainTab = 'studio' | 'live' | 'library' | 'settings';
 
 export interface LightBoxBottomBarConfig {
   hideExtraControlsInDrawers: boolean;
@@ -585,6 +586,7 @@ export const LightBoxLeftDrawer: React.FC<LeftDrawerProps> = ({
               {(
                 [
                   { id: 'studio' as const, label: '拍攝工作台', icon: Camera, count: null },
+                  { id: 'live' as const, label: '直播・雙向視訊通話', icon: Radio, count: null },
                   { id: 'library' as const, label: '媒體庫', icon: FolderOpen, count: mediaItems.length },
                   { id: 'settings' as const, label: '拍攝設定', icon: Settings, count: null },
                 ] as const
