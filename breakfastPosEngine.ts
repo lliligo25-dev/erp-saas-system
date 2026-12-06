@@ -29,6 +29,8 @@ export interface BreakfastPosMenuItem {
   available: boolean;
   /** 餐點照片（未指定時自動依分類／品名套用內建免費實拍圖庫） */
   imageUrl?: string;
+  /** 若由光匣錄影自動建立，儲存本機 IndexedDB 影片 ID 供卡片直接點擊播放 */
+  lightBoxVideoId?: string;
   /** 此品項允許顯示的客製加料快選標籤（未設定時顯示全部已啟用快選） */
   allowedModifiers?: string[];
   /** 餐點標準配方（BOM）：點餐／出餐時自動依此扣減進銷存庫存 */
@@ -634,6 +636,7 @@ export const POS_STORAGE_KEYS = {
   SHOP_NAME: 'breakfast_pos_shop_name_v1',
   CUSTOM_TEXTS: 'breakfast_pos_custom_texts_v1',
   MOBILE_PHOTO_COLS: 'breakfast_pos_mobile_photo_cols_v1',
+  MOBILE_PHOTO_COLS_USER_SET: 'breakfast_pos_mobile_photo_cols_user_set_v1',
   MASTER_VERSION: 'breakfast_pos_master_version_v1',
   LOCAL_CUSTOMIZED: 'breakfast_pos_local_customized_v1',
 } as const;
@@ -1164,10 +1167,14 @@ export function applyBreakfastMasterSnapshotToStorage(
   writePosStorage(POS_STORAGE_KEYS.ING_CATEGORIES_LIST, snapshot.ingCategories);
   writePosStorage(POS_STORAGE_KEYS.SUPPLIERS_LIST, snapshot.suppliers);
   writePosStorage(POS_STORAGE_KEYS.UNITS_LIST, snapshot.units);
-  writePosStorage(POS_STORAGE_KEYS.MOBILE_PHOTO_COLS, snapshot.mobilePhotoCols === 1 ? 1 : 2);
+  const userPinnedCols = readPosStorage<boolean>(POS_STORAGE_KEYS.MOBILE_PHOTO_COLS_USER_SET, false);
+  if (!userPinnedCols || options?.clearLocalCustomized) {
+    writePosStorage(POS_STORAGE_KEYS.MOBILE_PHOTO_COLS, snapshot.mobilePhotoCols === 1 ? 1 : 2);
+  }
   writePosStorage(POS_STORAGE_KEYS.MASTER_VERSION, snapshot.version || snapshot.updatedAt || '');
   if (options?.clearLocalCustomized) {
     writePosStorage(POS_STORAGE_KEYS.LOCAL_CUSTOMIZED, false);
+    writePosStorage(POS_STORAGE_KEYS.MOBILE_PHOTO_COLS_USER_SET, false);
   }
 }
 

@@ -208,8 +208,8 @@ export function buildProjectSourceZip(
 /**
  * GitHub Web UI ("Upload files") rejects > 100 files in a single drag-and-drop.
  * Splits the repository cleanly into two GitHub-web-safe archives:
- * - Part 1: All source code, server, configs, and Code-v3.4.gs (< 95 files, ~2 MB)
- * - Part 2: All image assets under src/assets/images/ (19 files)
+ * - Part 1: Core source code, server, configs, and Code-v3.8.gs (~93 files, safely < 100 GitHub web limit)
+ * - Part 2: Image assets under src/assets/images/ + LightBox components under src/components/lightbox/ (~25 files)
  */
 export function buildGitHubWebPartZip(
   part: 1 | 2,
@@ -220,11 +220,12 @@ export function buildGitHubWebPartZip(
   fileCount: number;
 } {
   const diskFiles = collectProjectFiles(rootDir);
-  const isImageAsset = (relPath: string) => relPath.startsWith('src/assets/images/');
+  const isPart2File = (relPath: string) =>
+    relPath.startsWith('src/assets/images/') || relPath.startsWith('src/components/lightbox/');
   const selectedDiskFiles =
     part === 1
-      ? diskFiles.filter((f) => !isImageAsset(f.relPath))
-      : diskFiles.filter((f) => isImageAsset(f.relPath));
+      ? diskFiles.filter((f) => !isPart2File(f.relPath))
+      : diskFiles.filter((f) => isPart2File(f.relPath));
 
   const extraFiles = part === 1 ? extraFilesForPart1 : [];
   const extraPaths = new Set(extraFiles.map((e) => e.relPath));
@@ -264,6 +265,16 @@ const STANDALONE_BREAKFAST_DISK_FILES = [
   'src/components/MobileDeviceShell.tsx',
   'src/services/breakfastPosEngine.ts',
   'src/services/breakfastPosPhotos.ts',
+  'src/components/LightBoxCameraStudioView.tsx',
+  'src/components/lightbox/LightBoxSideDrawers.tsx',
+  'src/components/lightbox/LightBoxMediaLibrary.tsx',
+  'src/components/lightbox/LightBoxSettingsView.tsx',
+  'src/components/lightbox/LightBoxLiveRoomView.tsx',
+  'src/components/lightbox/InlineLightBoxVideoModal.tsx',
+  'src/components/lightbox/SystemLightBoxShowcaseStrip.tsx',
+  'src/services/lightBoxMediaStore.ts',
+  'src/services/lightBoxCanvasEngine.ts',
+  'src/services/lightBoxErpRouter.ts',
 ];
 
 function buildStandaloneBreakfastGeneratedFiles(): ZipExtraFile[] {

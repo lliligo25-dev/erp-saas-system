@@ -125,6 +125,7 @@ export interface SalonServiceItem {
   available: boolean;
   isHot?: boolean;
   imageUrl?: string;
+  lightBoxVideoId?: string;
   description?: string;
   allowedAddons?: string[];
   bom: SalonBomUsage[];

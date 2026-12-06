@@ -56,7 +56,17 @@ import { LineInAppBanner } from './components/LineInAppBanner';
 import { MobileSettingsDrawer } from './components/MobileSettingsDrawer';
 import { MobileDeviceShell, MobilePhonePreset } from './components/MobileDeviceShell';
 import welcomeSplashImg from './assets/images/welcome_splash_1795778610216.jpg';
-import { Search, RotateCcw, ShieldCheck, Menu } from 'lucide-react';
+import { Search, RotateCcw, ShieldCheck, Menu, Camera } from 'lucide-react';
+import type { LightBoxErpContext, LightBoxMediaItem } from './services/lightBoxMediaStore';
+import {
+  NATIVE_PUBLISHED_EVENT,
+  LightBoxNativePublishPayload,
+  consumePendingErpBridgeRecords,
+} from './services/lightBoxErpRouter';
+import {
+  ensurePendingSyncAutoFlushListeners,
+  syncTaskWithReliableOutbox,
+} from './services/pendingSyncQueue';
 
 // 方案 B 保密原則：總部機密儀表板、閉環清算器、全網樹圖與 GAS/MySQL 程式碼僅動態延遲載入，
 // 一般會員、營業店、教育中心與未登入訪客的瀏覽器永遠不會下載到總部模組程式碼。
@@ -84,6 +94,16 @@ const HqDatabaseAdminView = lazy(() =>
 const HairSalonShopSystemView = lazy(() =>
   import('./components/HairSalonShopSystemView').then((m) => ({
     default: m.HairSalonShopSystemView,
+  }))
+);
+const LightBoxCameraStudioView = lazy(() =>
+  import('./components/LightBoxCameraStudioView').then((m) => ({
+    default: m.LightBoxCameraStudioView,
+  }))
+);
+const LightBoxLiveRoomView = lazy(() =>
+  import('./components/lightbox/LightBoxLiveRoomView').then((m) => ({
+    default: m.LightBoxLiveRoomView,
   }))
 );
 
@@ -157,6 +177,21 @@ export default function App() {
     if (typeof window === 'undefined') return false;
     const p = new URLSearchParams(window.location.search).get('portal');
     return p === 'hair-salon' || p === 'salon';
+  });
+  const [showLightBoxStudio, setShowLightBoxStudio] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const p = new URLSearchParams(window.location.search).get('portal');
+    return p === 'lightbox' || p === 'camera';
+  });
+  const [liveRoomPortalParam, setLiveRoomPortalParam] = useState<{
+    active: boolean;
+    roomId: string;
+  }>(() => {
+    if (typeof window === 'undefined') return { active: false, roomId: '' };
+    const sp = new URLSearchParams(window.location.search);
+    const p = sp.get('portal');
+    const r = (sp.get('room') || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24);
+    return { active: p === 'live' || Boolean(r && p === 'live'), roomId: r };
   });
 
   const [authChecked, setAuthChecked] = useState<boolean>(false);
@@ -281,6 +316,104 @@ export default function App() {
       cancelled = true;
     };
   }, [showBreakfastPortal, session?.role, session?.userId]);
+
+  // 接收「光匣拍攝設定 → 傳送到會員購買／體驗月租 AI 系統主頁」快捷指令並即時切換至目標主頁
+  useEffect(() => {
+    const onLightBoxJump = (ev: Event) => {
+      const detail = (
+        ev as CustomEvent<{
+          route?: 'breakfast_pos' | 'hair_salon_pos' | 'booking_system' | 'member_fivestar' | 'software_order';
+          workspaceSysKey?: string;
+        }>
+      ).detail;
+      if (!detail?.route) return;
+      setShowLightBoxStudio(false);
+      if (detail.route === 'breakfast_pos') {
+        setShowHairSalonPortal(false);
+        setShowBreakfastPortal(true);
+        return;
+      }
+      if (detail.route === 'hair_salon_pos') {
+        setShowBreakfastPortal(false);
+        setShowHairSalonPortal(true);
+        return;
+      }
+      setShowBreakfastPortal(false);
+      setShowHairSalonPortal(false);
+      if (detail.route === 'software_order') {
+        setCurrentTab('software_order');
+        return;
+      }
+      if (detail.route === 'booking_system') {
+        setCurrentTab(session?.role === 'MEMBER' ? 'member_fivestar' : 'booking_system');
+      } else {
+        setCurrentTab('member_fivestar');
+      }
+      if (detail.workspaceSysKey) {
+        window.dispatchEvent(
+          new CustomEvent('erp-fivestar-focus-sys', {
+            detail: { sysKey: detail.workspaceSysKey },
+          })
+        );
+      }
+    };
+    window.addEventListener('erp-lightbox-jump-system', onLightBoxJump);
+    return () => window.removeEventListener('erp-lightbox-jump-system', onLightBoxJump);
+  }, [session?.role]);
+
+  // 橋接「光匣表單大綱每拍自動原生上架」至 erpEngine（活動花絮、通訊錄）與可靠雲端補傳佇列
+  useEffect(() => {
+    const applyNativeBridgeRecord = (payload: LightBoxNativePublishPayload) => {
+      if (!payload) return;
+      if (payload.workspaceSysKey === 'EVENT_M') {
+        erpEngine.addEvent({
+          status: payload.category || '會議',
+          eventTheme: payload.createdTitle,
+          date: payload.date,
+          location: payload.locationOrStaff || '活動現場',
+          budget: Math.max(0, Number(payload.price) || 0),
+          leader: payload.unitOrDuration || payload.operatorName || '光匣快拍',
+          notes: payload.notes || '光匣自動上架（可稍後微調）',
+          photoUrl: payload.photoDataUrl,
+        });
+        setStats(erpEngine.getStats());
+      } else if (payload.workspaceSysKey === 'CONTACT_M') {
+        erpEngine.addContact({
+          status: payload.category || '親朋好友',
+          name: payload.createdTitle,
+          phone: payload.unitOrDuration || '0900-000-000',
+          address: [payload.locationOrStaff, payload.notes].filter(Boolean).join(' · '),
+          photoUrl: payload.photoDataUrl,
+          ownerMid: payload.memberMid || session?.userId || 'A-00064',
+        });
+        setStats(erpEngine.getStats());
+      } else if (payload.workspaceSysKey && payload.dynamicRecord && payload.recordId) {
+        ensurePendingSyncAutoFlushListeners();
+        void syncTaskWithReliableOutbox({
+          taskId: `WS:${payload.memberMid}:${payload.workspaceSysKey}:${payload.recordId}`,
+          kind: 'WORKSPACE_RECORD',
+          memberMid: payload.memberMid,
+          sysType: payload.workspaceSysKey,
+          recordId: payload.recordId,
+          record: payload.dynamicRecord,
+          createdAt: Date.now(),
+          attempts: 0,
+        });
+      }
+    };
+
+    const pending = consumePendingErpBridgeRecords();
+    pending.forEach(applyNativeBridgeRecord);
+
+    const onNativePublished = (ev: Event) => {
+      const detail = (ev as CustomEvent<LightBoxNativePublishPayload>).detail;
+      // Consume queue to avoid double-processing if already queued by router
+      consumePendingErpBridgeRecords();
+      if (detail) applyNativeBridgeRecord(detail);
+    };
+    window.addEventListener(NATIVE_PUBLISHED_EVENT, onNativePublished);
+    return () => window.removeEventListener(NATIVE_PUBLISHED_EVENT, onNativePublished);
+  }, [session?.userId]);
 
   const handleChangeFontPrefs = (next: FontPreferences) => {
     setFontPrefs(next);
@@ -537,6 +670,105 @@ export default function App() {
             </span>
           </div>
         </div>
+      </div>
+    );
+  }
+
+  // Standalone Reusable「光匣｜專業拍照與錄影模組」(?portal=lightbox or opened from Drawer / Toolbar / AI Menu)
+  if (showLightBoxStudio) {
+    const handleAttachToErp = (mediaItem: LightBoxMediaItem, context: LightBoxErpContext) => {
+      try {
+        const key = 'erp_lightbox_attachments_v1';
+        const existing = JSON.parse(localStorage.getItem(key) || '[]');
+        const record = {
+          attachmentId: `ATT-${Date.now()}`,
+          mediaId: mediaItem.id,
+          fileName: mediaItem.name,
+          kind: mediaItem.kind,
+          mimeType: mediaItem.mimeType,
+          sizeBytes: mediaItem.sizeBytes,
+          width: mediaItem.width,
+          height: mediaItem.height,
+          aspectId: mediaItem.aspectId,
+          watermarked: mediaItem.watermarked,
+          tenantId: context.tenantId || 'TENANT-HQ-01',
+          targetTable: context.targetTable || 'products',
+          scenario: context.scenario,
+          orderCode: context.orderCode || '',
+          operatorName: context.operatorName || session?.displayName || '系統操作員',
+          operatorRole: session?.role || 'GUEST',
+          operatorId: session?.userId || '',
+          attachedAt: new Date().toISOString(),
+        };
+        const nextList = [record, ...(Array.isArray(existing) ? existing : [])].slice(0, 200);
+        localStorage.setItem(key, JSON.stringify(nextList));
+      } catch {
+        // ignore storage quota errors
+      }
+    };
+
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-[#0B0C0E] text-[#F3F4F6] flex items-center justify-center text-sm font-semibold">
+            正在載入「光匣｜專業拍照與錄影模組」...
+          </div>
+        }
+      >
+        <LightBoxCameraStudioView
+          initialContext={{
+            tenantId: 'TENANT-HQ-01',
+            scenario:
+              session?.role === 'MEMBER'
+                ? 'distributor_promo'
+                : session?.role === 'STORE'
+                  ? 'logistics_proof'
+                  : 'product_catalog',
+            operatorName: session?.displayName || '產銷操作員',
+            distributorId: session?.userId || 'A-00064',
+            role: session?.role || 'HQ_STAFF',
+            autoWatermark: session?.role === 'STORE',
+            recommendedAspect:
+              session?.role === 'MEMBER'
+                ? '3:4'
+                : session?.role === 'STORE'
+                  ? '4:3'
+                  : '1:1',
+          }}
+          onAttachToErp={handleAttachToErp}
+          onExit={() => setShowLightBoxStudio(false)}
+          exitLabel={session ? '返回 ERP' : '返回首頁'}
+        />
+      </Suspense>
+    );
+  }
+
+  // Standalone Public Live Broadcast & 2-Way Video Call Room (?portal=live&room=LIVE-XXXXXX)
+  if (liveRoomPortalParam.active) {
+    return (
+      <div className="min-h-screen h-screen bg-[#0B0C0E] text-[#F3F4F6] flex flex-col overflow-hidden">
+        <Suspense
+          fallback={
+            <div className="flex-1 flex items-center justify-center text-sm font-semibold text-white">
+              正在載入光匣即時直播與雙向視訊對話間...
+            </div>
+          }
+        >
+          <LightBoxLiveRoomView
+            initialRoomId={liveRoomPortalParam.roomId}
+            defaultDisplayName={session?.displayName || ''}
+            onExit={() => {
+              setLiveRoomPortalParam({ active: false, roomId: '' });
+              if (typeof window !== 'undefined') {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('portal');
+                url.searchParams.delete('room');
+                window.history.replaceState({}, '', url.toString());
+              }
+            }}
+            exitLabel={session ? '返回主系統' : '前往登入入口'}
+          />
+        </Suspense>
       </div>
     );
   }
@@ -841,6 +1073,7 @@ export default function App() {
         onOpenHairSalonSystem={
           lockedPortalRole ? undefined : () => setShowHairSalonPortal(true)
         }
+        onOpenLightBoxStudio={() => setShowLightBoxStudio(true)}
       />
     );
 
@@ -1072,6 +1305,7 @@ export default function App() {
     },
     onOpenBreakfastSystem: () => setShowBreakfastPortal(true),
     onOpenHairSalonSystem: () => setShowHairSalonPortal(true),
+    onOpenLightBoxStudio: () => setShowLightBoxStudio(true),
     onLogout: handleLogout,
     activeThemeId: memberBgTheme,
     onSelectTheme: handleSelectMemberBgTheme,
@@ -1101,6 +1335,7 @@ export default function App() {
           onNavigateToBooking={() => setCurrentTab('booking_system')}
           onOpenBreakfastSystem={() => setShowBreakfastPortal(true)}
           onOpenHairSalonSystem={() => setShowHairSalonPortal(true)}
+          onOpenLightBoxStudio={() => setShowLightBoxStudio(true)}
           onNavigateToRegisterWithClient={(client) => {
             setPrefillRegClient(client);
             setCurrentTab('registration');
@@ -1305,6 +1540,7 @@ export default function App() {
                 onNavigateToBooking={() => setCurrentTab('booking_system')}
                 onOpenBreakfastSystem={() => setShowBreakfastPortal(true)}
                 onOpenHairSalonSystem={() => setShowHairSalonPortal(true)}
+                onOpenLightBoxStudio={() => setShowLightBoxStudio(true)}
                 onNavigateToRegisterWithClient={(client) => {
                   setPrefillRegClient(client);
                   setCurrentTab('registration');
@@ -1460,12 +1696,21 @@ export default function App() {
             ? undefined
             : () => setShowHairSalonPortal(true)
         }
+        onOpenLightBoxStudio={() => setShowLightBoxStudio(true)}
       />
 
       {/* HQ-Only Floating Bottom Quick Toolbar & Global Lookup Modal */}
       {session.role === 'HQ_STAFF' && (
         <>
           <aside aria-label="總部工具列" className="fixed bottom-4 right-4 z-30 flex items-center gap-2">
+            <button
+              onClick={() => setShowLightBoxStudio(true)}
+              className="px-3.5 py-2 bg-[#15181F]/95 hover:bg-[#1E232D] border border-[#E5A93B]/70 text-[#F3F4F6] text-xs font-semibold rounded-lg shadow-lg flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <Camera className="w-3.5 h-3.5 text-[#E5A93B]" />
+              <span>光匣拍攝</span>
+            </button>
+
             <button
               onClick={() => setIsLookupModalOpen(true)}
               className="px-3.5 py-2 bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 text-slate-200 text-xs font-semibold rounded-lg shadow-lg flex items-center gap-2 backdrop-blur-md cursor-pointer transition-colors"

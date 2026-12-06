@@ -5,6 +5,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Camera,
   Check,
   ChevronDown,
   Clock,
@@ -17,6 +18,7 @@ import {
   PauseCircle,
   Pencil,
   Phone,
+  Play,
   Plus,
   Receipt,
   Save,
@@ -56,6 +58,7 @@ import {
 } from '../services/breakfastPosPhotos';
 import { EditableSelect } from './EditableSelect';
 import { FreeImageSearchPicker } from './FreeImageSearchPicker';
+import { InlineLightBoxVideoModal } from './lightbox/InlineLightBoxVideoModal';
 
 interface BreakfastPosOrderTabProps {
   shopName: string;
@@ -100,6 +103,7 @@ interface BreakfastPosOrderTabProps {
   onSaveHeldOrder: (order: Omit<PosHeldOrder, 'id' | 'savedAt'>) => void;
   onRecallHeldOrder: (heldId: string) => PosHeldOrder | undefined;
   onDeleteHeldOrder: (heldId: string) => void;
+  onOpenLightBoxForDishPhoto?: (onCaptured: (dataUrl: string) => void) => void;
 }
 
 const DISCOUNT_PRESETS = [
@@ -162,6 +166,7 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
   onSaveHeldOrder,
   onRecallHeldOrder,
   onDeleteHeldOrder,
+  onOpenLightBoxForDishPhoto,
 }) => {
   const isTopCardsHidden = Boolean(hideTopCards);
   void onToggleTopCards;
@@ -312,16 +317,28 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
 
   const hideRightTabBar = false;
   const [mobilePhotoCols, setMobilePhotoCols] = useState<1 | 2>(() => {
-    const saved = readPosStorage<number>(
+    const saved = readPosStorage<number | string>(
       POS_STORAGE_KEYS.MOBILE_PHOTO_COLS,
       getInitialMobilePhotoCols()
     );
-    return saved === 1 ? 1 : 2;
+    return Number(saved) === 1 ? 1 : 2;
   });
+
+  useEffect(() => {
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === POS_STORAGE_KEYS.MOBILE_PHOTO_COLS && ev.newValue) {
+        const parsed = Number(ev.newValue.replace(/"/g, ''));
+        if (parsed === 1 || parsed === 2) setMobilePhotoCols(parsed);
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   const handleSetMobilePhotoCols = (cols: 1 | 2) => {
     setMobilePhotoCols(cols);
     writePosStorage(POS_STORAGE_KEYS.MOBILE_PHOTO_COLS, cols);
+    writePosStorage(POS_STORAGE_KEYS.MOBILE_PHOTO_COLS_USER_SET, true);
   };
 
   // Quick Menu Self-Typing Drawer
@@ -352,6 +369,7 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
   const [dragOverDishId, setDragOverDishId] = useState<string | null>(null);
   const [pendingDishForModifiers, setPendingDishForModifiers] =
     useState<BreakfastPosMenuItem | null>(null);
+  const [playingVideo, setPlayingVideo] = useState<{ mediaId: string; title: string } | null>(null);
   const [pendingDishQty, setPendingDishQty] = useState<number>(1);
   const [showCrudModifierManager, setShowCrudModifierManager] = useState<boolean>(false);
   const [editingDishModifiersInPopup, setEditingDishModifiersInPopup] = useState<boolean>(false);
@@ -1418,8 +1436,25 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
               </div>
             </div>
 
-            {/* Free Image URL Search Picker + Built-in Gallery + Custom Photo Upload */}
-            <div className="sm:col-span-12 pt-2 border-t border-slate-800/80">
+            {/* Free Image URL Search Picker + Built-in Gallery + Custom Photo Upload + LightBox Studio */}
+            <div className="sm:col-span-12 pt-2 border-t border-slate-800/80 space-y-2">
+              {onOpenLightBoxForDishPhoto && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E5A93B]/40 bg-[#15181F] px-3 py-2">
+                  <span className="text-[11px] font-semibold text-[#F3F4F6]">
+                    使用「光匣」4:3 正中比例實拍餐點封面照
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenLightBoxForDishPhoto((dataUrl) => setNewDishImageUrl(dataUrl))
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E5A93B] hover:bg-[#D4972C] text-[#0B0C0E] text-xs font-bold cursor-pointer transition-colors"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>光匣拍攝菜品照</span>
+                  </button>
+                </div>
+              )}
               <FreeImageSearchPicker
                 value={newDishImageUrl}
                 onChange={setNewDishImageUrl}
@@ -1843,6 +1878,24 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
                         >
                           <GripVertical className="w-3.5 h-3.5" />
                           <span>拖曳</span>
+                        </button>
+                      )}
+
+                      {dish.lightBoxVideoId && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPlayingVideo({
+                              mediaId: dish.lightBoxVideoId!,
+                              title: dish.name,
+                            });
+                          }}
+                          title="播放餐點實拍影片"
+                          className="absolute top-2 right-2 z-20 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-rose-600/95 hover:bg-rose-500 text-white text-[11px] font-extrabold shadow-lg border border-white/25 cursor-pointer"
+                        >
+                          <Play className="w-3 h-3 fill-white" />
+                          <span>播放影片</span>
                         </button>
                       )}
 
@@ -3021,7 +3074,24 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
               </div>
             </div>
 
-            <div className="pt-2 border-t border-slate-800">
+            <div className="pt-2 border-t border-slate-800 space-y-2">
+              {onOpenLightBoxForDishPhoto && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#E5A93B]/40 bg-[#15181F] px-3 py-2">
+                  <span className="text-[11px] font-semibold text-[#F3F4F6]">
+                    使用「光匣」4:3 正中比例重拍此道餐點封面
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenLightBoxForDishPhoto((dataUrl) => setEditDishImageUrl(dataUrl))
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E5A93B] hover:bg-[#D4972C] text-[#0B0C0E] text-xs font-bold cursor-pointer transition-colors"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>光匣拍攝菜品照</span>
+                  </button>
+                </div>
+              )}
               <FreeImageSearchPicker
                 value={editDishImageUrl}
                 onChange={setEditDishImageUrl}
@@ -3444,6 +3514,12 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
           </div>
         );
       })()}
+
+      <InlineLightBoxVideoModal
+        videoMediaId={playingVideo?.mediaId || null}
+        title={playingVideo?.title}
+        onClose={() => setPlayingVideo(null)}
+      />
     </div>
   );
 };

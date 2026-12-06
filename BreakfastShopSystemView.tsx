@@ -8,6 +8,7 @@ import QRCode from 'qrcode';
 import {
   ArrowLeft,
   Calculator,
+  Camera,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -76,6 +77,13 @@ import { BreakfastPosOrderTab } from './BreakfastPosOrderTab';
 import { BreakfastPosKitchenTab } from './BreakfastPosKitchenTab';
 import { BreakfastPosCheckoutTab } from './BreakfastPosCheckoutTab';
 import { BreakfastPosInventoryTab } from './BreakfastPosInventoryTab';
+import { LightBoxCameraStudioView } from './LightBoxCameraStudioView';
+import { SystemLightBoxShowcaseStrip } from './lightbox/SystemLightBoxShowcaseStrip';
+import {
+  NATIVE_PUBLISHED_EVENT,
+  compressLightBoxPhotoToDataUrl,
+  saveSystemLightBoxAttachment,
+} from '../services/lightBoxErpRouter';
 
 export type BreakfastTabKey = 'pos' | 'kitchen' | 'checkout' | 'inventory' | 'plans';
 export type CommercialPlanKey = 'SELF_TYPE' | 'COMPANY_SETUP' | 'ANNUAL_ALL_IN';
@@ -366,6 +374,11 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
     'dining' | 'menu' | 'cart' | 'settled' | 'held'
   >('menu');
   const [posCartItemCount, setPosCartItemCount] = useState(0);
+  const [lightBoxModal, setLightBoxModal] = useState<{
+    mode: 'main' | 'dishCover';
+    returnLabel: string;
+    onDishPhotoCaptured?: (dataUrl: string) => void;
+  } | null>(null);
   const themeScrollRef = useRef<HTMLDivElement | null>(null);
   const settledTicketsCount = useMemo(
     () => posTickets.filter((t) => t.paymentStatus === 'PAID').length,
@@ -459,6 +472,26 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
       setFeedback((prev) => (prev?.text === text ? null : prev));
     }, 4500);
   };
+
+  // 即時接收「光匣 → 拍攝設定表單大綱」每拍一張自動建立的原生早餐店餐點卡
+  useEffect(() => {
+    const onNativePublished = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ targetId?: string; createdTitle?: string }>).detail;
+      if (detail?.targetId !== 'breakfast_pos') return;
+      setPosMenuItems(
+        readPosStorage<BreakfastPosMenuItem[]>(POS_STORAGE_KEYS.MENU, getInitialPosMenuItems())
+      );
+      setMasterSyncRevision((v) => v + 1);
+      if (detail.createdTitle) {
+        showFeedback(
+          true,
+          `光匣已自動新增餐點卡「${detail.createdTitle}」，有空可點擊卡片微調品名與售價！`
+        );
+      }
+    };
+    window.addEventListener(NATIVE_PUBLISHED_EVENT, onNativePublished);
+    return () => window.removeEventListener(NATIVE_PUBLISHED_EVENT, onNativePublished);
+  }, []);
 
   const selectedAnnualTier = useMemo(
     () => ANNUAL_ALL_IN_TIERS.find((t) => t.key === annualTierKey) || ANNUAL_ALL_IN_TIERS[0],
@@ -1726,6 +1759,24 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
             </nav>
 
             <div className="pt-2 border-t border-slate-800 space-y-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setMobilePosMenuOpen(false);
+                  setLightBoxModal({
+                    mode: 'main',
+                    returnLabel: `${previewShopName} POS 主頁`,
+                  });
+                }}
+                className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-[#E5A93B] hover:bg-[#D4972C] text-[#0B0C0E] text-xs font-bold transition-colors cursor-pointer"
+              >
+                <span className="flex items-center gap-2.5">
+                  <Camera className="w-4 h-4 shrink-0" />
+                  <span>光匣｜拍照與錄影</span>
+                </span>
+                <span className="text-[10px] font-semibold opacity-80">回傳主頁</span>
+              </button>
+
               {crudMode ? (
                 <button
                   type="button"
@@ -1935,6 +1986,21 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() =>
+                setLightBoxModal({
+                  mode: 'main',
+                  returnLabel: `${previewShopName} POS 主頁`,
+                })
+              }
+              title="開啟光匣專業拍照與錄影，拍攝完成自動回傳至早餐店 POS 主頁"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#E5A93B] hover:bg-[#D4972C] text-xs font-bold text-[#0B0C0E] whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>光匣拍攝</span>
+            </button>
+
             {crudMode ? (
               <button
                 type="button"
@@ -2253,36 +2319,57 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
 
         {/* ==================== TAB 1: POS ORDERING & TABLE STATUS ==================== */}
         {activeTab === 'pos' && (
-          <BreakfastPosOrderTab
-            key={`pos-${masterSyncRevision}`}
-            shopName={previewShopName}
-            orderBannerTitle={posTexts.orderBannerTitle}
-            orderBannerHint={posTexts.orderBannerHint}
-            initialTableLabel={initialTableLabel || undefined}
-            crudMode={crudMode}
-            hideTopCards={hidePosTopCards}
-            onToggleTopCards={() => setHidePosTopCards((v) => !v)}
-            mobileView={posMobileView}
-            onChangeMobileView={setPosMobileView}
-            onCartCountChange={setPosCartItemCount}
-            menuItems={posMenuItems}
-            ingredients={posIngredients}
-            tickets={posTickets}
-            heldOrders={posHeldOrders}
-            onAddMenuItem={handleAddPosMenuItem}
-            onUpdateMenuItem={handleUpdatePosMenuItem}
-            onDuplicateMenuItem={handleDuplicatePosMenuItem}
-            onReorderMenuItems={handleReorderPosMenuItems}
-            onToggleMenuItem={handleTogglePosMenuItem}
-            onDeleteMenuItem={handleDeletePosMenuItem}
-            onAddIngredient={handleAddIngredient}
-            onRenameMenuCategory={handleRenameMenuCategory}
-            onRenameIngredient={handleRenameIngredient}
-            onSubmitOrder={handleSubmitPosOrder}
-            onSaveHeldOrder={handleSaveHeldOrder}
-            onRecallHeldOrder={handleRecallHeldOrder}
-            onDeleteHeldOrder={handleDeleteHeldOrder}
-          />
+          <div className="space-y-4">
+            <BreakfastPosOrderTab
+              key={`pos-${masterSyncRevision}`}
+              shopName={previewShopName}
+              orderBannerTitle={posTexts.orderBannerTitle}
+              orderBannerHint={posTexts.orderBannerHint}
+              initialTableLabel={initialTableLabel || undefined}
+              crudMode={crudMode}
+              hideTopCards={hidePosTopCards}
+              onToggleTopCards={() => setHidePosTopCards((v) => !v)}
+              mobileView={posMobileView}
+              onChangeMobileView={setPosMobileView}
+              onCartCountChange={setPosCartItemCount}
+              menuItems={posMenuItems}
+              ingredients={posIngredients}
+              tickets={posTickets}
+              heldOrders={posHeldOrders}
+              onAddMenuItem={handleAddPosMenuItem}
+              onUpdateMenuItem={handleUpdatePosMenuItem}
+              onDuplicateMenuItem={handleDuplicatePosMenuItem}
+              onReorderMenuItems={handleReorderPosMenuItems}
+              onToggleMenuItem={handleTogglePosMenuItem}
+              onDeleteMenuItem={handleDeletePosMenuItem}
+              onAddIngredient={handleAddIngredient}
+              onRenameMenuCategory={handleRenameMenuCategory}
+              onRenameIngredient={handleRenameIngredient}
+              onSubmitOrder={handleSubmitPosOrder}
+              onSaveHeldOrder={handleSaveHeldOrder}
+              onRecallHeldOrder={handleRecallHeldOrder}
+              onDeleteHeldOrder={handleDeleteHeldOrder}
+              onOpenLightBoxForDishPhoto={(onCaptured) =>
+                setLightBoxModal({
+                  mode: 'dishCover',
+                  returnLabel: `${previewShopName}・菜品封面照`,
+                  onDishPhotoCaptured: onCaptured,
+                })
+              }
+            />
+
+            <SystemLightBoxShowcaseStrip
+              systemId="breakfast_pos"
+              systemLabel={`${previewShopName} POS 主頁`}
+              isLightTheme={activeThemeMeta.isLight}
+              onOpenLightBox={() =>
+                setLightBoxModal({
+                  mode: 'main',
+                  returnLabel: `${previewShopName} POS 主頁`,
+                })
+              }
+            />
+          </div>
         )}
 
         {/* ==================== TAB 2: KITCHEN KDS (GRILL / DRINK STATIONS) ==================== */}
@@ -3526,6 +3613,61 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
             </div>
           </form>
         </div>
+      )}
+
+      {lightBoxModal && (
+        <LightBoxCameraStudioView
+          asModal
+          returnTargetLabel={lightBoxModal.returnLabel}
+          autoReturnOnAttach
+          photoOnly={lightBoxModal.mode === 'dishCover'}
+          initialContext={{
+            scenario: 'product_catalog',
+            tenantId: 'TENANT-BREAKFAST-POS',
+            targetTable: 'products',
+            operatorName: previewShopName,
+            recommendedAspect: '4:3',
+            recordId: lightBoxModal.mode === 'dishCover' ? 'DISH-COVER' : 'POS-MAIN',
+          }}
+          onExit={() => {
+            const wasMain = lightBoxModal.mode === 'main';
+            setLightBoxModal(null);
+            if (wasMain) setActiveTab('pos');
+          }}
+          onAttachToErp={async (mediaItem) => {
+            saveSystemLightBoxAttachment(
+              'breakfast_pos',
+              `${previewShopName} POS 主頁`,
+              mediaItem,
+              {
+                operatorName: previewShopName,
+                erpRecordRef: lightBoxModal.mode === 'dishCover' ? '菜品封面照' : '門市實拍',
+              }
+            );
+            if (
+              lightBoxModal.mode === 'dishCover' &&
+              lightBoxModal.onDishPhotoCaptured &&
+              mediaItem.kind === 'photo'
+            ) {
+              try {
+                const compressed = await compressLightBoxPhotoToDataUrl(mediaItem.blob, 960, 42000);
+                lightBoxModal.onDishPhotoCaptured(compressed);
+                setFeedback({
+                  ok: true,
+                  text: `已使用光匣拍攝菜品封面照並自動回填，同時收藏至「${previewShopName} POS 主頁」！`,
+                });
+              } catch {
+                lightBoxModal.onDishPhotoCaptured(mediaItem.thumbnailDataUrl);
+              }
+            } else {
+              setActiveTab('pos');
+              setFeedback({
+                ok: true,
+                text: `已將光匣${mediaItem.kind === 'video' ? '錄影' : '照片'}（${mediaItem.name}）回傳至「${previewShopName} POS 主頁」！`,
+              });
+            }
+          }}
+        />
       )}
     </div>
   );

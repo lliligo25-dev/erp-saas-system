@@ -6,8 +6,13 @@
 import 'dotenv/config';
 import express from 'express';
 import type { Request, Response, NextFunction } from 'express';
+import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
+import {
+  attachLiveRoomWebSocketServer,
+  getPublicLiveRoomSummary,
+} from './server/services/liveRoomHub.ts';
 import { serverErpEngine } from './server/services/erpCoreEngine.ts';
 import {
   GOOGLE_APPS_SCRIPT_CODE,
@@ -437,6 +442,12 @@ async function startServer() {
     res.json({ ok: true, securityMode: 'SERVER_CONFIDENTIAL_SEPARATION' });
   });
 
+  // 0-Live. Public Live Broadcast & 2-Way Video Room Summary (zero PII, room existence + title only)
+  app.get('/api/live/rooms/:roomId', (req, res) => {
+    const summary = getPublicLiveRoomSummary(String(req.params.roomId || ''));
+    res.json({ ok: true, ...summary });
+  });
+
   // 0. Public Unauthenticated Onboarding Routes (Strict Input Validation + Rate Limit, Zero PII Leakage)
   app.get('/api/public/sponsor-info', (req, res) => {
     const rawSponsor = typeof req.query.sponsor === 'string' ? req.query.sponsor : '';
@@ -705,26 +716,26 @@ async function startServer() {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
-    res.setHeader('X-Export-Version', 'v3.7');
+    res.setHeader('X-Export-Version', 'v3.8');
     res.json({
       code: GOOGLE_APPS_SCRIPT_CODE,
       schemaDocs: GOOGLE_SHEETS_SCHEMA_DOCS,
-      version: 'v3.7',
+      version: 'v3.8',
     });
   });
 
-  // 4a. HQ-Only Full Project Source ZIP Export (Includes ONLY latest Code-v3.7.gs; excludes old archives, secrets, node_modules, dist)
+  // 4a. HQ-Only Full Project Source ZIP Export (Includes ONLY latest Code-v3.8.gs; excludes old archives, secrets, node_modules, dist)
   app.get('/api/hq/download-project-zip', requireHqRole, (_req, res) => {
     try {
       const { buffer, fileCount } = buildProjectSourceZip(process.cwd(), [
-        { relPath: 'Code-v3.7.gs', content: GOOGLE_APPS_SCRIPT_CODE },
+        { relPath: 'Code-v3.8.gs', content: GOOGLE_APPS_SCRIPT_CODE },
       ]);
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
       res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', 'attachment; filename="erp-saas-system-v3.7.zip"');
-      res.setHeader('X-Export-Version', 'v3.7');
+      res.setHeader('Content-Disposition', 'attachment; filename="erp-saas-system-v3.8.zip"');
+      res.setHeader('X-Export-Version', 'v3.8');
       res.setHeader('X-Exported-File-Count', String(fileCount));
       res.setHeader('Content-Length', String(buffer.length));
       res.send(buffer);
@@ -740,16 +751,16 @@ async function startServer() {
       const { buffer, fileCount } = buildGitHubWebPartZip(
         partNum,
         process.cwd(),
-        partNum === 1 ? [{ relPath: 'Code-v3.7.gs', content: GOOGLE_APPS_SCRIPT_CODE }] : []
+        partNum === 1 ? [{ relPath: 'Code-v3.8.gs', content: GOOGLE_APPS_SCRIPT_CODE }] : []
       );
       const filename =
-        partNum === 1 ? 'github-part1-code-v3.7.zip' : 'github-part2-images-v3.7.zip';
+        partNum === 1 ? 'github-part1-code-v3.8.zip' : 'github-part2-images-v3.8.zip';
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-      res.setHeader('X-Export-Version', 'v3.7');
+      res.setHeader('X-Export-Version', 'v3.8');
       res.setHeader('X-Exported-File-Count', String(fileCount));
       res.setHeader('Content-Length', String(buffer.length));
       res.send(buffer);
@@ -758,7 +769,7 @@ async function startServer() {
     }
   });
 
-  // 4a-2. HQ-Only Direct Download of Latest Code-v3.7.gs
+  // 4a-2. HQ-Only Direct Download of Latest Code-v3.8.gs
   app.get('/api/hq/download-gas-code', requireHqRole, (_req, res) => {
     try {
       const buf = Buffer.from(GOOGLE_APPS_SCRIPT_CODE, 'utf8');
@@ -766,12 +777,12 @@ async function startServer() {
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="Code-v3.7.gs"');
-      res.setHeader('X-Export-Version', 'v3.7');
+      res.setHeader('Content-Disposition', 'attachment; filename="Code-v3.8.gs"');
+      res.setHeader('X-Export-Version', 'v3.8');
       res.setHeader('Content-Length', String(buf.length));
       res.send(buf);
     } catch (err: any) {
-      res.status(500).json({ ok: false, error: err?.message || '產生最新 Code-v3.7.gs 失敗' });
+      res.status(500).json({ ok: false, error: err?.message || '產生最新 Code-v3.8.gs 失敗' });
     }
   });
 
@@ -1887,8 +1898,11 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`[Confidential ERP Server] Listening on http://0.0.0.0:${PORT} (mode=${IS_PROD ? 'production' : 'development'})`);
+  const httpServer = http.createServer(app);
+  attachLiveRoomWebSocketServer(httpServer);
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
+    console.log(`[Confidential ERP Server] Listening on http://0.0.0.0:${PORT} (mode=${IS_PROD ? 'production' : 'development'}, ws=/ws/live)`);
     // Shared cold-start hydration promise (awaited by login/session/workspace reads so Render sleep never resets activated systems)
     void triggerSharedHydration('startup');
   });

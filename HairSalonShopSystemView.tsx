@@ -7,6 +7,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   ArrowLeft,
+  Camera,
   Check,
   CreditCard,
   Download,
@@ -55,6 +56,13 @@ import { HairSalonPosServiceTab } from './HairSalonPosServiceTab';
 import { HairSalonPosStationTab } from './HairSalonPosStationTab';
 import { HairSalonPosCheckoutTab } from './HairSalonPosCheckoutTab';
 import { HairSalonPosInventoryClientTab } from './HairSalonPosInventoryClientTab';
+import { LightBoxCameraStudioView } from './LightBoxCameraStudioView';
+import { SystemLightBoxShowcaseStrip } from './lightbox/SystemLightBoxShowcaseStrip';
+import {
+  NATIVE_PUBLISHED_EVENT,
+  compressLightBoxPhotoToDataUrl,
+  saveSystemLightBoxAttachment,
+} from '../services/lightBoxErpRouter';
 
 export type HairSalonTabKey = 'service' | 'station' | 'checkout' | 'inventory';
 
@@ -73,6 +81,11 @@ export const HairSalonShopSystemView: React.FC<HairSalonShopSystemViewProps> = (
 }) => {
   const [activeTab, setActiveTab] = useState<HairSalonTabKey>('service');
   const [leftDrawerOpen, setLeftDrawerOpen] = useState(false);
+  const [lightBoxModal, setLightBoxModal] = useState<{
+    mode: 'main' | 'serviceCover';
+    returnLabel: string;
+    onServicePhotoCaptured?: (dataUrl: string) => void;
+  } | null>(null);
 
   // Persisted Salon State
   const [shopName, setShopName] = useState<string>(() =>
@@ -151,6 +164,22 @@ export const HairSalonShopSystemView: React.FC<HairSalonShopSystemViewProps> = (
   useEffect(() => writeSalonStorage(SALON_STORAGE_KEYS.CONSUMABLES, consumables), [consumables]);
   useEffect(() => writeSalonStorage(SALON_STORAGE_KEYS.MOVEMENTS, movements), [movements]);
   useEffect(() => writeSalonStorage(SALON_STORAGE_KEYS.CLIENTS, clients), [clients]);
+
+  // 即時接收「光匣 → 拍攝設定表單大綱」每拍一張自動建立的原生美髮服務卡
+  useEffect(() => {
+    const onNativePublished = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ targetId?: string; createdTitle?: string }>).detail;
+      if (detail?.targetId !== 'hair_salon_pos') return;
+      setServices(
+        readSalonStorage<SalonServiceItem[]>(SALON_STORAGE_KEYS.SERVICES, DEFAULT_SALON_SERVICES)
+      );
+      if (detail.createdTitle) {
+        showToast(`光匣已自動新增服務作品卡「${detail.createdTitle}」，有空可點選微調價位與細節！`);
+      }
+    };
+    window.addEventListener(NATIVE_PUBLISHED_EVENT, onNativePublished);
+    return () => window.removeEventListener(NATIVE_PUBLISHED_EVENT, onNativePublished);
+  }, []);
 
   // Generate QR Code for Salon Counter Standee
   const salonPortalUrl = useMemo(() => {
@@ -584,8 +613,23 @@ export const HairSalonShopSystemView: React.FC<HairSalonShopSystemViewProps> = (
             })}
           </nav>
 
-          {/* Right: QR Standee & Exit */}
+          {/* Right: LightBox Studio, QR Standee & Exit */}
           <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                setLightBoxModal({
+                  mode: 'main',
+                  returnLabel: `${shopName} POS 主頁`,
+                })
+              }
+              title="開啟光匣拍攝作品照或錄影，完成後自動回傳至美髮沙龍 POS 主頁"
+              className="flex h-9 items-center gap-1.5 rounded-xl bg-[#E5A93B] hover:bg-[#D4972C] px-2.5 sm:px-3 text-xs font-bold text-[#0B0C0E] transition cursor-pointer whitespace-nowrap"
+            >
+              <Camera className="h-3.5 w-3.5" />
+              <span>光匣拍攝</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setShowQrModal(true)}
@@ -652,39 +696,60 @@ export const HairSalonShopSystemView: React.FC<HairSalonShopSystemViewProps> = (
       {/* Main Content Container */}
       <main className="mx-auto max-w-7xl px-3 pt-4 sm:px-5 sm:pt-5">
         {activeTab === 'service' && (
-          <HairSalonPosServiceTab
-            isLightTheme={isLightTheme}
-            services={services}
-            stylists={stylists}
-            clients={clients}
-            visitType={visitType}
-            seatLabel={seatLabel}
-            onChangeSeatLabel={setSeatLabel}
-            selectedClientId={selectedClientId}
-            onChangeSelectedClientId={setSelectedClientId}
-            walkInName={walkInName}
-            onChangeWalkInName={setWalkInName}
-            walkInPhone={walkInPhone}
-            onChangeWalkInPhone={setWalkInPhone}
-            defaultStylistId={defaultStylistId}
-            onChangeDefaultStylistId={setDefaultStylistId}
-            cart={cart}
-            onAddLine={handleAddLine}
-            onUpdateLineQty={handleUpdateLineQty}
-            onRemoveLine={handleRemoveLine}
-            onClearCart={() => setCart([])}
-            orderNote={orderNote}
-            onChangeOrderNote={setOrderNote}
-            onHoldTicket={handleHoldTicket}
-            onSubmitTicket={handleSubmitTicket}
-            heldTickets={heldTickets}
-            onResumeHeld={handleResumeHeld}
-            onDeleteHeld={(id) => setHeldTickets((prev) => prev.filter((h) => h.id !== id))}
-            crudMode={crudMode}
-            onSaveService={handleSaveService}
-            onDeleteService={handleDeleteService}
-            searchPlaceholder={customTexts.searchPlaceholder}
-          />
+          <div className="space-y-4">
+            <HairSalonPosServiceTab
+              isLightTheme={isLightTheme}
+              services={services}
+              stylists={stylists}
+              clients={clients}
+              visitType={visitType}
+              seatLabel={seatLabel}
+              onChangeSeatLabel={setSeatLabel}
+              selectedClientId={selectedClientId}
+              onChangeSelectedClientId={setSelectedClientId}
+              walkInName={walkInName}
+              onChangeWalkInName={setWalkInName}
+              walkInPhone={walkInPhone}
+              onChangeWalkInPhone={setWalkInPhone}
+              defaultStylistId={defaultStylistId}
+              onChangeDefaultStylistId={setDefaultStylistId}
+              cart={cart}
+              onAddLine={handleAddLine}
+              onUpdateLineQty={handleUpdateLineQty}
+              onRemoveLine={handleRemoveLine}
+              onClearCart={() => setCart([])}
+              orderNote={orderNote}
+              onChangeOrderNote={setOrderNote}
+              onHoldTicket={handleHoldTicket}
+              onSubmitTicket={handleSubmitTicket}
+              heldTickets={heldTickets}
+              onResumeHeld={handleResumeHeld}
+              onDeleteHeld={(id) => setHeldTickets((prev) => prev.filter((h) => h.id !== id))}
+              crudMode={crudMode}
+              onSaveService={handleSaveService}
+              onDeleteService={handleDeleteService}
+              searchPlaceholder={customTexts.searchPlaceholder}
+              onOpenLightBoxForServicePhoto={(onCaptured) =>
+                setLightBoxModal({
+                  mode: 'serviceCover',
+                  returnLabel: `${shopName}・服務項目封面`,
+                  onServicePhotoCaptured: onCaptured,
+                })
+              }
+            />
+
+            <SystemLightBoxShowcaseStrip
+              systemId="hair_salon_pos"
+              systemLabel={`${shopName} POS 主頁`}
+              isLightTheme={isLightTheme}
+              onOpenLightBox={() =>
+                setLightBoxModal({
+                  mode: 'main',
+                  returnLabel: `${shopName} POS 主頁`,
+                })
+              }
+            />
+          </div>
         )}
 
         {activeTab === 'station' && (
@@ -800,6 +865,24 @@ export const HairSalonShopSystemView: React.FC<HairSalonShopSystemViewProps> = (
                   {crudMode ? '關閉頁面修改（CRUD）模式' : '開啟頁面修改（CRUD）模式'}
                 </span>
                 <span className="text-[11px] opacity-75">密碼 8888</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setLeftDrawerOpen(false);
+                  setLightBoxModal({
+                    mode: 'main',
+                    returnLabel: `${shopName} POS 主頁`,
+                  });
+                }}
+                className="flex w-full items-center justify-between rounded-xl bg-[#E5A93B] hover:bg-[#D4972C] px-3.5 py-2.5 text-xs font-bold text-[#0B0C0E] cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <Camera className="h-4 w-4" />
+                  光匣｜美髮作品拍照與錄影
+                </span>
+                <span className="text-[10px] opacity-80">回傳主頁</span>
               </button>
 
               <button
@@ -977,6 +1060,57 @@ export const HairSalonShopSystemView: React.FC<HairSalonShopSystemViewProps> = (
           <Check className="h-4 w-4 text-emerald-400" />
           <span>{toast}</span>
         </div>
+      )}
+
+      {lightBoxModal && (
+        <LightBoxCameraStudioView
+          asModal
+          returnTargetLabel={lightBoxModal.returnLabel}
+          autoReturnOnAttach
+          photoOnly={lightBoxModal.mode === 'serviceCover'}
+          initialContext={{
+            scenario: lightBoxModal.mode === 'serviceCover' ? 'product_catalog' : 'distributor_promo',
+            tenantId: 'TENANT-HAIR-SALON',
+            targetTable: 'products',
+            operatorName: shopName,
+            recommendedAspect: lightBoxModal.mode === 'serviceCover' ? '4:3' : '3:4',
+            recordId: lightBoxModal.mode === 'serviceCover' ? 'SERVICE-COVER' : 'SALON-MAIN',
+          }}
+          onExit={() => {
+            const wasMain = lightBoxModal.mode === 'main';
+            setLightBoxModal(null);
+            if (wasMain) setActiveTab('service');
+          }}
+          onAttachToErp={async (mediaItem) => {
+            saveSystemLightBoxAttachment(
+              'hair_salon_pos',
+              `${shopName} POS 主頁`,
+              mediaItem,
+              {
+                operatorName: shopName,
+                erpRecordRef: lightBoxModal.mode === 'serviceCover' ? '服務作品封面' : '沙龍作品實拍',
+              }
+            );
+            if (
+              lightBoxModal.mode === 'serviceCover' &&
+              lightBoxModal.onServicePhotoCaptured &&
+              mediaItem.kind === 'photo'
+            ) {
+              try {
+                const compressed = await compressLightBoxPhotoToDataUrl(mediaItem.blob, 960, 42000);
+                lightBoxModal.onServicePhotoCaptured(compressed);
+                showToast(`已使用光匣拍攝服務作品封面並自動回填！`);
+              } catch {
+                lightBoxModal.onServicePhotoCaptured(mediaItem.thumbnailDataUrl);
+              }
+            } else {
+              setActiveTab('service');
+              showToast(
+                `已將光匣${mediaItem.kind === 'video' ? '錄影' : '照片'}回傳至「${shopName} POS 主頁」！`
+              );
+            }
+          }}
+        />
       )}
     </div>
   );

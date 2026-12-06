@@ -9,7 +9,10 @@ import { HorizontalScrollStrip } from './HorizontalScrollStrip';
 import {
   getPhotoAspectCssRatio,
   loadPhotoAspectMode,
+  loadPhotoGridCols,
+  savePhotoGridCols,
   subscribePhotoAspectMode,
+  subscribePhotoGridCols,
   type PhotoAspectMode,
 } from '../services/photoDisplayPrefs';
 
@@ -75,12 +78,23 @@ export const MemberAiMenuCardGrid: React.FC<MemberAiMenuCardGridProps> = ({
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<string>('全部');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [mobileCols, setMobileCols] = useState<1 | 2>(defaultMobileCols);
+  const [mobileCols, setMobileCols] = useState<1 | 2>(() =>
+    loadPhotoGridCols('ai_menu_grid', defaultMobileCols)
+  );
   const [aspectMode, setAspectModeState] = useState<PhotoAspectMode>(() => loadPhotoAspectMode('4/3'));
 
   useEffect(() => {
     return subscribePhotoAspectMode((mode) => setAspectModeState(mode));
   }, []);
+
+  useEffect(() => {
+    return subscribePhotoGridCols((cols) => setMobileCols(cols), 'ai_menu_grid');
+  }, []);
+
+  const handleSelectMobileCols = (cols: 1 | 2) => {
+    setMobileCols(cols);
+    savePhotoGridCols(cols, 'ai_menu_grid');
+  };
 
   const categoryTabs = useMemo(() => {
     const base = categories && categories.length > 0
@@ -181,7 +195,7 @@ export const MemberAiMenuCardGrid: React.FC<MemberAiMenuCardGridProps> = ({
             >
               <button
                 type="button"
-                onClick={() => setMobileCols(1)}
+                onClick={() => handleSelectMobileCols(1)}
                 aria-pressed={mobileCols === 1}
                 title="單圖顯示"
                 className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
@@ -195,7 +209,7 @@ export const MemberAiMenuCardGrid: React.FC<MemberAiMenuCardGridProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setMobileCols(2)}
+                onClick={() => handleSelectMobileCols(2)}
                 aria-pressed={mobileCols === 2}
                 title="雙圖顯示"
                 className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${

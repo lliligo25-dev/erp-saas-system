@@ -15,16 +15,35 @@ import {
 import {
   getPhotoAspectCssRatio,
   getPhotoAspectLabel,
+  hasSavedPhotoGridCols,
   loadPhotoAspectMode,
+  loadPhotoGridCols,
   savePhotoAspectMode,
+  savePhotoGridCols,
   subscribePhotoAspectMode,
+  subscribePhotoGridCols,
   type PhotoAspectMode,
+  type PhotoGridColsMode,
 } from '../services/photoDisplayPrefs';
 import { SALON_HERO_COVER_PHOTO } from '../services/hairSalonPosPhotos';
 import {
   SeniorPhotoReceiptModal,
   type SeniorPhotoReceiptPayload,
 } from './SeniorPhotoReceiptModal';
+import { LightBoxCameraStudioView } from './LightBoxCameraStudioView';
+import { SystemLightBoxShowcaseStrip } from './lightbox/SystemLightBoxShowcaseStrip';
+import { InlineLightBoxVideoModal } from './lightbox/InlineLightBoxVideoModal';
+import {
+  NATIVE_PUBLISHED_EVENT,
+  compressLightBoxPhotoToDataUrl,
+  listSystemLightBoxAttachments,
+  saveSystemLightBoxAttachment,
+} from '../services/lightBoxErpRouter';
+import type {
+  LightBoxAspectId,
+  LightBoxErpContext,
+  LightBoxMediaItem,
+} from '../services/lightBoxMediaStore';
 import {
   DEFAULT_EVENT_QUICK_TAGS,
   loadEventQuickTags,
@@ -235,6 +254,7 @@ interface MemberFiveStarWorkspaceProps {
   onNavigateToBooking?: () => void;
   onOpenBreakfastSystem?: () => void;
   onOpenHairSalonSystem?: () => void;
+  onOpenLightBoxStudio?: () => void;
   onNodesChanged?: () => void;
   onNavigateToRegisterWithClient?: (client: {
     name: string;
@@ -511,6 +531,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
   onNavigateToBooking,
   onOpenBreakfastSystem,
   onOpenHairSalonSystem,
+  onOpenLightBoxStudio,
   onNodesChanged,
   onNavigateToRegisterWithClient,
   unifiedTopBar,
@@ -518,6 +539,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
 }) => {
   const [refreshTick, setRefreshTick] = useState(0);
   const triggerRefresh = () => setRefreshTick((t) => t + 1);
+  const [playingCardVideo, setPlayingCardVideo] = useState<{ mediaId: string; title: string } | null>(null);
   const [workspaceCloudSyncing, setWorkspaceCloudSyncing] = useState(false);
   const lastCloudPullAtRef = useRef<number>(0);
   const lastWorkspaceSyncPromiseRef = useRef<Promise<{ synced: boolean }>>(
@@ -545,12 +567,60 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
   const [editingSubEventTags, setEditingSubEventTags] = useState(false);
   const [subTagDrafts, setSubTagDrafts] = useState<string[]>(() => loadEventQuickTags());
   const [newSubTagInput, setNewSubTagInput] = useState('');
+  const [lightBoxModalConfig, setLightBoxModalConfig] = useState<{
+    mode: 'panel' | 'form';
+    systemId: string;
+    systemLabel: string;
+    targetSysKey?: string;
+    recommendedAspect: LightBoxAspectId;
+    autoWatermark?: boolean;
+  } | null>(null);
 
   useEffect(() => {
     return subscribeEventQuickTags((nextTags) => {
       setEventQuickTags(nextTags);
       setSubTagDrafts(nextTags);
     });
+  }, []);
+
+  useEffect(() => {
+    const applyFocusSys = (sysKey: string | null) => {
+      if (!sysKey) return;
+      setActiveSys(sysKey as ActiveSysKey);
+      triggerRefresh();
+    };
+    try {
+      const pending = window.sessionStorage.getItem('erp_fivestar_pending_sys_v1');
+      if (pending) {
+        window.sessionStorage.removeItem('erp_fivestar_pending_sys_v1');
+        applyFocusSys(pending);
+      }
+    } catch {
+      // ignore
+    }
+    const onFocusSys = (ev: Event) => {
+      const sysKey = (ev as CustomEvent<{ sysKey?: string }>).detail?.sysKey || null;
+      if (sysKey) {
+        try {
+          window.sessionStorage.removeItem('erp_fivestar_pending_sys_v1');
+        } catch {
+          // ignore
+        }
+        applyFocusSys(sysKey);
+      }
+    };
+    window.addEventListener('erp-fivestar-focus-sys', onFocusSys);
+    const onNativePublished = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ workspaceSysKey?: string; createdTitle?: string }>).detail;
+      if (detail?.workspaceSysKey) {
+        triggerRefresh();
+      }
+    };
+    window.addEventListener(NATIVE_PUBLISHED_EVENT, onNativePublished);
+    return () => {
+      window.removeEventListener('erp-fivestar-focus-sys', onFocusSys);
+      window.removeEventListener(NATIVE_PUBLISHED_EVENT, onNativePublished);
+    };
   }, []);
 
   const openSeniorReceiptWithTag = (tag?: string) => {
@@ -1057,7 +1127,16 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
   useEffect(() => {
     return subscribePhotoAspectMode((mode) => setAspectModeState(mode));
   }, []);
-  const [mobileCardCols, setMobileCardCols] = useState<1 | 2>(2);
+  const [mobileCardCols, setMobileCardCols] = useState<PhotoGridColsMode>(() =>
+    loadPhotoGridCols('member_workspace', 2)
+  );
+  useEffect(() => {
+    return subscribePhotoGridCols((cols) => setMobileCardCols(cols), 'member_workspace');
+  }, []);
+  const handleSelectMobileCardCols = (cols: PhotoGridColsMode) => {
+    setMobileCardCols(cols);
+    savePhotoGridCols(cols, 'member_workspace');
+  };
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
   // Player preview banner state
@@ -1074,9 +1153,9 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
   const [lightboxMeta, setLightboxMeta] = useState<{ title: string; subtitle?: string } | null>(null);
   const [lightboxZoomed, setLightboxZoomed] = useState(false);
 
-  // 活動花絮 (EVENT_M / EVENT_T) 手機版自動預設為單欄清晰大圖（保留使用者選擇的比例格式）
+  // 活動花絮 (EVENT_M / EVENT_T) 僅在使用者尚未自行選擇單排／雙排時預設為單欄大圖，絕不覆寫使用者上次保存的選擇
   useEffect(() => {
-    if (activeSys === 'EVENT_M' || activeSys === 'EVENT_T') {
+    if ((activeSys === 'EVENT_M' || activeSys === 'EVENT_T') && !hasSavedPhotoGridCols('member_workspace')) {
       setMobileCardCols(1);
     }
   }, [activeSys]);
@@ -2305,8 +2384,11 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
       ? upgradeHdPhotoUrl(item.photoUrl, mode === 'preview' ? 1920 : 1200)
       : resolveAiModuleCoverImage(item.baseKey);
 
+    const videoIdRaw = item.rawFields?.['光匣影片ID'];
+    const videoMediaId = typeof videoIdRaw === 'string' && videoIdRaw.trim() ? videoIdRaw.trim() : null;
+
     return (
-      <div className="salon-photo-frame w-full h-full flex items-center justify-center">
+      <div className="salon-photo-frame w-full h-full flex items-center justify-center relative">
         <img
           src={resolvedSrc}
           alt={item.title}
@@ -2324,6 +2406,20 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
               : 'salon-photo-img w-full h-full object-cover object-center relative z-10 group-hover:scale-[1.04]'
           }
         />
+        {videoMediaId && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setPlayingCardVideo({ mediaId: videoMediaId, title: item.title });
+            }}
+            title="直接播放光匣影片"
+            className="absolute top-2 right-2 z-20 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-rose-600/95 hover:bg-rose-500 text-white text-[11px] font-extrabold shadow-lg border border-white/25 cursor-pointer"
+          >
+            <Play className="w-3 h-3 fill-white" />
+            <span>播放影片</span>
+          </button>
+        )}
       </div>
     );
   };
@@ -2784,6 +2880,26 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                 } as AiMenuVisualCardItem,
               ]
             : []),
+          ...(onOpenLightBoxStudio
+            ? [
+                {
+                  id: 'ai-menu-lightbox-studio',
+                  category: '活動與商務',
+                  subTag: '光匣拍攝',
+                  title: '光匣｜專業拍照與錄影',
+                  desc: '正中裁切比例、樂齡大字語音、電影監看輔助與離線存證媒體庫',
+                  countLabel: '全新模組',
+                  actionHint: '點擊開啟',
+                  imageUrl: resolveAiModuleCoverImage('EVENT'),
+                  primaryLabel: '開啟',
+                  highlight: true,
+                  onPrimaryClick: () => {
+                    setAiQuickMenuOpen(false);
+                    onOpenLightBoxStudio();
+                  },
+                } as AiMenuVisualCardItem,
+              ]
+            : []),
           {
             id: 'ai-menu-order-store',
             category: '餐飲與訂購',
@@ -3106,6 +3222,20 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                 >
                   <Scissors className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">美髮沙龍 POS</span>
+                </button>
+              )}
+
+              {onOpenLightBoxStudio && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileSidebarOpen(false);
+                    onOpenLightBoxStudio();
+                  }}
+                  className="h-9 px-2.5 rounded-lg bg-[#15181F] hover:bg-[#1E232D] border border-[#E5A93B]/60 text-[#F3F4F6] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5 shrink-0 text-[#E5A93B]" />
+                  <span className="truncate">光匣拍照錄影</span>
                 </button>
               )}
             </div>
@@ -4464,6 +4594,28 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                         </div>
                       )}
 
+                      {/* Unified LightBox Pro Camera & Video Launcher for THIS Purchased Module */}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLightBoxModalConfig({
+                            mode: 'panel',
+                            systemId: `workspace:${panelBaseKey}`,
+                            systemLabel: `${panelTitle}主頁`,
+                            targetSysKey: activeConf?.key || (activeSys === 'EVENT_M' || activeSys === 'EVENT_T' ? activeSys : undefined),
+                            recommendedAspect:
+                              panelBaseKey === 'EVENT' || panelBaseKey === 'SALON' || panelBaseKey === 'NAIL'
+                                ? '3:4'
+                                : '4:3',
+                            autoWatermark: panelBaseKey === 'EVENT',
+                          })
+                        }
+                        className="h-8 px-3 rounded-lg bg-[#15181F] hover:bg-[#1E232D] border border-[#E5A93B]/75 text-[#F3F4F6] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                      >
+                        <Camera className="w-3.5 h-3.5 text-[#E5A93B]" />
+                        <span>光匣拍照錄影</span>
+                      </button>
+
                       {/* Senior Zero-Typing Courier Photo Receipt Button on EVENT_M / EVENT_T */}
                       {(activeSys === 'EVENT_M' || activeSys === 'EVENT_T') && (
                         <button
@@ -4505,6 +4657,28 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                       )}
                     </div>
                   </div>
+
+                  {/* Per-System LightBox Captured Photo & Video Showcase (visible when this system has LightBox media) */}
+                  {listSystemLightBoxAttachments(`workspace:${panelBaseKey}`).length > 0 && (
+                    <SystemLightBoxShowcaseStrip
+                      systemId={`workspace:${panelBaseKey}`}
+                      systemLabel={`${panelTitle}主頁`}
+                      compact
+                      onOpenLightBox={() =>
+                        setLightBoxModalConfig({
+                          mode: 'panel',
+                          systemId: `workspace:${panelBaseKey}`,
+                          systemLabel: `${panelTitle}主頁`,
+                          targetSysKey: activeConf?.key,
+                          recommendedAspect:
+                            panelBaseKey === 'EVENT' || panelBaseKey === 'SALON' || panelBaseKey === 'NAIL'
+                              ? '3:4'
+                              : '4:3',
+                          autoWatermark: panelBaseKey === 'EVENT',
+                        })
+                      }
+                    />
+                  )}
 
                   {/* 2. Category / Status Filter Tabs + Quick Search + Mobile 單圖/雙圖 */}
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
@@ -4660,7 +4834,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                         >
                           <button
                             type="button"
-                            onClick={() => setMobileCardCols(1)}
+                            onClick={() => handleSelectMobileCardCols(1)}
                             aria-pressed={mobileCardCols === 1}
                             title="單圖顯示"
                             className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
@@ -4674,7 +4848,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                           </button>
                           <button
                             type="button"
-                            onClick={() => setMobileCardCols(2)}
+                            onClick={() => handleSelectMobileCardCols(2)}
                             aria-pressed={mobileCardCols === 2}
                             title="雙圖顯示"
                             className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
@@ -5691,21 +5865,41 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
 
                   {/* Sticky Drawer Bottom Action Toolbar */}
                   <div className="sticky bottom-0 mt-auto pt-3 pb-1 bg-slate-900 border-t border-slate-800 space-y-2">
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLightBoxModalConfig({
+                            mode: 'form',
+                            systemId: `workspace:${resolveSysConf(formTargetSys)?.baseKey || 'FORM'}`,
+                            systemLabel: `${resolveSysConf(formTargetSys)?.name || '表單'}照片`,
+                            targetSysKey: formTargetSys,
+                            recommendedAspect:
+                              formTargetSys.startsWith('EVENT') || formTargetSys.startsWith('SALON')
+                                ? '3:4'
+                                : '4:3',
+                            autoWatermark: formTargetSys.startsWith('EVENT'),
+                          })
+                        }
+                        className="py-2 rounded-xl bg-[#15181F] hover:bg-[#1E232D] border border-[#E5A93B]/75 text-[#E5A93B] text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
+                      >
+                        <Camera className="w-4 h-4 shrink-0" />
+                        <span>光匣拍攝</span>
+                      </button>
                       <button
                         type="button"
                         onClick={() => cameraInputRef.current?.click()}
-                        className="py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-rose-400 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                        className="py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-rose-400 text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
                       >
-                        <Camera className="w-4 h-4" />
-                        <span>開啟相機</span>
+                        <Camera className="w-4 h-4 shrink-0" />
+                        <span>原生相機</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => fileInputRef.current?.click()}
-                        className="py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                        className="py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-semibold flex items-center justify-center gap-1 cursor-pointer"
                       >
-                        <FolderOpen className="w-4 h-4 text-sky-400" />
+                        <FolderOpen className="w-4 h-4 text-sky-400 shrink-0" />
                         <span>相簿上傳</span>
                       </button>
                     </div>
@@ -6793,6 +6987,89 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
           return { id: rec.id };
         }}
       />
+      {/* ================= 光匣｜專業拍照與錄影模組（寫入並自動返回目前系統主頁） ================= */}
+      {lightBoxModalConfig && (
+        <LightBoxCameraStudioView
+          asModal
+          photoOnly={lightBoxModalConfig.mode === 'form'}
+          returnTargetLabel={lightBoxModalConfig.systemLabel}
+          exitLabel={`返回${lightBoxModalConfig.systemLabel}`}
+          autoReturnOnAttach
+          initialContext={{
+            tenantId: 'TENANT-HQ-01',
+            scenario:
+              lightBoxModalConfig.systemId.includes('EVENT')
+                ? 'distributor_promo'
+                : 'product_catalog',
+            operatorName: member?.name || memberMid,
+            distributorId: memberMid,
+            role: 'MEMBER',
+            autoWatermark: Boolean(lightBoxModalConfig.autoWatermark),
+            recommendedAspect: lightBoxModalConfig.recommendedAspect,
+          }}
+          onAttachToErp={async (mediaItem: LightBoxMediaItem, ctx: LightBoxErpContext) => {
+            saveSystemLightBoxAttachment(
+              lightBoxModalConfig.systemId,
+              lightBoxModalConfig.systemLabel,
+              mediaItem,
+              {
+                operatorName: ctx.operatorName || member?.name || memberMid,
+                erpRecordRef: ctx.orderCode || lightBoxModalConfig.targetSysKey,
+              }
+            );
+
+            if (lightBoxModalConfig.mode === 'form') {
+              if (mediaItem.kind === 'photo') {
+                const compressed = await compressLightBoxPhotoToDataUrl(mediaItem.blob);
+                setFormPhotoUrl(compressed);
+                showToast(`已由光匣拍攝並載入表單照片預覽，請按「儲存」寫入雲端！`);
+              } else {
+                showToast(`影片已收錄至「${lightBoxModalConfig.systemLabel}」光匣實拍牆！`);
+              }
+              return;
+            }
+
+            // Panel mode: if photo & writable module, also create a native record directly on this module's main page!
+            if (mediaItem.kind === 'photo' && lightBoxModalConfig.targetSysKey) {
+              const targetKey = lightBoxModalConfig.targetSysKey;
+              try {
+                const compressed = await compressLightBoxPhotoToDataUrl(mediaItem.blob);
+                if (targetKey === 'EVENT_T' || targetKey === 'EVENT_M') {
+                  const firstEvent = erpEngine.getAllEvents()[0];
+                  erpEngine.addEventTracking({
+                    status: '光匣實拍',
+                    eventTheme: firstEvent?.eventTheme || '會員活動花絮',
+                    photoTitle: `${member?.name || memberMid} · ${mediaItem.aspectLabel}實拍`,
+                    shootLocation: ctx.orderCode || '現場光匣拍攝',
+                    contentNotes: `透過光匣專業拍攝（${mediaItem.width}×${mediaItem.height} · ${mediaItem.colorPresetLabel}）`,
+                    photoUrl: compressed,
+                  });
+                } else if (
+                  targetKey !== 'ALL' &&
+                  targetKey !== 'BOOKING' &&
+                  (!activeModulePerm || activeModulePerm.canCreate)
+                ) {
+                  const defaultVals = buildDefaultFormValues(targetKey);
+                  const titleField = Object.keys(defaultVals).find((k) =>
+                    ['姓名', '名稱', '標題', '活動主題', '照片標題', '品名', '服務項目', '客戶姓名', '寵物名'].includes(k)
+                  );
+                  if (titleField && !defaultVals[titleField]) {
+                    defaultVals[titleField] = `${mediaItem.aspectLabel} 光匣實拍`;
+                  }
+                  persistModuleRecord(targetKey, 'create', undefined, defaultVals, compressed);
+                }
+                triggerRefresh();
+              } catch {
+                // Showcase strip already saved above
+              }
+            }
+            showToast(
+              `已回傳「${lightBoxModalConfig.systemLabel}」：${mediaItem.name}`
+            );
+          }}
+          onExit={() => setLightBoxModalConfig(null)}
+        />
+      )}
     </div>
   );
 
@@ -6833,6 +7110,11 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
       >
         {workspaceCardContent}
       </main>
+      <InlineLightBoxVideoModal
+        videoMediaId={playingCardVideo?.mediaId || null}
+        title={playingCardVideo?.title}
+        onClose={() => setPlayingCardVideo(null)}
+      />
     </>
   );
 };

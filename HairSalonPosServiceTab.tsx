@@ -3,8 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  loadPhotoGridCols,
+  savePhotoGridCols,
+  subscribePhotoGridCols,
+} from '../services/photoDisplayPrefs';
+import {
+  Camera,
   Check,
   Clock,
   Columns2,
@@ -12,6 +18,7 @@ import {
   Minus,
   PauseCircle,
   Pencil,
+  Play,
   Plus,
   Scissors,
   Search,
@@ -42,6 +49,7 @@ import {
   SALON_FREE_PHOTO_GALLERY,
   resolveSalonServiceImage,
 } from '../services/hairSalonPosPhotos';
+import { InlineLightBoxVideoModal } from './lightbox/InlineLightBoxVideoModal';
 
 interface HairSalonPosServiceTabProps {
   isLightTheme: boolean;
@@ -75,6 +83,7 @@ interface HairSalonPosServiceTabProps {
   onSaveService: (item: SalonServiceItem, isNew: boolean) => void;
   onDeleteService: (id: string) => void;
   searchPlaceholder: string;
+  onOpenLightBoxForServicePhoto?: (onCaptured: (dataUrl: string) => void) => void;
 }
 
 const SEAT_PRESETS = ['1號鏡台', '2號鏡台', '3號鏡台', '4號鏡台', 'VIP包廂', '洗頭區A', '外帶髮品'];
@@ -111,14 +120,25 @@ export const HairSalonPosServiceTab: React.FC<HairSalonPosServiceTabProps> = ({
   onSaveService,
   onDeleteService,
   searchPlaceholder,
+  onOpenLightBoxForServicePhoto,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<'全部' | SalonServiceCategory>('全部');
   const [searchQuery, setSearchQuery] = useState('');
-  const [mobileGridCols, setMobileGridCols] = useState<1 | 2>(2);
+  const [mobileGridCols, setMobileGridCols] = useState<1 | 2>(() =>
+    loadPhotoGridCols('hair_salon_pos', 2)
+  );
+  useEffect(() => {
+    return subscribePhotoGridCols((cols) => setMobileGridCols(cols), 'hair_salon_pos');
+  }, []);
+  const handleSelectMobileGridCols = (cols: 1 | 2) => {
+    setMobileGridCols(cols);
+    savePhotoGridCols(cols, 'hair_salon_pos');
+  };
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
 
   // Configure modal when clicking a service card
   const [configService, setConfigService] = useState<SalonServiceItem | null>(null);
+  const [playingVideo, setPlayingVideo] = useState<{ mediaId: string; title: string } | null>(null);
   const [configLength, setConfigLength] = useState<SalonHairLengthKey>('SHORT');
   const [configStylistId, setConfigStylistId] = useState<string>(defaultStylistId);
   const [configAddons, setConfigAddons] = useState<string[]>([]);
@@ -593,7 +613,7 @@ export const HairSalonPosServiceTab: React.FC<HairSalonPosServiceTabProps> = ({
             <div className={`flex items-center rounded-xl border p-0.5 sm:hidden ${surfaceSubtle}`}>
               <button
                 type="button"
-                onClick={() => setMobileGridCols(1)}
+                onClick={() => handleSelectMobileGridCols(1)}
                 className={`rounded-lg p-1.5 ${
                   mobileGridCols === 1 ? 'bg-amber-600 text-white' : mutedText
                 }`}
@@ -603,7 +623,7 @@ export const HairSalonPosServiceTab: React.FC<HairSalonPosServiceTabProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setMobileGridCols(2)}
+                onClick={() => handleSelectMobileGridCols(2)}
                 className={`rounded-lg p-1.5 ${
                   mobileGridCols === 2 ? 'bg-amber-600 text-white' : mutedText
                 }`}
@@ -641,6 +661,21 @@ export const HairSalonPosServiceTab: React.FC<HairSalonPosServiceTabProps> = ({
                   !srv.available ? 'opacity-55' : ''
                 }`}
               >
+                {srv.lightBoxVideoId && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPlayingVideo({ mediaId: srv.lightBoxVideoId!, title: srv.name });
+                    }}
+                    title="播放髮型作品影片"
+                    className="absolute top-2.5 right-2.5 z-20 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-rose-600/95 hover:bg-rose-500 text-white text-[11px] font-extrabold shadow-lg border border-white/25 cursor-pointer"
+                  >
+                    <Play className="w-3 h-3 fill-white" />
+                    <span>播放影片</span>
+                  </button>
+                )}
+
                 {/* 4:3 Editorial Salon Photo */}
                 <button
                   type="button"
@@ -1166,16 +1201,32 @@ export const HairSalonPosServiceTab: React.FC<HairSalonPosServiceTabProps> = ({
 
               {/* Photo Selection */}
               <div className={`rounded-xl border p-3 ${surfaceSubtle}`}>
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-semibold">服務封面圖（4:3）</span>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setShowPhotoGallery((v) => !v)}
-                      className="text-xs font-semibold text-amber-500 hover:underline"
+                      className="text-xs font-semibold text-amber-500 hover:underline cursor-pointer"
                     >
                       {showPhotoGallery ? '收合內建圖庫' : '選擇內建沙龍圖庫'}
                     </button>
+                    {onOpenLightBoxForServicePhoto && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenLightBoxForServicePhoto((dataUrl) =>
+                            setEditingService((prev) =>
+                              prev ? { ...prev, imageUrl: dataUrl } : prev
+                            )
+                          )
+                        }
+                        className="flex cursor-pointer items-center gap-1 rounded-lg bg-[#E5A93B] hover:bg-[#D4972C] px-2.5 py-1 text-xs font-bold text-[#0B0C0E] transition-colors"
+                      >
+                        <Camera className="h-3.5 w-3.5" />
+                        <span>光匣拍攝</span>
+                      </button>
+                    )}
                     <label className="flex cursor-pointer items-center gap-1 rounded-lg bg-amber-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-500">
                       <Upload className="h-3.5 w-3.5" />
                       {uploadingPhoto ? '壓縮中...' : '上傳照片'}
@@ -1244,6 +1295,12 @@ export const HairSalonPosServiceTab: React.FC<HairSalonPosServiceTabProps> = ({
           </div>
         </div>
       )}
+
+      <InlineLightBoxVideoModal
+        videoMediaId={playingVideo?.mediaId || null}
+        title={playingVideo?.title}
+        onClose={() => setPlayingVideo(null)}
+      />
     </div>
   );
 };
