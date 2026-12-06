@@ -235,6 +235,7 @@ interface MemberFiveStarWorkspaceProps {
   onNavigateToBooking?: () => void;
   onOpenBreakfastSystem?: () => void;
   onOpenHairSalonSystem?: () => void;
+  onOpenLightBoxStudio?: () => void;
   onNodesChanged?: () => void;
   onNavigateToRegisterWithClient?: (client: {
     name: string;
@@ -511,6 +512,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
   onNavigateToBooking,
   onOpenBreakfastSystem,
   onOpenHairSalonSystem,
+  onOpenLightBoxStudio,
   onNodesChanged,
   onNavigateToRegisterWithClient,
   unifiedTopBar,
@@ -2784,6 +2786,26 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                 } as AiMenuVisualCardItem,
               ]
             : []),
+          ...(onOpenLightBoxStudio
+            ? [
+                {
+                  id: 'ai-menu-lightbox-studio',
+                  category: '活動與商務',
+                  subTag: '光匣拍攝',
+                  title: '光匣｜專業拍照與錄影',
+                  desc: '正中裁切比例、樂齡大字語音、電影監看輔助與離線存證媒體庫',
+                  countLabel: '全新模組',
+                  actionHint: '點擊開啟',
+                  imageUrl: resolveAiModuleCoverImage('EVENT'),
+                  primaryLabel: '開啟',
+                  highlight: true,
+                  onPrimaryClick: () => {
+                    setAiQuickMenuOpen(false);
+                    onOpenLightBoxStudio();
+                  },
+                } as AiMenuVisualCardItem,
+              ]
+            : []),
           {
             id: 'ai-menu-order-store',
             category: '餐飲與訂購',
@@ -3106,6 +3128,20 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                 >
                   <Scissors className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">美髮沙龍 POS</span>
+                </button>
+              )}
+
+              {onOpenLightBoxStudio && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileSidebarOpen(false);
+                    onOpenLightBoxStudio();
+                  }}
+                  className="h-9 px-2.5 rounded-lg bg-[#15181F] hover:bg-[#1E232D] border border-[#E5A93B]/60 text-[#F3F4F6] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5 shrink-0 text-[#E5A93B]" />
+                  <span className="truncate">光匣拍照錄影</span>
                 </button>
               )}
             </div>

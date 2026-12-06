@@ -31,6 +31,7 @@ import {
   Search,
   Plus,
   Share2,
+  Camera,
 } from 'lucide-react';
 import type { AuthSession } from '../types/erp';
 import {
@@ -123,6 +124,7 @@ export interface MemberMinimalTopBarProps {
   onOpenWorkspaceDrawer?: () => void;
   onOpenBreakfastSystem?: () => void;
   onOpenHairSalonSystem?: () => void;
+  onOpenLightBoxStudio?: () => void;
   onLogout: () => void;
   activeThemeId: BreakfastPosThemeId;
   onSelectTheme: (themeId: BreakfastPosThemeId) => void;
@@ -140,6 +142,7 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
   onOpenWorkspaceDrawer,
   onOpenBreakfastSystem,
   onOpenHairSalonSystem,
+  onOpenLightBoxStudio,
   onLogout,
   activeThemeId,
   onSelectTheme,
@@ -537,6 +540,25 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
                       <div className="text-xs font-bold truncate">美髮沙龍 POS 智慧系統</div>
                       <div className="text-[11px] text-slate-400 truncate">
                         髮長加價、設計師業績、染膏 BOM 與髮型履歷
+                      </div>
+                    </div>
+                  </button>
+                )}
+
+                {onOpenLightBoxStudio && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLeftDrawerOpen(false);
+                      onOpenLightBoxStudio();
+                    }}
+                    className="w-full text-left px-2.5 py-2 rounded-lg hover:bg-[#15181F] border border-transparent hover:border-[#E5A93B]/60 text-[#F3F4F6] flex items-start gap-2.5 transition-colors cursor-pointer"
+                  >
+                    <Camera className="w-4 h-4 mt-0.5 shrink-0 text-[#E5A93B]" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold truncate">光匣｜專業拍照與錄影</div>
+                      <div className="text-[11px] text-slate-400 truncate">
+                        暗房取景、正中裁切比例、時間戳存證與離線媒體庫
                       </div>
                     </div>
                   </button>

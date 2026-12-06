@@ -56,7 +56,8 @@ import { LineInAppBanner } from './components/LineInAppBanner';
 import { MobileSettingsDrawer } from './components/MobileSettingsDrawer';
 import { MobileDeviceShell, MobilePhonePreset } from './components/MobileDeviceShell';
 import welcomeSplashImg from './assets/images/welcome_splash_1795778610216.jpg';
-import { Search, RotateCcw, ShieldCheck, Menu } from 'lucide-react';
+import { Search, RotateCcw, ShieldCheck, Menu, Camera } from 'lucide-react';
+import type { LightBoxErpContext, LightBoxMediaItem } from './services/lightBoxMediaStore';
 
 // 方案 B 保密原則：總部機密儀表板、閉環清算器、全網樹圖與 GAS/MySQL 程式碼僅動態延遲載入，
 // 一般會員、營業店、教育中心與未登入訪客的瀏覽器永遠不會下載到總部模組程式碼。
@@ -84,6 +85,11 @@ const HqDatabaseAdminView = lazy(() =>
 const HairSalonShopSystemView = lazy(() =>
   import('./components/HairSalonShopSystemView').then((m) => ({
     default: m.HairSalonShopSystemView,
+  }))
+);
+const LightBoxCameraStudioView = lazy(() =>
+  import('./components/LightBoxCameraStudioView').then((m) => ({
+    default: m.LightBoxCameraStudioView,
   }))
 );
 
@@ -157,6 +163,11 @@ export default function App() {
     if (typeof window === 'undefined') return false;
     const p = new URLSearchParams(window.location.search).get('portal');
     return p === 'hair-salon' || p === 'salon';
+  });
+  const [showLightBoxStudio, setShowLightBoxStudio] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const p = new URLSearchParams(window.location.search).get('portal');
+    return p === 'lightbox' || p === 'camera';
   });
 
   const [authChecked, setAuthChecked] = useState<boolean>(false);
@@ -541,6 +552,75 @@ export default function App() {
     );
   }
 
+  // Standalone Reusable「光匣｜專業拍照與錄影模組」(?portal=lightbox or opened from Drawer / Toolbar / AI Menu)
+  if (showLightBoxStudio) {
+    const handleAttachToErp = (mediaItem: LightBoxMediaItem, context: LightBoxErpContext) => {
+      try {
+        const key = 'erp_lightbox_attachments_v1';
+        const existing = JSON.parse(localStorage.getItem(key) || '[]');
+        const record = {
+          attachmentId: `ATT-${Date.now()}`,
+          mediaId: mediaItem.id,
+          fileName: mediaItem.name,
+          kind: mediaItem.kind,
+          mimeType: mediaItem.mimeType,
+          sizeBytes: mediaItem.sizeBytes,
+          width: mediaItem.width,
+          height: mediaItem.height,
+          aspectId: mediaItem.aspectId,
+          watermarked: mediaItem.watermarked,
+          tenantId: context.tenantId || 'TENANT-HQ-01',
+          targetTable: context.targetTable || 'products',
+          scenario: context.scenario,
+          orderCode: context.orderCode || '',
+          operatorName: context.operatorName || session?.displayName || '系統操作員',
+          operatorRole: session?.role || 'GUEST',
+          operatorId: session?.userId || '',
+          attachedAt: new Date().toISOString(),
+        };
+        const nextList = [record, ...(Array.isArray(existing) ? existing : [])].slice(0, 200);
+        localStorage.setItem(key, JSON.stringify(nextList));
+      } catch {
+        // ignore storage quota errors
+      }
+    };
+
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-[#0B0C0E] text-[#F3F4F6] flex items-center justify-center text-sm font-semibold">
+            正在載入「光匣｜專業拍照與錄影模組」...
+          </div>
+        }
+      >
+        <LightBoxCameraStudioView
+          initialContext={{
+            tenantId: 'TENANT-HQ-01',
+            scenario:
+              session?.role === 'MEMBER'
+                ? 'distributor_promo'
+                : session?.role === 'STORE'
+                  ? 'logistics_proof'
+                  : 'product_catalog',
+            operatorName: session?.displayName || '產銷操作員',
+            distributorId: session?.role === 'MEMBER' ? session.userId : '',
+            role: session?.role || 'HQ_STAFF',
+            autoWatermark: session?.role === 'STORE',
+            recommendedAspect:
+              session?.role === 'MEMBER'
+                ? '3:4'
+                : session?.role === 'STORE'
+                  ? '4:3'
+                  : '1:1',
+          }}
+          onAttachToErp={handleAttachToErp}
+          onExit={() => setShowLightBoxStudio(false)}
+          exitLabel={session ? '返回 ERP' : '返回首頁'}
+        />
+      </Suspense>
+    );
+  }
+
   // Standalone Independent Hair Salon POS System (?portal=hair-salon or opened from AI Menu / Drawer)
   if (showHairSalonPortal) {
     const salonShopParam =
@@ -841,6 +921,7 @@ export default function App() {
         onOpenHairSalonSystem={
           lockedPortalRole ? undefined : () => setShowHairSalonPortal(true)
         }
+        onOpenLightBoxStudio={() => setShowLightBoxStudio(true)}
       />
     );
 
@@ -1072,6 +1153,7 @@ export default function App() {
     },
     onOpenBreakfastSystem: () => setShowBreakfastPortal(true),
     onOpenHairSalonSystem: () => setShowHairSalonPortal(true),
+    onOpenLightBoxStudio: () => setShowLightBoxStudio(true),
     onLogout: handleLogout,
     activeThemeId: memberBgTheme,
     onSelectTheme: handleSelectMemberBgTheme,
@@ -1101,6 +1183,7 @@ export default function App() {
           onNavigateToBooking={() => setCurrentTab('booking_system')}
           onOpenBreakfastSystem={() => setShowBreakfastPortal(true)}
           onOpenHairSalonSystem={() => setShowHairSalonPortal(true)}
+          onOpenLightBoxStudio={() => setShowLightBoxStudio(true)}
           onNavigateToRegisterWithClient={(client) => {
             setPrefillRegClient(client);
             setCurrentTab('registration');
@@ -1305,6 +1388,7 @@ export default function App() {
                 onNavigateToBooking={() => setCurrentTab('booking_system')}
                 onOpenBreakfastSystem={() => setShowBreakfastPortal(true)}
                 onOpenHairSalonSystem={() => setShowHairSalonPortal(true)}
+                onOpenLightBoxStudio={() => setShowLightBoxStudio(true)}
                 onNavigateToRegisterWithClient={(client) => {
                   setPrefillRegClient(client);
                   setCurrentTab('registration');
@@ -1460,12 +1544,21 @@ export default function App() {
             ? undefined
             : () => setShowHairSalonPortal(true)
         }
+        onOpenLightBoxStudio={() => setShowLightBoxStudio(true)}
       />
 
       {/* HQ-Only Floating Bottom Quick Toolbar & Global Lookup Modal */}
       {session.role === 'HQ_STAFF' && (
         <>
           <aside aria-label="總部工具列" className="fixed bottom-4 right-4 z-30 flex items-center gap-2">
+            <button
+              onClick={() => setShowLightBoxStudio(true)}
+              className="px-3.5 py-2 bg-[#15181F]/95 hover:bg-[#1E232D] border border-[#E5A93B]/70 text-[#F3F4F6] text-xs font-semibold rounded-lg shadow-lg flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <Camera className="w-3.5 h-3.5 text-[#E5A93B]" />
+              <span>光匣拍攝</span>
+            </button>
+
             <button
               onClick={() => setIsLookupModalOpen(true)}
               className="px-3.5 py-2 bg-slate-900/90 hover:bg-slate-800 border border-slate-700/80 text-slate-200 text-xs font-semibold rounded-lg shadow-lg flex items-center gap-2 backdrop-blur-md cursor-pointer transition-colors"
