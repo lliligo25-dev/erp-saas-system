@@ -425,6 +425,23 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
+
+  // Guard against malformed percent-encoding or raw '#' fragments in req.url (prevents bare HTTP 400 from Vite/Express)
+  app.use((req, _res, next) => {
+    if (typeof req.url === 'string') {
+      const hashIdx = req.url.indexOf('#');
+      if (hashIdx !== -1) {
+        req.url = req.url.slice(0, hashIdx) || '/';
+      }
+      try {
+        decodeURI(req.url);
+      } catch {
+        req.url = req.url.replace(/%(?![0-9A-Fa-f]{2})/g, '%25');
+      }
+    }
+    next();
+  });
+
   app.use(express.json({ limit: '10mb' }));
 
   // Basic security headers (compatible with AI Studio preview iframe)
@@ -1898,7 +1915,29 @@ async function startServer() {
     });
   }
 
-  const httpServer = http.createServer(app);
+  // Graceful error handler so malformed JSON/URI never leaves an empty HTTP 400 error page
+  app.use((err: any, req: Request, res: Response, next: NextFunction) => {
+    if (!err) {
+      next();
+      return;
+    }
+    if (err instanceof URIError) {
+      res.redirect(302, '/');
+      return;
+    }
+    if (err?.type === 'entity.parse.failed' || (err instanceof SyntaxError && 'body' in err)) {
+      res.status(400).json({ ok: false, error: '請求資料格式有誤，請重新操作' });
+      return;
+    }
+    if (req.path.startsWith('/api/')) {
+      res.status(err?.status || 500).json({ ok: false, error: err?.message || '伺服器處理失敗' });
+      return;
+    }
+    next(err);
+  });
+
+  // Increase maxHeaderSize (64KB) so browsers carrying large Google/AI Studio cookies never hit HTTP 400/431
+  const httpServer = http.createServer({ maxHeaderSize: 65536 }, app);
   attachLiveRoomWebSocketServer(httpServer);
 
   httpServer.listen(PORT, '0.0.0.0', () => {
