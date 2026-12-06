@@ -461,6 +461,7 @@ async function startServer() {
 
   // 0-Live. Public Live Broadcast & 2-Way Video Room Summary (zero PII, room existence + title only)
   app.get('/api/live/rooms/:roomId', (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
     const summary = getPublicLiveRoomSummary(String(req.params.roomId || ''));
     res.json({ ok: true, ...summary });
   });
