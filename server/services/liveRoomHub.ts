@@ -65,6 +65,7 @@ export interface PublicLiveRoomSnapshot {
   cohostRequests: LiveCohostRequest[];
   pinnedProduct: LivePinnedProduct | null;
   chat: LiveChatMessage[];
+  likeCount: number;
 }
 
 interface ConnectedPeer {
@@ -77,6 +78,8 @@ interface ConnectedPeer {
   camOff: boolean;
   chatWindowStart: number;
   chatWindowCount: number;
+  likeWindowStart: number;
+  likeWindowCount: number;
 }
 
 interface InternalLiveRoom {
@@ -92,6 +95,7 @@ interface InternalLiveRoom {
   cohostRequests: Map<string, LiveCohostRequest>;
   pinnedProduct: LivePinnedProduct | null;
   chat: LiveChatMessage[];
+  likeCount: number;
   cleanupTimer?: ReturnType<typeof setTimeout>;
 }
 
@@ -183,6 +187,7 @@ function serializeRoom(room: InternalLiveRoom): PublicLiveRoomSnapshot {
     cohostRequests: Array.from(room.cohostRequests.values()),
     pinnedProduct: room.pinnedProduct,
     chat: room.chat,
+    likeCount: room.likeCount,
   };
 }
 
@@ -423,6 +428,8 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
           camOff: false,
           chatWindowStart: Date.now(),
           chatWindowCount: 0,
+          likeWindowStart: Date.now(),
+          likeWindowCount: 0,
         };
 
         const room: InternalLiveRoom = {
@@ -437,6 +444,7 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
           peers: new Map([[peerId, hostPeer]]),
           cohostRequests: new Map(),
           pinnedProduct: null,
+          likeCount: 0,
           chat: [
             {
               id: `sys_${Date.now()}`,
@@ -510,6 +518,8 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
           camOff: false,
           chatWindowStart: Date.now(),
           chatWindowCount: 0,
+          likeWindowStart: Date.now(),
+          likeWindowCount: 0,
         };
         room.peers.set(peerId, peer);
         activeRoomId = roomId;
@@ -673,6 +683,28 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
         if (typeof msg.micMuted === 'boolean') sender.micMuted = msg.micMuted;
         if (typeof msg.camOff === 'boolean') sender.camOff = msg.camOff;
         broadcastRoom(room, { type: 'room:state', room: serializeRoom(room) });
+        return;
+      }
+
+      // 8. Real-Time Floating Heart / Like Burst (rate-limited per peer)
+      if (type === 'like:burst') {
+        const now = Date.now();
+        if (now - sender.likeWindowStart > 3_000) {
+          sender.likeWindowStart = now;
+          sender.likeWindowCount = 0;
+        }
+        if (sender.likeWindowCount >= 18) return;
+        const rawCount = Number(msg.count);
+        const count = Number.isFinite(rawCount) ? Math.max(1, Math.min(5, Math.round(rawCount))) : 1;
+        sender.likeWindowCount += count;
+        room.likeCount += count;
+        broadcastRoom(room, {
+          type: 'like:burst',
+          peerId: sender.peerId,
+          senderName: sender.displayName,
+          count,
+          totalLikes: room.likeCount,
+        });
         return;
       }
 

@@ -55,6 +55,97 @@ export interface MallBoothReservation {
   createdAt: string;
 }
 
+export interface BoothYouTubeLiveConfig {
+  videoId: string;
+  streamTitle: string;
+  channelLabel: string;
+  enabled: boolean;
+  updatedAt: string;
+}
+
+export type MallOrderSource = 'youtube_live' | 'webrtc_live' | 'showcase';
+
+export interface MallSalesOrder {
+  orderId: string;
+  boothId: string;
+  boothName: string;
+  floorId: MallFloorId;
+  source: MallOrderSource;
+  itemTitle: string;
+  unitPriceNtd: number;
+  quantity: number;
+  amountNtd: number;
+  customerName: string;
+  contactInfo: string;
+  referrerCode: string;
+  platformFeeNtd: number;
+  hostCommissionNtd: number;
+  referrerBonusNtd: number;
+  netBoothPayoutNtd: number;
+  createdAt: string;
+}
+
+export interface PublicMallSalesOrder extends Omit<MallSalesOrder, 'contactInfo'> {
+  contactMasked: string;
+}
+
+export interface MallMonetizationConfig {
+  platformFeeRatePct: number;
+  hostCommissionRatePct: number;
+  referrerBonusRatePct: number;
+  monthlyTargetNtd: number;
+  targetBonusNtd: number;
+  youtubeChannelName: string;
+  youtubeSubscribers: number;
+  youtubeWatchHours365d: number;
+  updatedAt: string;
+}
+
+export interface BoothPerformanceRow {
+  boothId: string;
+  name: string;
+  floorId: MallFloorId;
+  hostName: string;
+  youtubeActive: boolean;
+  webrtcLive: boolean;
+  orderCount: number;
+  totalSalesNtd: number;
+  hostCommissionNtd: number;
+  platformFeeNtd: number;
+  referrerBonusNtd: number;
+  targetReached: boolean;
+  milestoneBonusNtd: number;
+}
+
+export interface MallAnalyticsSummary {
+  config: MallMonetizationConfig;
+  totals: {
+    totalSalesNtd: number;
+    totalOrders: number;
+    youtubeOrders: number;
+    youtubeSalesNtd: number;
+    totalPlatformFeeNtd: number;
+    totalHostCommissionNtd: number;
+    totalReferrerBonusNtd: number;
+    totalMilestoneBonusNtd: number;
+    activeYoutubeBooths: number;
+  };
+  yppProgress: {
+    tier1SubsTarget: number;
+    tier1HoursTarget: number;
+    tier2SubsTarget: number;
+    tier2HoursTarget: number;
+    tier1SubsPct: number;
+    tier1HoursPct: number;
+    tier2SubsPct: number;
+    tier2HoursPct: number;
+    tier1Unlocked: boolean;
+    tier2Unlocked: boolean;
+  };
+  boothLeaderboard: BoothPerformanceRow[];
+  recentOrders: PublicMallSalesOrder[];
+}
+
 export interface LiveMallBoothView extends MallBoothRecord {
   isLive: boolean;
   liveParticipantCount: number;
@@ -64,11 +155,18 @@ export interface LiveMallBoothView extends MallBoothRecord {
   livePinnedProduct?: LivePinnedProduct | null;
   liveStartedAt?: string;
   reservationCount: number;
+  youtubeLive: BoothYouTubeLiveConfig | null;
+  totalOrders: number;
+  totalSalesNtd: number;
+  hostCommissionNtd: number;
 }
 
 interface PersistedMallState {
   customBooths: MallBoothRecord[];
   reservations: MallBoothReservation[];
+  boothYoutubeMap?: Record<string, BoothYouTubeLiveConfig>;
+  orders?: MallSalesOrder[];
+  monetizationConfig?: Partial<MallMonetizationConfig>;
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.erp-server-data');
@@ -257,6 +355,81 @@ const DEFAULT_FLAGSHIP_BOOTHS: MallBoothRecord[] = [
   },
 ];
 
+const ALLOWED_YOUTUBE_HOSTS = new Set([
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'youtu.be',
+  'youtube-nocookie.com',
+  'www.youtube-nocookie.com',
+]);
+
+const YOUTUBE_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
+
+/**
+ * Strictly validates and extracts an 11-character YouTube Video / Live ID from
+ * an allowlisted YouTube URL or bare ID string. Never allows arbitrary URLs or HTML.
+ */
+export function extractSafeYouTubeVideoId(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (YOUTUBE_ID_REGEX.test(trimmed)) {
+    return trimmed;
+  }
+  try {
+    const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const parsed = new URL(normalized);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    const host = parsed.hostname.toLowerCase();
+    if (!ALLOWED_YOUTUBE_HOSTS.has(host)) return null;
+
+    let candidate = '';
+    if (host === 'youtu.be') {
+      candidate = parsed.pathname.split('/').filter(Boolean)[0] || '';
+    } else if (parsed.pathname === '/watch') {
+      candidate = parsed.searchParams.get('v') || '';
+    } else {
+      const segs = parsed.pathname.split('/').filter(Boolean);
+      if (
+        segs.length >= 2 &&
+        (segs[0] === 'live' || segs[0] === 'embed' || segs[0] === 'shorts' || segs[0] === 'v')
+      ) {
+        candidate = segs[1] || '';
+      }
+    }
+    return YOUTUBE_ID_REGEX.test(candidate) ? candidate : null;
+  } catch {
+    return null;
+  }
+}
+
+function clampNumber(raw: unknown, min: number, max: number, fallback: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function maskContactInfo(raw: string): string {
+  const clean = raw.trim();
+  if (!clean) return '***';
+  if (clean.length <= 4) return `${clean.slice(0, 1)}***`;
+  if (clean.length <= 7) return `${clean.slice(0, 2)}***${clean.slice(-1)}`;
+  return `${clean.slice(0, 4)}***${clean.slice(-3)}`;
+}
+
+const DEFAULT_MONETIZATION_CONFIG: MallMonetizationConfig = {
+  platformFeeRatePct: 8,
+  hostCommissionRatePct: 12,
+  referrerBonusRatePct: 5,
+  monthlyTargetNtd: 100000,
+  targetBonusNtd: 8000,
+  youtubeChannelName: '雲端星光百貨官方直播頻道',
+  youtubeSubscribers: 0,
+  youtubeWatchHours365d: 0,
+  updatedAt: '2026-01-01T00:00:00.000Z',
+};
+
 function sanitizeText(raw: unknown, maxLen: number): string {
   if (typeof raw !== 'string') return '';
   return raw.replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, maxLen);
@@ -265,6 +438,9 @@ function sanitizeText(raw: unknown, maxLen: number): string {
 class LiveMallStore {
   private customBooths: MallBoothRecord[] = [];
   private reservations: MallBoothReservation[] = [];
+  private boothYoutubeMap: Record<string, BoothYouTubeLiveConfig> = {};
+  private orders: MallSalesOrder[] = [];
+  private monetizationConfig: MallMonetizationConfig = { ...DEFAULT_MONETIZATION_CONFIG };
 
   constructor() {
     this.loadFromDisk();
@@ -280,6 +456,42 @@ class LiveMallStore {
       if (Array.isArray(parsed.reservations)) {
         this.reservations = parsed.reservations.slice(0, 300);
       }
+      if (parsed.boothYoutubeMap && typeof parsed.boothYoutubeMap === 'object') {
+        const safeMap: Record<string, BoothYouTubeLiveConfig> = {};
+        for (const [k, v] of Object.entries(parsed.boothYoutubeMap)) {
+          if (!v || typeof v !== 'object') continue;
+          const vid = extractSafeYouTubeVideoId((v as BoothYouTubeLiveConfig).videoId);
+          if (!vid) continue;
+          safeMap[k.toUpperCase()] = {
+            videoId: vid,
+            streamTitle: sanitizeText((v as BoothYouTubeLiveConfig).streamTitle, 80),
+            channelLabel: sanitizeText((v as BoothYouTubeLiveConfig).channelLabel, 40),
+            enabled: Boolean((v as BoothYouTubeLiveConfig).enabled),
+            updatedAt:
+              typeof (v as BoothYouTubeLiveConfig).updatedAt === 'string'
+                ? (v as BoothYouTubeLiveConfig).updatedAt
+                : new Date().toISOString(),
+          };
+        }
+        this.boothYoutubeMap = safeMap;
+      }
+      if (Array.isArray(parsed.orders)) {
+        this.orders = parsed.orders.slice(0, 500);
+      }
+      if (parsed.monetizationConfig && typeof parsed.monetizationConfig === 'object') {
+        const mc = parsed.monetizationConfig;
+        this.monetizationConfig = {
+          platformFeeRatePct: clampNumber(mc.platformFeeRatePct, 0, 40, DEFAULT_MONETIZATION_CONFIG.platformFeeRatePct),
+          hostCommissionRatePct: clampNumber(mc.hostCommissionRatePct, 0, 60, DEFAULT_MONETIZATION_CONFIG.hostCommissionRatePct),
+          referrerBonusRatePct: clampNumber(mc.referrerBonusRatePct, 0, 30, DEFAULT_MONETIZATION_CONFIG.referrerBonusRatePct),
+          monthlyTargetNtd: Math.round(clampNumber(mc.monthlyTargetNtd, 1000, 50_000_000, DEFAULT_MONETIZATION_CONFIG.monthlyTargetNtd)),
+          targetBonusNtd: Math.round(clampNumber(mc.targetBonusNtd, 0, 5_000_000, DEFAULT_MONETIZATION_CONFIG.targetBonusNtd)),
+          youtubeChannelName: sanitizeText(mc.youtubeChannelName, 40) || DEFAULT_MONETIZATION_CONFIG.youtubeChannelName,
+          youtubeSubscribers: Math.round(clampNumber(mc.youtubeSubscribers, 0, 100_000_000, 0)),
+          youtubeWatchHours365d: Math.round(clampNumber(mc.youtubeWatchHours365d, 0, 100_000_000, 0)),
+          updatedAt: typeof mc.updatedAt === 'string' ? mc.updatedAt : DEFAULT_MONETIZATION_CONFIG.updatedAt,
+        };
+      }
     } catch {
       // ignore corrupted file and start cleanly with defaults
     }
@@ -293,6 +505,9 @@ class LiveMallStore {
       const payload: PersistedMallState = {
         customBooths: this.customBooths,
         reservations: this.reservations,
+        boothYoutubeMap: this.boothYoutubeMap,
+        orders: this.orders,
+        monetizationConfig: this.monetizationConfig,
       };
       fs.writeFileSync(DATA_FILE, JSON.stringify(payload, null, 2), 'utf8');
     } catch {
@@ -307,26 +522,45 @@ class LiveMallStore {
   public listBoothsWithLiveStatus(): {
     booths: LiveMallBoothView[];
     liveCount: number;
+    youtubeLiveCount: number;
     totalViewers: number;
   } {
     const activeRooms = listActiveLiveRooms();
     const roomMap = new Map(activeRooms.map((r) => [r.roomId.toUpperCase(), r]));
     const resCountMap = new Map<string, number>();
     for (const r of this.reservations) {
-      resCountMap.set(r.boothId, (resCountMap.get(r.boothId) || 0) + 1);
+      resCountMap.set(r.boothId.toUpperCase(), (resCountMap.get(r.boothId.toUpperCase()) || 0) + 1);
+    }
+
+    const salesByBooth = new Map<string, { orders: number; salesNtd: number; hostCommNtd: number }>();
+    for (const o of this.orders) {
+      const key = o.boothId.toUpperCase();
+      const prev = salesByBooth.get(key) || { orders: 0, salesNtd: 0, hostCommNtd: 0 };
+      prev.orders += 1;
+      prev.salesNtd += o.amountNtd;
+      prev.hostCommNtd += o.hostCommissionNtd;
+      salesByBooth.set(key, prev);
     }
 
     let liveCount = 0;
+    let youtubeLiveCount = 0;
     let totalViewers = 0;
 
     const booths: LiveMallBoothView[] = this.getAllBoothRecords().map((b) => {
+      const key = b.boothId.toUpperCase();
       const liveRoom = roomMap.get(b.roomId.toUpperCase());
       const isLive = Boolean(liveRoom);
       const liveParticipantCount = liveRoom ? liveRoom.participantCount : 0;
+      const ytCfg = this.boothYoutubeMap[key] || null;
+      const isYoutubeActive = Boolean(ytCfg && ytCfg.enabled && ytCfg.videoId);
       if (isLive) {
         liveCount += 1;
         totalViewers += liveParticipantCount;
       }
+      if (isYoutubeActive) {
+        youtubeLiveCount += 1;
+      }
+      const stats = salesByBooth.get(key) || { orders: 0, salesNtd: 0, hostCommNtd: 0 };
       return {
         ...b,
         isLive,
@@ -336,14 +570,22 @@ class LiveMallStore {
         liveHostName: liveRoom?.hostName,
         livePinnedProduct: liveRoom?.pinnedProduct ?? null,
         liveStartedAt: liveRoom?.createdAt,
-        reservationCount: resCountMap.get(b.boothId) || 0,
+        reservationCount: resCountMap.get(key) || 0,
+        youtubeLive: ytCfg,
+        totalOrders: stats.orders,
+        totalSalesNtd: stats.salesNtd,
+        hostCommissionNtd: stats.hostCommNtd,
       };
     });
 
-    // Sort LIVE counters first within natural order so shoppers immediately spot active counters
-    booths.sort((a, b) => Number(b.isLive) - Number(a.isLive));
+    // Sort active WebRTC LIVE counters first, then active YouTube Live counters
+    booths.sort((a, b) => {
+      const aScore = (a.isLive ? 2 : 0) + (a.youtubeLive?.enabled ? 1 : 0);
+      const bScore = (b.isLive ? 2 : 0) + (b.youtubeLive?.enabled ? 1 : 0);
+      return bScore - aScore;
+    });
 
-    return { booths, liveCount, totalViewers };
+    return { booths, liveCount, youtubeLiveCount, totalViewers };
   }
 
   public getBoothById(rawBoothId: string): LiveMallBoothView | null {
@@ -477,6 +719,324 @@ class LiveMallStore {
   public listReservationsForBooth(rawBoothId: string): MallBoothReservation[] {
     const clean = sanitizeText(rawBoothId, 24).toUpperCase();
     return this.reservations.filter((r) => r.boothId.toUpperCase() === clean).slice(0, 30);
+  }
+
+  public updateBoothYouTube(
+    rawBoothId: string,
+    input: {
+      youtubeUrlOrId?: unknown;
+      streamTitle?: unknown;
+      channelLabel?: unknown;
+      enabled?: unknown;
+      clear?: unknown;
+    }
+  ): { ok: true; youtubeLive: BoothYouTubeLiveConfig | null } | { ok: false; error: string } {
+    const booth = this.getBoothById(rawBoothId);
+    if (!booth) {
+      return { ok: false, error: '找不到指定的專櫃編號' };
+    }
+    const key = booth.boothId.toUpperCase();
+    if (input.clear === true || String(input.youtubeUrlOrId ?? '').trim() === '') {
+      delete this.boothYoutubeMap[key];
+      this.persistToDisk();
+      return { ok: true, youtubeLive: null };
+    }
+
+    const videoId = extractSafeYouTubeVideoId(input.youtubeUrlOrId);
+    if (!videoId) {
+      return {
+        ok: false,
+        error: '請貼上有效的 YouTube 直播網址（支援 youtube.com/watch?v=...、youtube.com/live/...、youtu.be/... 或 11 碼影片代碼）',
+      };
+    }
+
+    const streamTitle =
+      sanitizeText(input.streamTitle, 80) || `${booth.name} YouTube 公開同步直播`;
+    const channelLabel =
+      sanitizeText(input.channelLabel, 40) || this.monetizationConfig.youtubeChannelName;
+    const enabled = input.enabled !== false;
+
+    const cfg: BoothYouTubeLiveConfig = {
+      videoId,
+      streamTitle,
+      channelLabel,
+      enabled,
+      updatedAt: new Date().toISOString(),
+    };
+    this.boothYoutubeMap[key] = cfg;
+    this.persistToDisk();
+    return { ok: true, youtubeLive: cfg };
+  }
+
+  public recordSalesOrder(
+    rawBoothId: string,
+    input: {
+      source?: unknown;
+      itemTitle?: unknown;
+      unitPriceNtd?: unknown;
+      quantity?: unknown;
+      customerName: unknown;
+      contactInfo: unknown;
+      referrerCode?: unknown;
+    }
+  ): { ok: true; order: PublicMallSalesOrder } | { ok: false; error: string } {
+    const booth = this.getBoothById(rawBoothId);
+    if (!booth) {
+      return { ok: false, error: '找不到指定的專櫃編號' };
+    }
+    const customerName = sanitizeText(input.customerName, 30);
+    if (!customerName) {
+      return { ok: false, error: '請填寫訂購人姓名或稱呼' };
+    }
+    const contactInfo = sanitizeText(input.contactInfo, 40);
+    if (!contactInfo) {
+      return { ok: false, error: '請填寫聯絡電話或 LINE ID 以便專櫃核單出貨' };
+    }
+
+    const rawSource = sanitizeText(input.source, 20);
+    const source: MallOrderSource =
+      rawSource === 'youtube_live' || rawSource === 'webrtc_live' || rawSource === 'showcase'
+        ? rawSource
+        : booth.youtubeLive?.enabled
+        ? 'youtube_live'
+        : booth.isLive
+        ? 'webrtc_live'
+        : 'showcase';
+
+    const itemTitle = sanitizeText(input.itemTitle, 60) || booth.signatureItem.title;
+    const unitPriceNtd = Math.round(
+      clampNumber(input.unitPriceNtd, 1, 1_000_000, booth.signatureItem.priceNtd)
+    );
+    const quantity = Math.round(clampNumber(input.quantity, 1, 999, 1));
+    const amountNtd = unitPriceNtd * quantity;
+    const referrerCode = sanitizeText(input.referrerCode, 24).toUpperCase();
+
+    const cfg = this.monetizationConfig;
+    const platformFeeNtd = Math.round((amountNtd * cfg.platformFeeRatePct) / 100);
+    const hostCommissionNtd = Math.round((amountNtd * cfg.hostCommissionRatePct) / 100);
+    const referrerBonusNtd = referrerCode
+      ? Math.round((amountNtd * cfg.referrerBonusRatePct) / 100)
+      : 0;
+    const netBoothPayoutNtd = Math.max(
+      0,
+      amountNtd - platformFeeNtd - hostCommissionNtd - referrerBonusNtd
+    );
+
+    const order: MallSalesOrder = {
+      orderId: `ORD-${Date.now().toString(36).toUpperCase()}`,
+      boothId: booth.boothId,
+      boothName: booth.name,
+      floorId: booth.floorId,
+      source,
+      itemTitle,
+      unitPriceNtd,
+      quantity,
+      amountNtd,
+      customerName,
+      contactInfo,
+      referrerCode,
+      platformFeeNtd,
+      hostCommissionNtd,
+      referrerBonusNtd,
+      netBoothPayoutNtd,
+      createdAt: new Date().toISOString(),
+    };
+
+    this.orders.unshift(order);
+    if (this.orders.length > 500) {
+      this.orders = this.orders.slice(0, 500);
+    }
+    this.persistToDisk();
+
+    const { contactInfo: _rawContact, ...rest } = order;
+    return {
+      ok: true,
+      order: {
+        ...rest,
+        contactMasked: maskContactInfo(contactInfo),
+      },
+    };
+  }
+
+  public updateMonetizationConfig(input: {
+    platformFeeRatePct?: unknown;
+    hostCommissionRatePct?: unknown;
+    referrerBonusRatePct?: unknown;
+    monthlyTargetNtd?: unknown;
+    targetBonusNtd?: unknown;
+    youtubeChannelName?: unknown;
+    youtubeSubscribers?: unknown;
+    youtubeWatchHours365d?: unknown;
+  }): MallMonetizationConfig {
+    const cur = this.monetizationConfig;
+    const nextPlatform = clampNumber(input.platformFeeRatePct, 0, 40, cur.platformFeeRatePct);
+    const nextHost = clampNumber(input.hostCommissionRatePct, 0, 60, cur.hostCommissionRatePct);
+    const nextRef = clampNumber(input.referrerBonusRatePct, 0, 30, cur.referrerBonusRatePct);
+
+    this.monetizationConfig = {
+      platformFeeRatePct: Number(nextPlatform.toFixed(1)),
+      hostCommissionRatePct: Number(nextHost.toFixed(1)),
+      referrerBonusRatePct: Number(nextRef.toFixed(1)),
+      monthlyTargetNtd: Math.round(
+        clampNumber(input.monthlyTargetNtd, 1000, 50_000_000, cur.monthlyTargetNtd)
+      ),
+      targetBonusNtd: Math.round(
+        clampNumber(input.targetBonusNtd, 0, 5_000_000, cur.targetBonusNtd)
+      ),
+      youtubeChannelName:
+        sanitizeText(input.youtubeChannelName, 40) || cur.youtubeChannelName,
+      youtubeSubscribers: Math.round(
+        clampNumber(input.youtubeSubscribers, 0, 100_000_000, cur.youtubeSubscribers)
+      ),
+      youtubeWatchHours365d: Math.round(
+        clampNumber(input.youtubeWatchHours365d, 0, 100_000_000, cur.youtubeWatchHours365d)
+      ),
+      updatedAt: new Date().toISOString(),
+    };
+    this.persistToDisk();
+    return { ...this.monetizationConfig };
+  }
+
+  public getAnalyticsSummary(): MallAnalyticsSummary {
+    const { booths } = this.listBoothsWithLiveStatus();
+    const cfg = this.monetizationConfig;
+
+    const perBoothMap = new Map<
+      string,
+      {
+        orderCount: number;
+        totalSalesNtd: number;
+        hostCommissionNtd: number;
+        platformFeeNtd: number;
+        referrerBonusNtd: number;
+      }
+    >();
+
+    let totalSalesNtd = 0;
+    let youtubeOrders = 0;
+    let youtubeSalesNtd = 0;
+    let totalPlatformFeeNtd = 0;
+    let totalHostCommissionNtd = 0;
+    let totalReferrerBonusNtd = 0;
+
+    for (const o of this.orders) {
+      totalSalesNtd += o.amountNtd;
+      totalPlatformFeeNtd += o.platformFeeNtd;
+      totalHostCommissionNtd += o.hostCommissionNtd;
+      totalReferrerBonusNtd += o.referrerBonusNtd;
+      if (o.source === 'youtube_live') {
+        youtubeOrders += 1;
+        youtubeSalesNtd += o.amountNtd;
+      }
+      const key = o.boothId.toUpperCase();
+      const row = perBoothMap.get(key) || {
+        orderCount: 0,
+        totalSalesNtd: 0,
+        hostCommissionNtd: 0,
+        platformFeeNtd: 0,
+        referrerBonusNtd: 0,
+      };
+      row.orderCount += 1;
+      row.totalSalesNtd += o.amountNtd;
+      row.hostCommissionNtd += o.hostCommissionNtd;
+      row.platformFeeNtd += o.platformFeeNtd;
+      row.referrerBonusNtd += o.referrerBonusNtd;
+      perBoothMap.set(key, row);
+    }
+
+    let totalMilestoneBonusNtd = 0;
+    let activeYoutubeBooths = 0;
+
+    const boothLeaderboard: BoothPerformanceRow[] = booths.map((b) => {
+      const key = b.boothId.toUpperCase();
+      const stats = perBoothMap.get(key) || {
+        orderCount: 0,
+        totalSalesNtd: 0,
+        hostCommissionNtd: 0,
+        platformFeeNtd: 0,
+        referrerBonusNtd: 0,
+      };
+      const youtubeActive = Boolean(b.youtubeLive?.enabled && b.youtubeLive.videoId);
+      if (youtubeActive) activeYoutubeBooths += 1;
+      const targetReached =
+        cfg.monthlyTargetNtd > 0 && stats.totalSalesNtd >= cfg.monthlyTargetNtd;
+      const milestoneBonusNtd = targetReached ? cfg.targetBonusNtd : 0;
+      totalMilestoneBonusNtd += milestoneBonusNtd;
+
+      return {
+        boothId: b.boothId,
+        name: b.name,
+        floorId: b.floorId,
+        hostName: b.hostName,
+        youtubeActive,
+        webrtcLive: b.isLive,
+        orderCount: stats.orderCount,
+        totalSalesNtd: stats.totalSalesNtd,
+        hostCommissionNtd: stats.hostCommissionNtd,
+        platformFeeNtd: stats.platformFeeNtd,
+        referrerBonusNtd: stats.referrerBonusNtd,
+        targetReached,
+        milestoneBonusNtd,
+      };
+    });
+
+    boothLeaderboard.sort(
+      (a, b) =>
+        b.totalSalesNtd - a.totalSalesNtd ||
+        Number(b.youtubeActive) - Number(a.youtubeActive) ||
+        a.boothId.localeCompare(b.boothId)
+    );
+
+    const tier1SubsTarget = 500;
+    const tier1HoursTarget = 3000;
+    const tier2SubsTarget = 1000;
+    const tier2HoursTarget = 4000;
+
+    const tier1SubsPct = Math.min(100, Math.round((cfg.youtubeSubscribers / tier1SubsTarget) * 100));
+    const tier1HoursPct = Math.min(100, Math.round((cfg.youtubeWatchHours365d / tier1HoursTarget) * 100));
+    const tier2SubsPct = Math.min(100, Math.round((cfg.youtubeSubscribers / tier2SubsTarget) * 100));
+    const tier2HoursPct = Math.min(100, Math.round((cfg.youtubeWatchHours365d / tier2HoursTarget) * 100));
+
+    const recentOrders: PublicMallSalesOrder[] = this.orders.slice(0, 30).map((o) => {
+      const { contactInfo: _raw, ...rest } = o;
+      return {
+        ...rest,
+        contactMasked: maskContactInfo(o.contactInfo),
+      };
+    });
+
+    return {
+      config: { ...cfg },
+      totals: {
+        totalSalesNtd,
+        totalOrders: this.orders.length,
+        youtubeOrders,
+        youtubeSalesNtd,
+        totalPlatformFeeNtd,
+        totalHostCommissionNtd,
+        totalReferrerBonusNtd,
+        totalMilestoneBonusNtd,
+        activeYoutubeBooths,
+      },
+      yppProgress: {
+        tier1SubsTarget,
+        tier1HoursTarget,
+        tier2SubsTarget,
+        tier2HoursTarget,
+        tier1SubsPct,
+        tier1HoursPct,
+        tier2SubsPct,
+        tier2HoursPct,
+        tier1Unlocked:
+          cfg.youtubeSubscribers >= tier1SubsTarget &&
+          cfg.youtubeWatchHours365d >= tier1HoursTarget,
+        tier2Unlocked:
+          cfg.youtubeSubscribers >= tier2SubsTarget &&
+          cfg.youtubeWatchHours365d >= tier2HoursTarget,
+      },
+      boothLeaderboard,
+      recentOrders,
+    };
   }
 }
 

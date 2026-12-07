@@ -18,7 +18,10 @@ import {
   Radio,
   RefreshCw,
   Search,
+  ShoppingBag,
   Store,
+  TrendingUp,
+  Tv,
   Video,
   X,
 } from 'lucide-react';
@@ -37,9 +40,18 @@ import {
 } from './lightbox/LightBoxLiveRoomView';
 import { InlineLightBoxVideoModal } from './lightbox/InlineLightBoxVideoModal';
 import {
+  MallYouTubeTheaterModal,
+  type OrderReceiptInfo,
+} from './mall/MallYouTubeTheaterModal';
+import {
+  MallPerformanceDashboardView,
+  type MallAnalyticsSummaryClient,
+} from './mall/MallPerformanceDashboardView';
+import {
   listLightBoxMedia,
   type LightBoxMediaItem,
 } from '../services/lightBoxMediaStore';
+import { buildAuthHeaders } from '../services/confidentialApiClient';
 import { OFFICIAL_SHARED_APP_URL } from '../services/rolePortalUrlService';
 
 export type MallFloorId = '1F' | '2F' | '3F' | '4F' | 'VIP';
@@ -87,6 +99,16 @@ export interface LiveMallBoothItem {
     orderCount: number;
   } | null;
   reservationCount: number;
+  youtubeLive?: {
+    videoId: string;
+    streamTitle: string;
+    channelLabel: string;
+    enabled: boolean;
+    updatedAt: string;
+  } | null;
+  totalOrders?: number;
+  totalSalesNtd?: number;
+  hostCommissionNtd?: number;
 }
 
 export interface LiveDepartmentMallViewProps {
@@ -176,20 +198,45 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
 }) => {
   const [booths, setBooths] = useState<LiveMallBoothItem[]>([]);
   const [liveCount, setLiveCount] = useState(0);
+  const [youtubeLiveCount, setYoutubeLiveCount] = useState(0);
   const [totalViewers, setTotalViewers] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Workspace Mode: Brand Directory vs Live Sales & Commission Analytics
+  const [mallViewMode, setMallViewMode] = useState<'directory' | 'analytics'>('directory');
+  const [analytics, setAnalytics] = useState<MallAnalyticsSummaryClient | null>(null);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
 
   // Navigation & Filters
   const [selectedFloor, setSelectedFloor] = useState<'ALL' | MallFloorId>('ALL');
   const [liveOnly, setLiveOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Selected Booth Detail Modal (24H Showcase + QR + Reservation)
+  // Selected Booth Detail Modal (24H Showcase + QR + YouTube Binding + Quick Order + Reservation)
   const [activeBooth, setActiveBooth] = useState<LiveMallBoothItem | null>(null);
+  const [activeYoutubeBooth, setActiveYoutubeBooth] = useState<LiveMallBoothItem | null>(null);
   const [boothQrDataUrl, setBoothQrDataUrl] = useState('');
   const [usePublicQrOrigin, setUsePublicQrOrigin] = useState(() => isPrivatePreviewOrigin());
   const [copiedDoorUrl, setCopiedDoorUrl] = useState(false);
+
+  // Per-Booth YouTube Live Binding Form (inside Booth Detail Modal)
+  const [ytUrlInput, setYtUrlInput] = useState('');
+  const [ytTitleInput, setYtTitleInput] = useState('');
+  const [ytEnabledInput, setYtEnabledInput] = useState(true);
+  const [ytSaving, setYtSaving] = useState(false);
+  const [ytMessage, setYtMessage] = useState<string | null>(null);
+  const [ytError, setYtError] = useState<string | null>(null);
+
+  // Per-Booth Direct Showcase Order Form (inside Booth Detail Modal)
+  const [quickOrderOpen, setQuickOrderOpen] = useState(false);
+  const [quickOrderQty, setQuickOrderQty] = useState(1);
+  const [quickOrderName, setQuickOrderName] = useState(defaultDisplayName);
+  const [quickOrderContact, setQuickOrderContact] = useState('');
+  const [quickOrderRef, setQuickOrderRef] = useState(defaultOwnerCode);
+  const [quickOrderSubmitting, setQuickOrderSubmitting] = useState(false);
+  const [quickOrderReceipt, setQuickOrderReceipt] = useState<OrderReceiptInfo | null>(null);
+  const [quickOrderError, setQuickOrderError] = useState<string | null>(null);
 
   // Off-Air 1-on-1 Video Consultation Reservation Form
   const [resName, setResName] = useState(defaultDisplayName);
@@ -229,6 +276,21 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
 
   const isDevPreview = useMemo(() => isPrivatePreviewOrigin(), []);
 
+  const fetchMallAnalytics = useCallback(async (silent = false) => {
+    if (!silent) setAnalyticsLoading(true);
+    try {
+      const res = await fetch(`/api/mall/analytics?t=${Date.now()}`, { cache: 'no-store' });
+      const data = await res.json();
+      if (res.ok && data?.ok && data.analytics) {
+        setAnalytics(data.analytics as MallAnalyticsSummaryClient);
+      }
+    } catch {
+      // ignore transient analytics fetch errors
+    } finally {
+      if (!silent) setAnalyticsLoading(false);
+    }
+  }, []);
+
   const fetchMallBooths = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
@@ -240,11 +302,16 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
       const list = (data.booths || []) as LiveMallBoothItem[];
       setBooths(list);
       setLiveCount(Number(data.liveCount || 0));
+      setYoutubeLiveCount(Number(data.youtubeLiveCount || 0));
       setTotalViewers(Number(data.totalViewers || 0));
       setLoadError(null);
 
-      // Sync activeBooth if currently open
+      // Sync activeBooth & activeYoutubeBooth if currently open
       setActiveBooth((prev) => {
+        if (!prev) return null;
+        return list.find((b) => b.boothId === prev.boothId) || prev;
+      });
+      setActiveYoutubeBooth((prev) => {
         if (!prev) return null;
         return list.find((b) => b.boothId === prev.boothId) || prev;
       });
@@ -262,6 +329,7 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
   // Initial load + real-time 8s status sync
   useEffect(() => {
     let mounted = true;
+    void fetchMallAnalytics(true);
     void fetchMallBooths(false).then((list) => {
       if (!mounted || !initialBoothId) return;
       const target = list.find((b) => b.boothId.toUpperCase() === initialBoothId.trim().toUpperCase());
@@ -279,7 +347,7 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
       mounted = false;
       window.clearInterval(timer);
     };
-  }, [activeLiveSession, fetchMallBooths, initialBoothId]);
+  }, [activeLiveSession, fetchMallAnalytics, fetchMallBooths, initialBoothId]);
 
   // Load real LightBox recorded videos for 24H showcase playback
   useEffect(() => {
@@ -325,7 +393,7 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
     const q = searchQuery.trim().toLowerCase();
     return booths.filter((b) => {
       if (selectedFloor !== 'ALL' && b.floorId !== selectedFloor) return false;
-      if (liveOnly && !b.isLive) return false;
+      if (liveOnly && !b.isLive && !b.youtubeLive?.enabled) return false;
       if (q) {
         const hay = `${b.boothId} ${b.name} ${b.tagline} ${b.hostName} ${b.signatureItem.title} ${b.ownerCode}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -345,6 +413,137 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
     setResError(null);
     setResTopic(`想看「${booth.signatureItem.title}」實拍細節`);
     setCopiedDoorUrl(false);
+    setYtUrlInput(
+      booth.youtubeLive?.videoId
+        ? `https://www.youtube.com/watch?v=${booth.youtubeLive.videoId}`
+        : ''
+    );
+    setYtTitleInput(booth.youtubeLive?.streamTitle || `${booth.name} YouTube 公開同步直播`);
+    setYtEnabledInput(booth.youtubeLive ? booth.youtubeLive.enabled : true);
+    setYtMessage(null);
+    setYtError(null);
+    setQuickOrderOpen(false);
+    setQuickOrderQty(1);
+    setQuickOrderReceipt(null);
+    setQuickOrderError(null);
+  };
+
+  const handleSaveBoothYouTube = async (e: React.FormEvent, clear = false) => {
+    e.preventDefault();
+    if (!activeBooth || ytSaving) return;
+    setYtSaving(true);
+    setYtMessage(null);
+    setYtError(null);
+    try {
+      const res = await fetch(
+        `/api/mall/booths/${encodeURIComponent(activeBooth.boothId)}/youtube`,
+        {
+          method: 'PATCH',
+          credentials: 'include',
+          headers: buildAuthHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify(
+            clear
+              ? { clear: true }
+              : {
+                  youtubeUrlOrId: ytUrlInput.trim(),
+                  streamTitle: ytTitleInput.trim(),
+                  enabled: ytEnabledInput,
+                }
+          ),
+        }
+      );
+      const data = await res.json();
+      if (res.status === 401) {
+        setYtError('綁定 YouTube 直播需先登入總部管理員或店長帳號。');
+        return;
+      }
+      if (!res.ok || !data?.ok) {
+        setYtError(data?.error || '儲存 YouTube 直播失敗');
+        return;
+      }
+      if (Array.isArray(data.booths)) {
+        const list = data.booths as LiveMallBoothItem[];
+        setBooths(list);
+        setLiveCount(Number(data.liveCount || 0));
+        setYoutubeLiveCount(Number(data.youtubeLiveCount || 0));
+        setTotalViewers(Number(data.totalViewers || 0));
+        const refreshed = list.find((b) => b.boothId === activeBooth.boothId);
+        if (refreshed) setActiveBooth(refreshed);
+      }
+      if (data.analytics) {
+        setAnalytics(data.analytics as MallAnalyticsSummaryClient);
+      }
+      if (clear) {
+        setYtUrlInput('');
+        setYtMessage('已解除本專櫃的 YouTube 直播綁定');
+      } else {
+        setYtMessage('已成功綁定 YouTube 直播，全館專櫃卡已同步更新！');
+      }
+    } catch {
+      setYtError('網路連線異常，請稍後再試');
+    } finally {
+      setYtSaving(false);
+    }
+  };
+
+  const handleSubmitQuickOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeBooth || quickOrderSubmitting) return;
+    setQuickOrderSubmitting(true);
+    setQuickOrderError(null);
+    try {
+      const res = await fetch(
+        `/api/mall/booths/${encodeURIComponent(activeBooth.boothId)}/orders`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            source: activeBooth.isLive
+              ? 'webrtc_live'
+              : activeBooth.youtubeLive?.enabled
+              ? 'youtube_live'
+              : 'showcase',
+            itemTitle: activeBooth.signatureItem.title,
+            unitPriceNtd: activeBooth.signatureItem.priceNtd,
+            quantity: quickOrderQty,
+            customerName: quickOrderName.trim(),
+            contactInfo: quickOrderContact.trim(),
+            referrerCode: quickOrderRef.trim().toUpperCase(),
+          }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok || !data?.ok) {
+        setQuickOrderError(data?.error || '送出訂單失敗');
+        return;
+      }
+      setQuickOrderReceipt({
+        orderId: data.order.orderId,
+        boothName: data.order.boothName,
+        itemTitle: data.order.itemTitle,
+        quantity: data.order.quantity,
+        amountNtd: data.order.amountNtd,
+        hostCommissionNtd: data.order.hostCommissionNtd,
+        referrerBonusNtd: data.order.referrerBonusNtd,
+        platformFeeNtd: data.order.platformFeeNtd,
+      });
+      setQuickOrderContact('');
+      if (Array.isArray(data.booths)) {
+        const list = data.booths as LiveMallBoothItem[];
+        setBooths(list);
+        setLiveCount(Number(data.liveCount || 0));
+        setYoutubeLiveCount(Number(data.youtubeLiveCount || 0));
+        const refreshed = list.find((b) => b.boothId === activeBooth.boothId);
+        if (refreshed) setActiveBooth(refreshed);
+      }
+      if (data.analytics) {
+        setAnalytics(data.analytics as MallAnalyticsSummaryClient);
+      }
+    } catch {
+      setQuickOrderError('網路連線異常，請稍後再試');
+    } finally {
+      setQuickOrderSubmitting(false);
+    }
   };
 
   const handleCopyDoorUrl = async () => {
@@ -566,25 +765,31 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
                     </span>
                     <span aria-hidden="true">·</span>
                     <span className="font-mono tabular-nums text-[#F4F1EA]">
-                      {liveCount > 0
-                        ? `此刻 ${liveCount} 櫃 LIVE 營業中（${totalViewers} 人在館）`
-                        : '24H 櫥窗開放 · 隨時預約 1 對 1 視訊看貨'}
+                      {liveCount > 0 || youtubeLiveCount > 0
+                        ? `此刻 ${liveCount + youtubeLiveCount} 櫃直播中${
+                            youtubeLiveCount > 0 ? `（含 ${youtubeLiveCount} 櫃 YouTube 公開直播）` : ''
+                          }`
+                        : '24H 櫥窗開放 · 支援 YouTube 公開直播＆1 對 1 視訊看貨'}
                     </span>
                   </div>
                   <h1 className="font-serif text-2xl sm:text-4xl lg:text-[42px] font-bold text-white leading-tight [text-wrap:balance]">
                     把百貨公司專櫃搬到雲端，隨時面對面實拍挑好物
                   </h1>
                   <p className="text-sm sm:text-base text-[#D6D1C7] leading-relaxed max-w-xl">
-                    亮起紅燈的專櫃正由專人現場直播，點進去即可觀看並按鍵連麥對話；休息中的專櫃 24 小時展示光匣實拍影片並接受 1 對 1 視訊預約。
+                    支援 YouTube 千人公開直播引流＋內建 1080p 低延遲 1 對 1 視訊看貨；每筆專櫃成交即時寫入業績、櫃長分潤與獎金帳本。
                   </p>
                   <div className="pt-2 flex flex-wrap items-center gap-3">
                     <button
                       type="button"
                       onClick={() => {
                         const liveBooth = booths.find((b) => b.isLive);
+                        const ytBooth = booths.find((b) => b.youtubeLive?.enabled);
                         if (liveBooth) {
                           setActiveLiveSession({ mode: 'viewer', booth: liveBooth });
+                        } else if (ytBooth) {
+                          setActiveYoutubeBooth(ytBooth);
                         } else {
+                          setMallViewMode('directory');
                           const el = document.getElementById('mall-counter-directory');
                           el?.scrollIntoView({ behavior: 'smooth' });
                         }
@@ -593,20 +798,23 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
                     >
                       <Radio className="w-4 h-4" />
                       <span>
-                        {liveCount > 0 ? '立即進入營業中直播專櫃' : '開始逛各樓層專櫃'}
+                        {liveCount > 0 || youtubeLiveCount > 0
+                          ? '立即進入直播專櫃'
+                          : '開始逛各樓層專櫃'}
                       </span>
                     </button>
                     <button
                       type="button"
                       onClick={() => {
-                        if (booths[0]) {
-                          setActiveLiveSession({ mode: 'host', booth: booths[0] });
-                        }
+                        setMallViewMode('analytics');
+                        void fetchMallAnalytics(false);
+                        const el = document.getElementById('mall-counter-directory');
+                        el?.scrollIntoView({ behavior: 'smooth' });
                       }}
                       className="px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 text-[#F4F1EA] text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer inline-flex items-center gap-2"
                     >
-                      <Video className="w-4 h-4 text-[#D4A553]" />
-                      <span>櫃長試播體驗</span>
+                      <TrendingUp className="w-4 h-4 text-[#D4A553]" />
+                      <span>直播業績與獎金看板</span>
                     </button>
                   </div>
                 </div>
@@ -615,267 +823,393 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
           </div>
         </section>
 
-        {/* Section 2: Floor Filter Bar + Search + Counter Showcase Grid */}
+        {/* Section 2: Workspace Mode Switcher + Floor Directory OR Live Sales & Bonus Dashboard */}
         <section
           id="mall-counter-directory"
           className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-8"
         >
-          {/* Directory Heading & Controls */}
-          <div className="space-y-5">
-            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-              <div>
-                <h2 className="font-serif text-xl sm:text-2xl font-bold text-[#F4F1EA]">
-                  {currentFloorMeta.fullTitle}
-                </h2>
-                <p className="text-xs sm:text-sm text-[#A59F93] mt-1">
-                  {currentFloorMeta.subtitle}
-                </p>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2.5">
-                <div className="relative flex-1 sm:flex-initial sm:w-64">
-                  <Search className="w-4 h-4 text-[#8E887C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="搜尋專櫃名稱、櫃號或商品..."
-                    className="w-full h-10 pl-9 pr-3 rounded-lg bg-[#16181D] border border-white/10 focus:border-[#D4A553] focus:outline-none text-xs sm:text-sm text-[#F4F1EA] placeholder:text-[#7E786E]"
-                  />
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void fetchMallBooths(false)}
-                  title="重新偵測各專櫃開播狀態"
-                  className="h-10 px-3 rounded-lg bg-[#16181D] hover:bg-[#1E2128] border border-white/10 text-xs text-[#D6D1C7] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-                  <span>同步亮燈狀態</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Floor Segmented Bar (mobile + desktop unified) & Live-Only Switch */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/10">
-              <div className="flex items-center gap-1 p-1 bg-[#16181D] border border-white/10 rounded-lg overflow-x-auto max-w-full">
-                {FLOOR_DIRECTORY.map((fl) => {
-                  const active = selectedFloor === fl.id;
-                  const floorLiveCount =
-                    fl.id === 'ALL'
-                      ? liveCount
-                      : booths.filter((b) => b.floorId === fl.id && b.isLive).length;
-                  return (
-                    <button
-                      key={fl.id}
-                      type="button"
-                      onClick={() => setSelectedFloor(fl.id)}
-                      className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
-                        active
-                          ? 'bg-[#D4A553] text-[#0E0F12] font-semibold'
-                          : 'text-[#B8B2A6] hover:text-white'
-                      }`}
-                    >
-                      <span>{fl.navLabel}</span>
-                      {floorLiveCount > 0 && (
-                        <span
-                          className={`font-mono text-[10px] tabular-nums ${
-                            active ? 'text-[#0E0F12]' : 'text-rose-400'
-                          }`}
-                        >
-                          ({floorLiveCount} LIVE)
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="flex items-center gap-1 p-1 bg-[#16181D] border border-white/10 rounded-lg shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setLiveOnly(false)}
-                  className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                    !liveOnly ? 'bg-white/15 text-white font-semibold' : 'text-[#A59F93] hover:text-white'
-                  }`}
-                >
-                  全部專櫃
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLiveOnly(true)}
-                  className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
-                    liveOnly ? 'bg-rose-600 text-white font-semibold' : 'text-[#A59F93] hover:text-white'
-                  }`}
-                >
-                  僅看 LIVE 營業中（{liveCount}）
-                </button>
-              </div>
-            </div>
-          </div>
-
-          {loadError && (
-            <div className="rounded-xl bg-rose-950/50 border border-rose-500/40 px-4 py-3 text-xs sm:text-sm text-rose-200 flex items-center justify-between gap-3">
-              <span>{loadError}</span>
+          {/* Segmented Workspace Switch: Brand Directory vs Performance & Bonus Dashboard */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/10">
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#16181D] border border-white/10">
               <button
                 type="button"
-                onClick={() => void fetchMallBooths(false)}
-                className="px-3 py-1 rounded-md bg-rose-600 text-white text-xs font-semibold cursor-pointer shrink-0"
+                onClick={() => setMallViewMode('directory')}
+                className={`h-9 px-4 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap ${
+                  mallViewMode === 'directory'
+                    ? 'bg-[#D4A553] text-[#0E0F12]'
+                    : 'text-[#B8B2A6] hover:text-white'
+                }`}
               >
-                重試
+                <Store className="w-4 h-4" />
+                <span>品牌專櫃大廳</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMallViewMode('analytics');
+                  void fetchMallAnalytics(false);
+                }}
+                className={`h-9 px-4 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap ${
+                  mallViewMode === 'analytics'
+                    ? 'bg-[#D4A553] text-[#0E0F12]'
+                    : 'text-[#B8B2A6] hover:text-white'
+                }`}
+              >
+                <TrendingUp className="w-4 h-4" />
+                <span>業績與獎金看板</span>
+                {analytics && analytics.totals.totalOrders > 0 && (
+                  <span
+                    className={`font-mono text-[11px] tabular-nums ${
+                      mallViewMode === 'analytics' ? 'text-[#0E0F12]/80' : 'text-[#D4A553]'
+                    }`}
+                  >
+                    ({analytics.totals.totalOrders})
+                  </span>
+                )}
               </button>
             </div>
-          )}
 
-          {/* Counter Grid: 3 columns desktop / 2 tablet / 1 mobile */}
-          {filteredBooths.length === 0 ? (
-            <div className="py-16 text-center rounded-2xl bg-[#16181D] border border-white/10 space-y-3">
-              <Store className="w-8 h-8 text-[#D4A553] mx-auto" />
-              <div className="text-base font-semibold text-[#F4F1EA]">
-                {liveOnly
-                  ? '目前此樓層尚未有專櫃開燈直播'
-                  : '找不到符合條件的品牌專櫃'}
+            {analytics && (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono tabular-nums text-[#A59F93]">
+                <span>
+                  全館累計成交{' '}
+                  <strong className="text-[#D4A553]">
+                    NT$ {analytics.totals.totalSalesNtd.toLocaleString()}
+                  </strong>
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  YouTube 綁定{' '}
+                  <strong className="text-[#F4F1EA]">
+                    {analytics.totals.activeYoutubeBooths} 櫃
+                  </strong>
+                </span>
               </div>
-              <p className="text-xs sm:text-sm text-[#A59F93]">
-                {liveOnly
-                  ? '您可以先切換「全部專櫃」逛 24H 櫥窗與預約視訊，或點任意專櫃的「櫃長開播」立即亮燈！'
-                  : '請清除搜尋關鍵字或切換其他樓層瀏覽。'}
-              </p>
-              <div className="pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLiveOnly(false);
-                    setSearchQuery('');
-                    setSelectedFloor('ALL');
-                  }}
-                  className="px-4 py-2 rounded-lg bg-[#D4A553] text-[#0E0F12] text-xs font-bold cursor-pointer"
-                >
-                  顯示全館專櫃
-                </button>
-              </div>
-            </div>
+            )}
+          </div>
+
+          {mallViewMode === 'analytics' ? (
+            <MallPerformanceDashboardView
+              analytics={analytics}
+              loading={analyticsLoading}
+              onRefresh={() => {
+                void fetchMallAnalytics(false);
+                void fetchMallBooths(true);
+              }}
+              onAnalyticsUpdated={(next) => setAnalytics(next)}
+              onSelectBooth={(boothId) => {
+                const target = booths.find(
+                  (b) => b.boothId.toUpperCase() === boothId.toUpperCase()
+                );
+                if (target) {
+                  openBoothDetail(target);
+                }
+              }}
+            />
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-              {filteredBooths.map((booth) => {
-                const coverSrc = COVER_IMAGE_MAP[booth.coverKey] || mallBeautyImg;
-                return (
-                  <article
-                    key={booth.boothId}
-                    className="group rounded-2xl overflow-hidden bg-[#16181D] border border-white/10 hover:border-[#D4A553]/50 transition-transform duration-200 hover:-translate-y-0.5 flex flex-col"
-                  >
-                    {/* 4:3 Counter Showcase Photo */}
+            <>
+              {/* Directory Heading & Controls */}
+              <div className="space-y-5">
+                <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+                  <div>
+                    <h2 className="font-serif text-xl sm:text-2xl font-bold text-[#F4F1EA]">
+                      {currentFloorMeta.fullTitle}
+                    </h2>
+                    <p className="text-xs sm:text-sm text-[#A59F93] mt-1">
+                      {currentFloorMeta.subtitle}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="relative flex-1 sm:flex-initial sm:w-64">
+                      <Search className="w-4 h-4 text-[#8E887C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="搜尋專櫃名稱、櫃號或商品..."
+                        className="w-full h-10 pl-9 pr-3 rounded-lg bg-[#16181D] border border-white/10 focus:border-[#D4A553] focus:outline-none text-xs sm:text-sm text-[#F4F1EA] placeholder:text-[#7E786E]"
+                      />
+                    </div>
                     <button
                       type="button"
-                      onClick={() => openBoothDetail(booth)}
-                      className="relative aspect-[4/3] w-full overflow-hidden bg-[#0E0F12] text-left cursor-pointer"
+                      onClick={() => void fetchMallBooths(false)}
+                      title="重新偵測各專櫃開播狀態"
+                      className="h-10 px-3 rounded-lg bg-[#16181D] hover:bg-[#1E2128] border border-white/10 text-xs text-[#D6D1C7] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                     >
-                      <img
-                        src={coverSrc}
-                        alt={`${booth.floorId} ${booth.name}`}
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.03]"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
-
-                      {/* Real-time LIVE signal ONLY when actual WebSocket broadcast is active */}
-                      {booth.isLive && (
-                        <div className="absolute top-3 left-3 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-rose-600 text-white text-xs font-bold shadow-md">
-                          <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
-                          <span>LIVE 營業中</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums">
-                            {booth.liveParticipantCount} 人
-                          </span>
-                        </div>
-                      )}
-
-                      <div className="absolute bottom-3 left-3 right-3 flex items-end justify-between gap-2 text-xs text-white/90">
-                        <span className="font-mono tabular-nums font-semibold">
-                          {booth.floorId} · {booth.boothId}
-                        </span>
-                        <span className="truncate text-white/80">{booth.hostName}</span>
-                      </div>
+                      <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                      <span>同步亮燈狀態</span>
                     </button>
+                  </div>
+                </div>
 
-                    {/* Uniform Card Body */}
-                    <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
-                      <div className="space-y-2">
-                        {/* Clean Unboxed Metadata */}
-                        <div className="flex items-center gap-1.5 text-xs text-[#A59F93]">
-                          <span>{booth.floorId}</span>
-                          <span aria-hidden="true">·</span>
-                          <span className="font-mono tabular-nums">{booth.ownerCode}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{booth.isLive ? '專人現場實拍中' : '24H 櫥窗展示'}</span>
-                        </div>
-
-                        <h3 className="text-base font-semibold text-[#F4F1EA] leading-snug">
-                          {booth.name}
-                        </h3>
-                        <p className="text-xs text-[#B8B2A6] leading-relaxed line-clamp-2">
-                          {booth.tagline}
-                        </p>
-                      </div>
-
-                      <div className="pt-3 border-t border-white/10 space-y-3">
-                        <div className="flex items-baseline justify-between gap-3">
-                          <span className="text-xs text-[#D6D1C7] truncate">
-                            {booth.livePinnedProduct?.title || booth.signatureItem.title}
-                          </span>
-                          <span className="font-mono tabular-nums text-sm font-bold text-[#D4A553] whitespace-nowrap shrink-0">
-                            NT${' '}
-                            {(
-                              booth.livePinnedProduct?.price ?? booth.signatureItem.priceNtd
-                            ).toLocaleString()}
-                          </span>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2">
-                          {booth.isLive ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setActiveLiveSession({ mode: 'viewer', booth })
-                              }
-                              className="h-10 px-3 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
+                {/* Floor Segmented Bar (mobile + desktop unified) & Live-Only Switch */}
+                <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/10">
+                  <div className="flex items-center gap-1 p-1 bg-[#16181D] border border-white/10 rounded-lg overflow-x-auto max-w-full">
+                    {FLOOR_DIRECTORY.map((fl) => {
+                      const active = selectedFloor === fl.id;
+                      const floorLiveCount =
+                        fl.id === 'ALL'
+                          ? liveCount + youtubeLiveCount
+                          : booths.filter(
+                              (b) => b.floorId === fl.id && (b.isLive || b.youtubeLive?.enabled)
+                            ).length;
+                      return (
+                        <button
+                          key={fl.id}
+                          type="button"
+                          onClick={() => setSelectedFloor(fl.id)}
+                          className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                            active
+                              ? 'bg-[#D4A553] text-[#0E0F12] font-semibold'
+                              : 'text-[#B8B2A6] hover:text-white'
+                          }`}
+                        >
+                          <span>{fl.navLabel}</span>
+                          {floorLiveCount > 0 && (
+                            <span
+                              className={`font-mono text-[10px] tabular-nums ${
+                                active ? 'text-[#0E0F12]' : 'text-rose-400'
+                              }`}
                             >
-                              <Radio className="w-3.5 h-3.5" />
-                              <span>進入直播專櫃</span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => openBoothDetail(booth)}
-                              className="h-10 px-3 rounded-lg bg-[#D4A553] hover:bg-[#C39341] text-[#0E0F12] text-xs font-bold whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
-                            >
-                              <Store className="w-3.5 h-3.5" />
-                              <span>逛專櫃櫥窗</span>
-                            </button>
+                              ({floorLiveCount} LIVE)
+                            </span>
                           )}
+                        </button>
+                      );
+                    })}
+                  </div>
 
-                          <button
-                            type="button"
-                            onClick={() =>
-                              booth.isLive
-                                ? openBoothDetail(booth)
-                                : setActiveLiveSession({ mode: 'host', booth })
-                            }
-                            className="h-10 px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-white/15 text-[#E5E0D5] text-xs font-semibold whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
-                          >
-                            {booth.isLive ? (
-                              <Store className="w-3.5 h-3.5 text-[#D4A553]" />
-                            ) : (
-                              <Video className="w-3.5 h-3.5 text-[#D4A553]" />
+                  <div className="flex items-center gap-1 p-1 bg-[#16181D] border border-white/10 rounded-lg shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setLiveOnly(false)}
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                        !liveOnly
+                          ? 'bg-white/15 text-white font-semibold'
+                          : 'text-[#A59F93] hover:text-white'
+                      }`}
+                    >
+                      全部專櫃
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setLiveOnly(true)}
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap cursor-pointer transition-colors ${
+                        liveOnly
+                          ? 'bg-rose-600 text-white font-semibold'
+                          : 'text-[#A59F93] hover:text-white'
+                      }`}
+                    >
+                      僅看直播中（{liveCount + youtubeLiveCount}）
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {loadError && (
+                <div className="rounded-xl bg-rose-950/50 border border-rose-500/40 px-4 py-3 text-xs sm:text-sm text-rose-200 flex items-center justify-between gap-3">
+                  <span>{loadError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void fetchMallBooths(false)}
+                    className="px-3 py-1 rounded-md bg-rose-600 text-white text-xs font-semibold cursor-pointer shrink-0"
+                  >
+                    重試
+                  </button>
+                </div>
+              )}
+
+              {/* Counter Grid: 3 columns desktop / 2 tablet / 1 mobile */}
+              {filteredBooths.length === 0 ? (
+                <div className="py-16 text-center rounded-2xl bg-[#16181D] border border-white/10 space-y-3">
+                  <Store className="w-8 h-8 text-[#D4A553] mx-auto" />
+                  <div className="text-base font-semibold text-[#F4F1EA]">
+                    {liveOnly
+                      ? '目前此樓層尚未有專櫃開燈或綁定 YouTube 直播'
+                      : '找不到符合條件的品牌專櫃'}
+                  </div>
+                  <p className="text-xs sm:text-sm text-[#A59F93]">
+                    {liveOnly
+                      ? '您可以先切換「全部專櫃」逛 24H 櫥窗，或在專櫃詳情中綁定 YouTube 直播網址／開啟視訊直播！'
+                      : '請清除搜尋關鍵字或切換其他樓層瀏覽。'}
+                  </p>
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLiveOnly(false);
+                        setSearchQuery('');
+                        setSelectedFloor('ALL');
+                      }}
+                      className="px-4 py-2 rounded-lg bg-[#D4A553] text-[#0E0F12] text-xs font-bold cursor-pointer"
+                    >
+                      顯示全館專櫃
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                  {filteredBooths.map((booth) => {
+                    const coverSrc = COVER_IMAGE_MAP[booth.coverKey] || mallBeautyImg;
+                    const hasYoutubeLive = Boolean(
+                      booth.youtubeLive?.enabled && booth.youtubeLive.videoId
+                    );
+                    return (
+                      <article
+                        key={booth.boothId}
+                        className="group rounded-2xl overflow-hidden bg-[#16181D] border border-white/10 hover:border-[#D4A553]/50 transition-transform duration-200 hover:-translate-y-0.5 flex flex-col"
+                      >
+                        {/* 4:3 Counter Showcase Photo */}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            hasYoutubeLive ? setActiveYoutubeBooth(booth) : openBoothDetail(booth)
+                          }
+                          className="relative aspect-[4/3] w-full overflow-hidden bg-[#0E0F12] text-left cursor-pointer"
+                        >
+                          <img
+                            src={coverSrc}
+                            alt={`${booth.floorId} ${booth.name}`}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.03]"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/15 to-transparent" />
+
+                          {/* Real-time LIVE signals ONLY when actual WebRTC or YouTube stream is active */}
+                          <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1.5">
+                            {booth.isLive && (
+                              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-rose-600 text-white text-xs font-bold shadow-md">
+                                <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+                                <span>LIVE 視訊中</span>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono tabular-nums">
+                                  {booth.liveParticipantCount} 人
+                                </span>
+                              </div>
                             )}
-                            <span>{booth.isLive ? '專櫃詳情' : '櫃長開燈開播'}</span>
-                          </button>
+                            {hasYoutubeLive && (
+                              <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-black/80 border border-rose-500/70 text-rose-300 text-xs font-bold shadow-md">
+                                <Tv className="w-3.5 h-3.5 text-rose-400" />
+                                <span>YouTube 直播</span>
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="absolute bottom-3 left-3 right-3 flex items-end justify-between gap-2 text-xs text-white/90">
+                            <span className="font-mono tabular-nums font-semibold">
+                              {booth.floorId} · {booth.boothId}
+                            </span>
+                            <span className="truncate text-white/80">{booth.hostName}</span>
+                          </div>
+                        </button>
+
+                        {/* Uniform Card Body */}
+                        <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
+                          <div className="space-y-2">
+                            {/* Clean Unboxed Metadata */}
+                            <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-[#A59F93]">
+                              <span>{booth.floorId}</span>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono tabular-nums">{booth.ownerCode}</span>
+                              <span aria-hidden="true">·</span>
+                              <span>
+                                {booth.isLive
+                                  ? '1 對 1 視訊中'
+                                  : hasYoutubeLive
+                                  ? 'YouTube 公開直播中'
+                                  : '24H 櫥窗展示'}
+                              </span>
+                              {(booth.totalSalesNtd || 0) > 0 && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="font-mono tabular-nums text-[#D4A553]">
+                                    業績 NT$ {(booth.totalSalesNtd || 0).toLocaleString()}
+                                  </span>
+                                </>
+                              )}
+                            </div>
+
+                            <h3 className="text-base font-semibold text-[#F4F1EA] leading-snug">
+                              {booth.name}
+                            </h3>
+                            <p className="text-xs text-[#B8B2A6] leading-relaxed line-clamp-2">
+                              {booth.tagline}
+                            </p>
+                          </div>
+
+                          <div className="pt-3 border-t border-white/10 space-y-3">
+                            <div className="flex items-baseline justify-between gap-3">
+                              <span className="text-xs text-[#D6D1C7] truncate">
+                                {booth.livePinnedProduct?.title || booth.signatureItem.title}
+                              </span>
+                              <span className="font-mono tabular-nums text-sm font-bold text-[#D4A553] whitespace-nowrap shrink-0">
+                                NT${' '}
+                                {(
+                                  booth.livePinnedProduct?.price ?? booth.signatureItem.priceNtd
+                                ).toLocaleString()}
+                              </span>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2">
+                              {hasYoutubeLive ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveYoutubeBooth(booth)}
+                                  className="h-10 px-3 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
+                                >
+                                  <Tv className="w-3.5 h-3.5" />
+                                  <span>看 YT 直播下單</span>
+                                </button>
+                              ) : booth.isLive ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setActiveLiveSession({ mode: 'viewer', booth })
+                                  }
+                                  className="h-10 px-3 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
+                                >
+                                  <Radio className="w-3.5 h-3.5" />
+                                  <span>進入直播專櫃</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => openBoothDetail(booth)}
+                                  className="h-10 px-3 rounded-lg bg-[#D4A553] hover:bg-[#C39341] text-[#0E0F12] text-xs font-bold whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
+                                >
+                                  <Store className="w-3.5 h-3.5" />
+                                  <span>逛專櫃櫥窗</span>
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  hasYoutubeLive || booth.isLive
+                                    ? openBoothDetail(booth)
+                                    : setActiveLiveSession({ mode: 'host', booth })
+                                }
+                                className="h-10 px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-white/15 text-[#E5E0D5] text-xs font-semibold whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
+                              >
+                                {hasYoutubeLive || booth.isLive ? (
+                                  <Store className="w-3.5 h-3.5 text-[#D4A553]" />
+                                ) : (
+                                  <Video className="w-3.5 h-3.5 text-[#D4A553]" />
+                                )}
+                                <span>
+                                  {hasYoutubeLive || booth.isLive ? '專櫃與綁定' : '櫃長開燈開播'}
+                                </span>
+                              </button>
+                            </div>
+                          </div>
                         </div>
-                      </div>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </>
           )}
         </section>
 
@@ -981,9 +1315,17 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
                   </div>
                 </div>
 
-                {/* Flagship Signature Item */}
-                <div className="p-4 rounded-xl bg-[#0E0F12] border border-white/10 space-y-2">
-                  <div className="text-xs text-[#D4A553] font-semibold">本櫃主打實拍商品</div>
+                {/* Flagship Signature Item + Direct Order Module */}
+                <div className="p-4 rounded-xl bg-[#0E0F12] border border-white/10 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs text-[#D4A553] font-semibold">本櫃主打實拍商品</span>
+                    {(activeBooth.totalOrders || 0) > 0 && (
+                      <span className="text-[11px] font-mono tabular-nums text-[#8E887C]">
+                        累計 {activeBooth.totalOrders} 單 · NT${' '}
+                        {(activeBooth.totalSalesNtd || 0).toLocaleString()}
+                      </span>
+                    )}
+                  </div>
                   <div className="flex items-baseline justify-between gap-3">
                     <div className="text-base font-semibold text-[#F4F1EA]">
                       {activeBooth.signatureItem.title}
@@ -995,6 +1337,93 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
                   <p className="text-xs text-[#A59F93] leading-relaxed">
                     {activeBooth.signatureItem.note}
                   </p>
+
+                  {quickOrderReceipt ? (
+                    <div className="rounded-lg bg-emerald-950/50 border border-emerald-500/40 p-3 text-xs text-emerald-200 space-y-1 font-mono tabular-nums">
+                      <div className="font-bold inline-flex items-center gap-1.5 text-emerald-300">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                        <span>下單完成 · 單號 {quickOrderReceipt.orderId}</span>
+                      </div>
+                      <div>
+                        成交 NT$ {quickOrderReceipt.amountNtd.toLocaleString()} · 櫃長分潤 NT${' '}
+                        {quickOrderReceipt.hostCommissionNtd.toLocaleString()}
+                      </div>
+                    </div>
+                  ) : quickOrderOpen ? (
+                    <form
+                      onSubmit={handleSubmitQuickOrder}
+                      className="pt-2 border-t border-white/10 space-y-2.5"
+                    >
+                      <div className="grid grid-cols-3 gap-2">
+                        <input
+                          type="text"
+                          required
+                          value={quickOrderName}
+                          onChange={(e) => setQuickOrderName(e.target.value)}
+                          placeholder="訂購人姓名"
+                          className="h-9 px-2.5 rounded-lg bg-[#16181D] border border-white/10 focus:border-[#D4A553] focus:outline-none text-xs text-white"
+                        />
+                        <input
+                          type="text"
+                          required
+                          value={quickOrderContact}
+                          onChange={(e) => setQuickOrderContact(e.target.value)}
+                          placeholder="手機或 LINE"
+                          className="h-9 px-2.5 rounded-lg bg-[#16181D] border border-white/10 focus:border-[#D4A553] focus:outline-none text-xs text-white"
+                        />
+                        <input
+                          type="number"
+                          min={1}
+                          max={99}
+                          value={quickOrderQty}
+                          onChange={(e) =>
+                            setQuickOrderQty(Math.max(1, Math.min(99, Number(e.target.value) || 1)))
+                          }
+                          aria-label="購買數量"
+                          className="h-9 px-2.5 rounded-lg bg-[#16181D] border border-white/10 focus:border-[#D4A553] focus:outline-none text-xs font-mono tabular-nums text-white"
+                        />
+                      </div>
+                      <input
+                        type="text"
+                        value={quickOrderRef}
+                        onChange={(e) => setQuickOrderRef(e.target.value.toUpperCase())}
+                        placeholder="推薦人會員編號（選填，自動計算推薦獎金）"
+                        className="w-full h-9 px-2.5 rounded-lg bg-[#16181D] border border-white/10 focus:border-[#D4A553] focus:outline-none text-xs font-mono text-white"
+                      />
+                      {quickOrderError && (
+                        <div className="text-xs text-rose-400">{quickOrderError}</div>
+                      )}
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setQuickOrderOpen(false)}
+                          className="h-9 px-3 rounded-lg bg-white/5 text-xs text-[#A59F93] cursor-pointer"
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={quickOrderSubmitting}
+                          className="flex-1 h-9 rounded-lg bg-[#D4A553] hover:bg-[#C39341] disabled:opacity-50 text-[#0E0F12] text-xs font-extrabold cursor-pointer"
+                        >
+                          {quickOrderSubmitting
+                            ? '建單入帳中...'
+                            : `確認下單 NT$ ${(
+                                activeBooth.signatureItem.priceNtd * quickOrderQty
+                              ).toLocaleString()}`}
+                        </button>
+                      </div>
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setQuickOrderOpen(true)}
+                      className="w-full h-9 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[#F4F1EA] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <ShoppingBag className="w-3.5 h-3.5 text-[#D4A553]" />
+                      <span>立即下單購買（自動計入本櫃業績與獎金）</span>
+                    </button>
+                  )}
                 </div>
 
                 {/* 24H Playable LightBox Videos (if any recorded in this browser's LightBox library) */}
@@ -1053,6 +1482,21 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
               <div className="lg:col-span-5 space-y-5">
                 {/* Primary Live Actions */}
                 <div className="space-y-2.5">
+                  {activeBooth.youtubeLive?.enabled && activeBooth.youtubeLive.videoId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = activeBooth;
+                        setActiveBooth(null);
+                        setActiveYoutubeBooth(target);
+                      }}
+                      className="w-full h-12 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg"
+                    >
+                      <Tv className="w-4 h-4" />
+                      <span>開啟 YouTube 直播劇院＆現場下單</span>
+                    </button>
+                  )}
+
                   {activeBooth.isLive ? (
                     <button
                       type="button"
@@ -1066,11 +1510,11 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
                       <Radio className="w-4 h-4" />
                       <span>立即進入直播間＆1 對 1 視訊看貨</span>
                     </button>
-                  ) : (
+                  ) : !activeBooth.youtubeLive?.enabled ? (
                     <div className="p-3.5 rounded-xl bg-[#0E0F12] border border-white/10 text-xs text-[#B8B2A6]">
-                      本專櫃目前為 <strong className="text-[#F4F1EA]">24H 櫥窗展示中</strong>，您可於下方預約 1 對 1 視訊看貨；若您是本櫃櫃長，請點下方按鈕立刻開燈直播。
+                      本專櫃目前為 <strong className="text-[#F4F1EA]">24H 櫥窗展示中</strong>，您可立即下單、預約 1 對 1 視訊看貨，或綁定 YouTube 直播引流。
                     </div>
-                  )}
+                  ) : null}
 
                   <button
                     type="button"
@@ -1082,9 +1526,67 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
                     className="w-full h-11 rounded-xl bg-[#D4A553] hover:bg-[#C39341] text-[#0E0F12] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
                   >
                     <Video className="w-4 h-4" />
-                    <span>我是櫃長：綁定 {activeBooth.boothId} 立即開燈直播</span>
+                    <span>我是櫃長：開啟 1080p 低延遲視訊直播</span>
                   </button>
                 </div>
+
+                {/* Host YouTube Live Stream Binding Card */}
+                <form
+                  onSubmit={(e) => void handleSaveBoothYouTube(e, false)}
+                  className="p-4 rounded-xl bg-[#0E0F12] border border-white/10 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-[#F4F1EA] inline-flex items-center gap-1.5">
+                      <Tv className="w-4 h-4 text-rose-400" />
+                      <span>綁定 YouTube 公開直播</span>
+                    </div>
+                    <span className="text-[11px] text-[#8E887C]">千人觀看免費引流</span>
+                  </div>
+                  <input
+                    type="text"
+                    value={ytUrlInput}
+                    onChange={(e) => setYtUrlInput(e.target.value)}
+                    placeholder="貼上 YouTube 直播網址或 11 碼影片 ID"
+                    className="w-full h-9 px-3 rounded-lg bg-[#16181D] border border-white/10 focus:border-[#D4A553] focus:outline-none text-xs font-mono text-white"
+                  />
+                  <input
+                    type="text"
+                    value={ytTitleInput}
+                    onChange={(e) => setYtTitleInput(e.target.value)}
+                    placeholder="劇院顯示標題（選填）"
+                    className="w-full h-9 px-3 rounded-lg bg-[#16181D] border border-white/10 focus:border-[#D4A553] focus:outline-none text-xs text-white"
+                  />
+                  <label className="flex items-center justify-between text-xs text-[#B8B2A6] cursor-pointer">
+                    <span>於全館專櫃卡亮起「YouTube 直播」燈號</span>
+                    <input
+                      type="checkbox"
+                      checked={ytEnabledInput}
+                      onChange={(e) => setYtEnabledInput(e.target.checked)}
+                      className="w-4 h-4 accent-[#D4A553] cursor-pointer"
+                    />
+                  </label>
+                  {ytError && <div className="text-xs text-rose-400">{ytError}</div>}
+                  {ytMessage && <div className="text-xs text-emerald-400">{ytMessage}</div>}
+                  <div className="flex items-center gap-2 pt-0.5">
+                    {activeBooth.youtubeLive?.videoId && (
+                      <button
+                        type="button"
+                        disabled={ytSaving}
+                        onClick={(e) => void handleSaveBoothYouTube(e, true)}
+                        className="h-9 px-3 rounded-lg bg-white/5 hover:bg-white/10 text-xs text-rose-300 cursor-pointer shrink-0"
+                      >
+                        解除綁定
+                      </button>
+                    )}
+                    <button
+                      type="submit"
+                      disabled={ytSaving}
+                      className="flex-1 h-9 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[#F4F1EA] text-xs font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      {ytSaving ? '驗證並儲存中...' : '儲存 YouTube 直播連結'}
+                    </button>
+                  </div>
+                </form>
 
                 {/* Fixed Counter Door QR Code */}
                 <div className="p-4 rounded-xl bg-[#0E0F12] border border-white/10 space-y-3">
@@ -1367,6 +1869,53 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
             </form>
           </div>
         </div>
+      )}
+
+      {/* YouTube Live Theater & Live Checkout Modal */}
+      {activeYoutubeBooth && (
+        <MallYouTubeTheaterModal
+          booth={{
+            boothId: activeYoutubeBooth.boothId,
+            roomId: activeYoutubeBooth.roomId,
+            floorId: activeYoutubeBooth.floorId,
+            name: activeYoutubeBooth.name,
+            hostName: activeYoutubeBooth.hostName,
+            businessHours: activeYoutubeBooth.businessHours,
+            isLive: activeYoutubeBooth.isLive,
+            totalOrders: activeYoutubeBooth.totalOrders || 0,
+            totalSalesNtd: activeYoutubeBooth.totalSalesNtd || 0,
+            signatureItem: activeYoutubeBooth.signatureItem,
+            youtubeLive: activeYoutubeBooth.youtubeLive || null,
+          }}
+          defaultDisplayName={defaultDisplayName}
+          defaultReferrerCode={defaultOwnerCode}
+          hostCommissionRatePct={analytics?.config.hostCommissionRatePct ?? 12}
+          referrerBonusRatePct={analytics?.config.referrerBonusRatePct ?? 5}
+          onClose={() => setActiveYoutubeBooth(null)}
+          onSwitchToWebRtc={() => {
+            const target = activeYoutubeBooth;
+            setActiveYoutubeBooth(null);
+            setActiveLiveSession({
+              mode: target.isLive ? 'viewer' : 'host',
+              booth: target,
+            });
+          }}
+          onOrderRecorded={({ booths: nextBooths, analytics: nextAnalytics }) => {
+            if (Array.isArray(nextBooths)) {
+              const list = nextBooths as LiveMallBoothItem[];
+              setBooths(list);
+              const updated = list.find((b) => b.boothId === activeYoutubeBooth.boothId);
+              if (updated) setActiveYoutubeBooth(updated);
+            } else {
+              void fetchMallBooths(true);
+            }
+            if (nextAnalytics) {
+              setAnalytics(nextAnalytics as MallAnalyticsSummaryClient);
+            } else {
+              void fetchMallAnalytics(true);
+            }
+          }}
+        />
       )}
 
       {/* Inline Video Playback Modal for 24H Off-Air Counter Showcase */}

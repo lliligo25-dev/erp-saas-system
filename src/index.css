@@ -1006,8 +1006,33 @@
   }
 }
 
+/* Live Room Floating Heart Burst Animation */
+@keyframes lbx-heart-float {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.55);
+  }
+  15% {
+    opacity: 1;
+    transform: translate3d(var(--heart-drift, 8px), -26px, 0) scale(1.1);
+  }
+  70% {
+    opacity: 0.92;
+    transform: translate3d(calc(var(--heart-drift, 8px) * -0.7), -150px, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--heart-drift, 8px), -230px, 0) scale(0.75);
+  }
+}
 
+.lbx-floating-heart {
+  animation: lbx-heart-float 1.75s cubic-bezier(0.22, 0.72, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
 
-
-
-
+@media (prefers-reduced-motion: reduce) {
+  .lbx-floating-heart {
+    animation-duration: 0.45s;
+  }
+}

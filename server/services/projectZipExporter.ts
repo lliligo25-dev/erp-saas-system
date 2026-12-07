@@ -208,8 +208,8 @@ export function buildProjectSourceZip(
 /**
  * GitHub Web UI ("Upload files") rejects > 100 files in a single drag-and-drop.
  * Splits the repository cleanly into two GitHub-web-safe archives:
- * - Part 1: Core source code, server, configs, and Code-v3.8.gs (~95 files, safely < 100 GitHub web limit)
- * - Part 2: Image assets under src/assets/images/ + LightBox components under src/components/lightbox/ (~29 files)
+ * - Part 1: Core source code, server, configs, and Code-v3.9.gs (~95 files, safely < 100 GitHub web limit)
+ * - Part 2: Image assets under src/assets/images/ + LightBox & Mall Live components (~33 files)
  */
 export function buildGitHubWebPartZip(
   part: 1 | 2,
@@ -221,7 +221,9 @@ export function buildGitHubWebPartZip(
 } {
   const diskFiles = collectProjectFiles(rootDir);
   const isPart2File = (relPath: string) =>
-    relPath.startsWith('src/assets/images/') || relPath.startsWith('src/components/lightbox/');
+    relPath.startsWith('src/assets/images/') ||
+    relPath.startsWith('src/components/lightbox/') ||
+    relPath.startsWith('src/components/mall/');
   const selectedDiskFiles =
     part === 1
       ? diskFiles.filter((f) => !isPart2File(f.relPath))
@@ -270,6 +272,8 @@ const STANDALONE_BREAKFAST_DISK_FILES = [
   'src/components/lightbox/LightBoxMediaLibrary.tsx',
   'src/components/lightbox/LightBoxSettingsView.tsx',
   'src/components/lightbox/LightBoxLiveRoomView.tsx',
+  'src/components/lightbox/liveRoomAudioAndHelpers.ts',
+  'src/components/lightbox/LiveStudioPreferencesSheet.tsx',
   'src/components/lightbox/InlineLightBoxVideoModal.tsx',
   'src/components/lightbox/SystemLightBoxShowcaseStrip.tsx',
   'src/services/lightBoxMediaStore.ts',
