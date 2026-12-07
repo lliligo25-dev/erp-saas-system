@@ -125,8 +125,15 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
 }) => {
   // Navigation & Drawers
   const [activeTab, setActiveTab] = useState<LightBoxMainTab>('studio');
+  const [livePhase, setLivePhase] = useState<'lobby' | 'connecting' | 'live'>('lobby');
   const [leftDrawerOpen, setLeftDrawerOpen] = useState(false);
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    if (activeTab !== 'live') {
+      setLivePhase('lobby');
+    }
+  }, [activeTab]);
 
   // 24-Color Background Theme (12 Dark + 12 Light, default: 極簡純白)
   const [bgThemeId, setBgThemeId] = useState<BreakfastPosThemeId>(() => {
@@ -1511,6 +1518,11 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
   }, [activeAutoOutline.autoSequence, activeAutoOutline.nextSeq, activeAutoOutline.titlePrefix, activeAutoTargetMeta.label]);
 
   const showOnlyPhotoVideoBottom = bottomConfig.hideExtraControlsInDrawers;
+  const hideOuterChromeForMobileLive =
+    activeTab === 'live' &&
+    livePhase === 'live' &&
+    (isCompactViewport || (devicePreview === 'desktop' && windowWidth < 1024));
+  const hideOuterHeader = elderPureMode || hideOuterChromeForMobileLive;
 
   const studioContent = (
     <div
@@ -1524,8 +1536,8 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
           devicePreview !== 'desktop' ? `border-x ${shellBorder}` : ''
         }`}
       >
-        {/* ================= TOP BAR (Hidden in Elder Triple-Tap Pure Mode) ================= */}
-        {!elderPureMode && (
+        {/* ================= TOP BAR (Hidden in Elder Pure Mode or Active Mobile Live Room) ================= */}
+        {!hideOuterHeader && (
         <header
           style={{ backgroundColor: activeTheme.cardHex }}
           className={`shrink-0 border-b ${shellBorder} px-3 sm:px-4 flex items-center justify-between gap-2 ${
@@ -1699,7 +1711,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
         )}
 
         {/* ================= CRUD UNLOCKED INLINE PANEL ================= */}
-        {!elderPureMode && crudMode && (
+        {!hideOuterHeader && crudMode && (
           <div
             style={{ backgroundColor: activeTheme.cardHex }}
             className={`shrink-0 border-b ${shellBorder} px-3 sm:px-4 py-2.5 space-y-2.5 text-xs`}
@@ -2343,6 +2355,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
             defaultDisplayName={settings.watermarkOperator || erpContext.operatorName || '主播'}
             latestItem={latestItem}
             onExit={() => setActiveTab('studio')}
+            onPhaseChange={setLivePhase}
             exitLabel="回到拍攝工作台"
             isSenior={isSenior}
           />
@@ -2382,7 +2395,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
         )}
 
         {/* ================= TABLET & MOBILE BOTTOM 4-TAB NAVIGATION ================= */}
-        {!elderPureMode && isCompactViewport && !showOnlyPhotoVideoBottom && (
+        {!hideOuterHeader && isCompactViewport && !showOnlyPhotoVideoBottom && (
           <nav
             aria-label="光匣行動底部導覽"
             style={{ backgroundColor: activeTheme.cardHex }}

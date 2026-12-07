@@ -426,7 +426,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     }
     setZipFeedback({
       ok: true,
-      message: `已下載最新版完整專案壓縮檔 (erp-saas-system-v3.8.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，含光匣浮水印編輯器、站內直播與雙向 WebRTC 視訊連麥間、錄影停止自動播放、各系統卡片播影片與全站單雙排關機保存，已排除 keystore/lock 等不相干檔案)。若使用 GitHub 網頁版拖拉上傳，請改用下方「GitHub 網頁上傳 Part 1 ＆ Part 2」（每包皆小於 100 檔，保證一次上傳成功）。`,
+      message: `已下載最新版完整專案壓縮檔 (erp-saas-system-v3.8.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，含雲端星光百貨直播專櫃大廳、手機滿版直播與雙向視訊通話、光匣浮水印編輯器與全站設定)。若使用 GitHub 網頁版拖拉上傳，請改用下方「GitHub 網頁上傳 Part 1 ＆ Part 2」（每包皆小於 100 檔，保證一次上傳成功）。`,
     });
   };
 
@@ -447,8 +447,8 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
       ok: true,
       message:
         part === 1
-          ? `已下載 GitHub Part 1 (${res.filename}，共 ${res.fileCount ?? 93} 個程式檔，低於 GitHub 網頁 100 檔限制)！請解壓後將資料夾內全部檔案拖入 GitHub 倉庫根目錄並 Commit，接著再上傳 Part 2。`
-          : `已下載 GitHub Part 2 (${res.filename}，共 ${res.fileCount ?? 25} 個檔案，含圖片與光匣元件)！請解壓後直接把裡面的 src 資料夾拖入 GitHub 倉庫根目錄並 Commit，檔案會自動歸位到 src/assets/images/ 與 src/components/lightbox/ 不會覆蓋程式碼。`,
+          ? `已下載 GitHub Part 1 (${res.filename}，共 ${res.fileCount ?? 95} 個程式檔，低於 GitHub 網頁 100 檔限制)！請解壓後將資料夾內全部檔案拖入 GitHub 倉庫根目錄並 Commit，接著再上傳 Part 2。`
+          : `已下載 GitHub Part 2 (${res.filename}，共 ${res.fileCount ?? 29} 個檔案，含圖片與光匣元件)！請解壓後直接把裡面的 src 資料夾拖入 GitHub 倉庫根目錄並 Commit，檔案會自動歸位到 src/assets/images/ 與 src/components/lightbox/ 不會覆蓋程式碼。`,
     });
   };
 
@@ -915,7 +915,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                         <span>
                           {githubPartDownloading === 1
                             ? '打包 Part 1...'
-                            : 'GitHub 網頁上傳 Part 1 (核心程式・93檔)'}
+                            : 'GitHub 網頁上傳 Part 1 (核心程式・95檔)'}
                         </span>
                       </button>
                       <button
@@ -928,7 +928,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                         <span>
                           {githubPartDownloading === 2
                             ? '打包 Part 2...'
-                            : 'GitHub 網頁上傳 Part 2 (圖片與光匣・25檔)'}
+                            : 'GitHub 網頁上傳 Part 2 (圖片與光匣・29檔)'}
                         </span>
                       </button>
                       <button

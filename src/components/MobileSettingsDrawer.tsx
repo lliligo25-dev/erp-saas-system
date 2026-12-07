@@ -22,6 +22,7 @@ import {
   UtensilsCrossed,
   Scissors,
   Camera,
+  Store,
 } from 'lucide-react';
 import type { AuthSession } from '../types/erp';
 import type { NavItem } from './Header';
@@ -59,6 +60,7 @@ interface MobileSettingsDrawerProps {
   onOpenBreakfastSystem?: () => void;
   onOpenHairSalonSystem?: () => void;
   onOpenLightBoxStudio?: () => void;
+  onOpenLiveMall?: () => void;
 }
 
 const ROLE_TITLES: Record<AuthSession['role'], string> = {
@@ -100,6 +102,7 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
   onOpenBreakfastSystem,
   onOpenHairSalonSystem,
   onOpenLightBoxStudio,
+  onOpenLiveMall,
 }) => {
   useEffect(() => {
     if (!isOpen) return;
@@ -350,11 +353,24 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
           </div>
 
           {/* Section 4: Industry System & Share/Deploy Quick Actions */}
-          {(onOpenBreakfastSystem || onOpenHairSalonSystem || onOpenLightBoxStudio || onOpenShareModal || onOpenDeployModal) && (
+          {(onOpenLiveMall || onOpenBreakfastSystem || onOpenHairSalonSystem || onOpenLightBoxStudio || onOpenShareModal || onOpenDeployModal) && (
             <div className="space-y-2 pt-2 border-t border-slate-800/80">
               <div className="text-[11px] font-semibold text-slate-400 px-1">
                 專屬行業系統與工具
               </div>
+              {onOpenLiveMall && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenLiveMall();
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 bg-[#1B1915] hover:bg-[#26221B] text-[#F4F1EA] border border-[#D4A553]/70 transition-colors cursor-pointer"
+                >
+                  <Store className="w-4 h-4 shrink-0 text-[#D4A553]" />
+                  <span>雲端星光百貨｜線上直播專櫃大廳</span>
+                </button>
+              )}
               {onOpenLightBoxStudio && (
                 <button
                   type="button"

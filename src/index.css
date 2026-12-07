@@ -904,6 +904,109 @@
   }
 }
 
+/* =========================================================================
+   LightBox Live Broadcast & 2-Way Video Call: Container-Query Layout
+   Adapts identically on real smartphones AND simulated mobile preview frames
+   ========================================================================= */
+.lbx-live-root {
+  container-type: inline-size;
+  container-name: lbx-live;
+}
+
+.lbx-live-mobile-stage {
+  display: block;
+}
+
+.lbx-live-desktop-stage {
+  display: none;
+}
+
+.lbx-live-mobile-sheet {
+  display: flex;
+}
+
+.lbx-live-lobby-mobile-only {
+  display: flex;
+}
+
+.lbx-live-lobby-mobile-block {
+  display: block;
+}
+
+.lbx-live-lobby-desktop-only {
+  display: none;
+}
+
+.lbx-live-lobby-desktop-grid {
+  display: none;
+}
+
+.lbx-live-lobby-desktop-inline {
+  display: none;
+}
+
+.lbx-live-qr-backdrop {
+  align-items: flex-end;
+  padding: 0;
+}
+
+.lbx-live-qr-card {
+  width: 100%;
+  border-radius: 1.5rem 1.5rem 0 0;
+  border-width: 2px 0 0 0;
+  padding-bottom: max(20px, env(safe-area-inset-bottom));
+}
+
+.lbx-live-qr-img {
+  width: 12rem;
+  height: 12rem;
+}
+
+@container lbx-live (min-width: 640px) {
+  .lbx-live-lobby-mobile-only,
+  .lbx-live-lobby-mobile-block {
+    display: none !important;
+  }
+  .lbx-live-lobby-desktop-only {
+    display: block;
+  }
+  .lbx-live-lobby-desktop-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lbx-live-lobby-desktop-inline {
+    display: inline-flex;
+  }
+  .lbx-live-qr-backdrop {
+    align-items: center;
+    padding: 1rem;
+  }
+  .lbx-live-qr-card {
+    max-width: 28rem;
+    border-radius: 1rem;
+    border-width: 2px;
+    padding-bottom: 1.25rem;
+  }
+  .lbx-live-qr-img {
+    width: 13rem;
+    height: 13rem;
+  }
+}
+
+@container lbx-live (min-width: 1024px) {
+  .lbx-live-mobile-stage,
+  .lbx-live-mobile-sheet {
+    display: none !important;
+  }
+  .lbx-live-desktop-stage {
+    display: flex;
+  }
+  .lbx-live-lobby-desktop-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+
 
 
 

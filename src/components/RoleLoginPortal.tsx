@@ -42,6 +42,7 @@ interface RoleLoginPortalProps {
   initialIdentifier?: string | null;
   onOpenPublicJoin?: () => void;
   onOpenBreakfastSystem?: () => void;
+  onOpenLiveMall?: () => void;
 }
 
 interface RoleConfig {
@@ -115,6 +116,7 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
   initialIdentifier = null,
   onOpenPublicJoin,
   onOpenBreakfastSystem,
+  onOpenLiveMall,
 }) => {
   const initialRole: UserRole = lockedRole || 'MEMBER';
   const [selectedRole, setSelectedRole] = useState<UserRole>(initialRole);
@@ -476,6 +478,20 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                     >
                       <Sparkles className="w-4 h-4 text-sky-400" />
                       <span>還沒有帳號？免登入免費開通 AI 軟體 1+1（30 天體驗）</span>
+                    </button>
+                  )}
+
+                  {!isHqPortal && !lockedRole && onOpenLiveMall && (
+                    <button
+                      type="button"
+                      disabled={submitting}
+                      onClick={onOpenLiveMall}
+                      className="w-full py-2.5 px-4 bg-[#1B1915] hover:bg-[#26221B] border border-[#D4A553]/65 text-[#F4F1EA] font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Store className="w-4 h-4 text-[#D4A553]" />
+                      <span>
+                        免登入逛「雲端星光百貨｜線上直播專櫃大廳」（5 大樓層 · 面對面實拍）
+                      </span>
                     </button>
                   )}
 

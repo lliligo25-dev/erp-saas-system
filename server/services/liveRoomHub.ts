@@ -225,6 +225,35 @@ function countActiveCohosts(room: InternalLiveRoom): number {
   return count;
 }
 
+export interface ActiveLiveRoomItem {
+  roomId: string;
+  title: string;
+  scenario: LiveRoomScenario;
+  hostName: string;
+  participantCount: number;
+  cohostCount: number;
+  pinnedProduct: LivePinnedProduct | null;
+  createdAt: string;
+}
+
+export function listActiveLiveRooms(): ActiveLiveRoomItem[] {
+  const result: ActiveLiveRoomItem[] = [];
+  for (const room of rooms.values()) {
+    if (room.peers.size === 0) continue;
+    result.push({
+      roomId: room.roomId,
+      title: room.title,
+      scenario: room.scenario,
+      hostName: room.hostName,
+      participantCount: room.peers.size,
+      cohostCount: countActiveCohosts(room),
+      pinnedProduct: room.pinnedProduct,
+      createdAt: room.createdAt,
+    });
+  }
+  return result;
+}
+
 export function getPublicLiveRoomSummary(rawRoomId: string): {
   exists: boolean;
   roomId: string;
@@ -358,7 +387,17 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
         }
 
         const requestedId = sanitizeRoomId(msg.roomId);
-        const roomId = requestedId && !rooms.has(requestedId) ? requestedId : generateRoomId();
+        let roomId = generateRoomId();
+        if (requestedId) {
+          const existingRoom = rooms.get(requestedId);
+          if (!existingRoom) {
+            roomId = requestedId;
+          } else if (existingRoom.peers.size === 0) {
+            if (existingRoom.cleanupTimer) clearTimeout(existingRoom.cleanupTimer);
+            rooms.delete(requestedId);
+            roomId = requestedId;
+          }
+        }
         const rawScenario = typeof msg.scenario === 'string' ? (msg.scenario as LiveRoomScenario) : 'live_commerce';
         const scenario: LiveRoomScenario = ALLOWED_SCENARIOS.has(rawScenario)
           ? rawScenario

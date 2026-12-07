@@ -13,6 +13,7 @@ import {
   attachLiveRoomWebSocketServer,
   getPublicLiveRoomSummary,
 } from './server/services/liveRoomHub.ts';
+import { liveMallStore } from './server/services/liveMallStore.ts';
 import { serverErpEngine } from './server/services/erpCoreEngine.ts';
 import {
   GOOGLE_APPS_SCRIPT_CODE,
@@ -464,6 +465,65 @@ async function startServer() {
     res.setHeader('Access-Control-Allow-Origin', '*');
     const summary = getPublicLiveRoomSummary(String(req.params.roomId || ''));
     res.json({ ok: true, ...summary });
+  });
+
+  // 0-Mall. Public Real-Time Online Live Department Store Counter Directory (merged with live WS presence)
+  app.get('/api/mall/booths', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    const data = liveMallStore.listBoothsWithLiveStatus();
+    res.json({ ok: true, ...data, serverTime: new Date().toISOString() });
+  });
+
+  app.post('/api/mall/booths', (req, res) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkPublicRegisterRateLimit(clientIp)) {
+      res.status(429).json({ ok: false, error: '短時間內申請次數過多，請稍後再試' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const created = liveMallStore.createCustomBooth({
+      floorId: body.floorId,
+      name: body.name,
+      tagline: body.tagline,
+      hostName: body.hostName,
+      ownerCode: body.ownerCode,
+      businessHours: body.businessHours,
+      coverKey: body.coverKey,
+      signatureTitle: body.signatureTitle,
+      signaturePrice: body.signaturePrice,
+      signatureNote: body.signatureNote,
+    });
+    if (!created.ok) {
+      res.status(400).json(created);
+      return;
+    }
+    const snapshot = liveMallStore.listBoothsWithLiveStatus();
+    res.json({ ok: true, booth: created.booth, ...snapshot });
+  });
+
+  app.post('/api/mall/booths/:boothId/reserve', (req, res) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkPublicRegisterRateLimit(clientIp)) {
+      res.status(429).json({ ok: false, error: '送出預約過於頻繁，請稍候再試' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const result = liveMallStore.addReservation(String(req.params.boothId || ''), {
+      customerName: body.customerName,
+      contactInfo: body.contactInfo,
+      topic: body.topic,
+      preferredTime: body.preferredTime,
+    });
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.get('/api/mall/booths/:boothId/reservations', requireAuth, (req, res) => {
+    const reservations = liveMallStore.listReservationsForBooth(String(req.params.boothId || ''));
+    res.json({ ok: true, reservations });
   });
 
   // 0. Public Unauthenticated Onboarding Routes (Strict Input Validation + Rate Limit, Zero PII Leakage)

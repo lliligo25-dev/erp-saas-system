@@ -267,8 +267,8 @@ export const GasCodeAndApiView: React.FC = () => {
       ok: true,
       text:
         part === 1
-          ? `已下載 GitHub Part 1 (${res.filename}，共 ${res.fileCount ?? 93} 檔，低於 100 檔限制)！請先解壓拖進 GitHub 根目錄並 Commit，再上傳 Part 2。`
-          : `已下載 GitHub Part 2 (${res.filename}，共 ${res.fileCount ?? 25} 檔，含圖片與光匣元件)！請解壓後把 src 資料夾拖進 GitHub 根目錄並 Commit 即可完成。`,
+          ? `已下載 GitHub Part 1 (${res.filename}，共 ${res.fileCount ?? 95} 檔，低於 100 檔限制)！請先解壓拖進 GitHub 根目錄並 Commit，再上傳 Part 2。`
+          : `已下載 GitHub Part 2 (${res.filename}，共 ${res.fileCount ?? 29} 檔，含圖片與光匣元件)！請解壓後把 src 資料夾拖進 GitHub 根目錄並 Commit 即可完成。`,
     });
   };
 
@@ -2285,7 +2285,7 @@ export const GasCodeAndApiView: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs text-slate-400">
               最新檔案：<code className="text-indigo-300 font-mono">Code-v3.8.gs</code>{' '}
-              （已清除舊版，含光匣浮水印編輯器、站內直播與雙向 WebRTC 視訊連麥間、錄影停止自動播放、各系統卡片播影片）
+              （已清除舊版，含雲端星光百貨直播專櫃大廳、手機滿版雙向視訊通話、光匣浮水印編輯器與雙軌/單軌系統）
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button

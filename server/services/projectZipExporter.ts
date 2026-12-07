@@ -208,8 +208,8 @@ export function buildProjectSourceZip(
 /**
  * GitHub Web UI ("Upload files") rejects > 100 files in a single drag-and-drop.
  * Splits the repository cleanly into two GitHub-web-safe archives:
- * - Part 1: Core source code, server, configs, and Code-v3.8.gs (~93 files, safely < 100 GitHub web limit)
- * - Part 2: Image assets under src/assets/images/ + LightBox components under src/components/lightbox/ (~25 files)
+ * - Part 1: Core source code, server, configs, and Code-v3.8.gs (~95 files, safely < 100 GitHub web limit)
+ * - Part 2: Image assets under src/assets/images/ + LightBox components under src/components/lightbox/ (~29 files)
  */
 export function buildGitHubWebPartZip(
   part: 1 | 2,

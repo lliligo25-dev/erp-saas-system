@@ -56,7 +56,7 @@ import { LineInAppBanner } from './components/LineInAppBanner';
 import { MobileSettingsDrawer } from './components/MobileSettingsDrawer';
 import { MobileDeviceShell, MobilePhonePreset } from './components/MobileDeviceShell';
 import welcomeSplashImg from './assets/images/welcome_splash_1795778610216.jpg';
-import { Search, RotateCcw, ShieldCheck, Menu, Camera } from 'lucide-react';
+import { Search, RotateCcw, ShieldCheck, Menu, Camera, Store } from 'lucide-react';
 import type { LightBoxErpContext, LightBoxMediaItem } from './services/lightBoxMediaStore';
 import {
   NATIVE_PUBLISHED_EVENT,
@@ -104,6 +104,11 @@ const LightBoxCameraStudioView = lazy(() =>
 const LightBoxLiveRoomView = lazy(() =>
   import('./components/lightbox/LightBoxLiveRoomView').then((m) => ({
     default: m.LightBoxLiveRoomView,
+  }))
+);
+const LiveDepartmentMallView = lazy(() =>
+  import('./components/LiveDepartmentMallView').then((m) => ({
+    default: m.LiveDepartmentMallView,
   }))
 );
 
@@ -192,6 +197,23 @@ export default function App() {
     const p = sp.get('portal');
     const r = (sp.get('room') || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24);
     return { active: p === 'live' || Boolean(r && p === 'live'), roomId: r };
+  });
+  const [liveMallPortalParam, setLiveMallPortalParam] = useState<{
+    active: boolean;
+    boothId: string;
+  }>(() => {
+    if (typeof window === 'undefined') return { active: false, boothId: '' };
+    const sp = new URLSearchParams(window.location.search);
+    const p = (sp.get('portal') || '').trim().toLowerCase();
+    const b = (sp.get('booth') || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9-]/g, '')
+      .slice(0, 16);
+    return {
+      active: p === 'mall' || p === 'department' || Boolean(b && !p),
+      boothId: b,
+    };
   });
 
   const [authChecked, setAuthChecked] = useState<boolean>(false);
@@ -746,7 +768,7 @@ export default function App() {
   // Standalone Public Live Broadcast & 2-Way Video Call Room (?portal=live&room=LIVE-XXXXXX)
   if (liveRoomPortalParam.active) {
     return (
-      <div className="min-h-screen h-screen bg-[#0B0C0E] text-[#F3F4F6] flex flex-col overflow-hidden">
+      <div className="min-h-[100dvh] h-[100dvh] bg-[#0B0C0E] text-[#F3F4F6] flex flex-col overflow-hidden">
         <Suspense
           fallback={
             <div className="flex-1 flex items-center justify-center text-sm font-semibold text-white">
@@ -763,6 +785,37 @@ export default function App() {
                 const url = new URL(window.location.href);
                 url.searchParams.delete('portal');
                 url.searchParams.delete('room');
+                window.history.replaceState({}, '', url.toString());
+              }
+            }}
+            exitLabel={session ? '返回主系統' : '前往登入入口'}
+          />
+        </Suspense>
+      </div>
+    );
+  }
+
+  // Standalone Public Online Live Boutique Department Store Hall (?portal=mall&booth=B-101)
+  if (liveMallPortalParam.active) {
+    return (
+      <div className="min-h-screen bg-[#0E0F12] text-[#F4F1EA]">
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center text-sm font-semibold text-[#F4F1EA]">
+              正在開啟「雲端星光百貨｜線上直播專櫃大廳」...
+            </div>
+          }
+        >
+          <LiveDepartmentMallView
+            initialBoothId={liveMallPortalParam.boothId}
+            defaultDisplayName={session?.displayName || ''}
+            defaultOwnerCode={session?.userId || ''}
+            onExit={() => {
+              setLiveMallPortalParam({ active: false, boothId: '' });
+              if (typeof window !== 'undefined') {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('portal');
+                url.searchParams.delete('booth');
                 window.history.replaceState({}, '', url.toString());
               }
             }}
@@ -1049,6 +1102,11 @@ export default function App() {
             onOpenBreakfastSystem={
               lockedPortalRole ? undefined : () => setShowBreakfastPortal(true)
             }
+            onOpenLiveMall={
+              lockedPortalRole
+                ? undefined
+                : () => setLiveMallPortalParam({ active: true, boothId: '' })
+            }
           />
         )}
       </>
@@ -1074,6 +1132,11 @@ export default function App() {
           lockedPortalRole ? undefined : () => setShowHairSalonPortal(true)
         }
         onOpenLightBoxStudio={() => setShowLightBoxStudio(true)}
+        onOpenLiveMall={
+          lockedPortalRole
+            ? undefined
+            : () => setLiveMallPortalParam({ active: true, boothId: '' })
+        }
       />
     );
 
@@ -1697,12 +1760,21 @@ export default function App() {
             : () => setShowHairSalonPortal(true)
         }
         onOpenLightBoxStudio={() => setShowLightBoxStudio(true)}
+        onOpenLiveMall={() => setLiveMallPortalParam({ active: true, boothId: '' })}
       />
 
       {/* HQ-Only Floating Bottom Quick Toolbar & Global Lookup Modal */}
       {session.role === 'HQ_STAFF' && (
         <>
           <aside aria-label="總部工具列" className="fixed bottom-4 right-4 z-30 flex items-center gap-2">
+            <button
+              onClick={() => setLiveMallPortalParam({ active: true, boothId: '' })}
+              className="px-3.5 py-2 bg-[#1B1915]/95 hover:bg-[#26221B] border border-[#D4A553]/75 text-[#F4F1EA] text-xs font-semibold rounded-lg shadow-lg flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <Store className="w-3.5 h-3.5 text-[#D4A553]" />
+              <span>直播百貨</span>
+            </button>
+
             <button
               onClick={() => setShowLightBoxStudio(true)}
               className="px-3.5 py-2 bg-[#15181F]/95 hover:bg-[#1E232D] border border-[#E5A93B]/70 text-[#F3F4F6] text-xs font-semibold rounded-lg shadow-lg flex items-center gap-2 cursor-pointer transition-colors"
