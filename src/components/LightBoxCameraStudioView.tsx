@@ -2352,6 +2352,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
 
         {activeTab === 'live' && (
           <LightBoxLiveRoomView
+            accountKey={erpContext.distributorId || 'MEMBER-DEMO-01'}
             defaultDisplayName={settings.watermarkOperator || erpContext.operatorName || '主播'}
             latestItem={latestItem}
             onExit={() => setActiveTab('studio')}

@@ -267,8 +267,8 @@ export const GasCodeAndApiView: React.FC = () => {
       ok: true,
       text:
         part === 1
-          ? `已下載 GitHub Part 1 (${res.filename}，共 ${res.fileCount ?? 95} 檔，低於 100 檔限制)！請先解壓拖進 GitHub 根目錄並 Commit，再上傳 Part 2。`
-          : `已下載 GitHub Part 2 (${res.filename}，共 ${res.fileCount ?? 29} 檔，含圖片與光匣元件)！請解壓後把 src 資料夾拖進 GitHub 根目錄並 Commit 即可完成。`,
+          ? `已下載 GitHub Part 1 (${res.filename}，共 ${res.fileCount ?? 89} 檔，低於 100 檔限制)！請先解壓拖進 GitHub 根目錄並 Commit，再上傳 Part 2。`
+          : `已下載 GitHub Part 2 (${res.filename}，共 ${res.fileCount ?? 49} 檔，含後端服務、圖片、高管 AI 會議室與光匣百貨元件)！請解壓後把 server 與 src 資料夾拖進 GitHub 根目錄並 Commit 即可完成。`,
     });
   };
 

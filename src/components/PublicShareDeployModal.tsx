@@ -426,7 +426,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     }
     setZipFeedback({
       ok: true,
-      message: `已下載最新版完整專案壓縮檔 (erp-saas-system-v3.9.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，含 1080p 超清低延遲直播與雙向視訊通話引擎、可拖曳子母窗／長輩極簡模式／美肌補光／愛心飄浮、雲端星光百貨 YouTube 直播劇院＋業績獎金面板與光匣編輯器)。若使用 GitHub 網頁版拖拉上傳，請改用下方「GitHub 網頁上傳 Part 1 ＆ Part 2」（每包皆小於 100 檔，保證一次上傳成功）。`,
+      message: `已下載最新版完整專案壓縮檔 (erp-saas-system-v3.9.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，含企業高管 AI 會議室月租專業版＋Gemini AI 紀要派工、早餐店 POS 獨立模組專業版、Cloudflare／LiveKit／P2P 三引擎、光匣 200／500 訂閱與流量防護、雲端星光百貨簽約培訓督導與最新 Code-v3.9.gs)。若使用 GitHub 網頁版拖拉上傳，請改用下方「GitHub 網頁上傳 Part 1 ＆ Part 2」（每包皆小於 100 檔，保證一次上傳成功）。`,
     });
   };
 
@@ -447,8 +447,8 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
       ok: true,
       message:
         part === 1
-          ? `已下載 GitHub Part 1 (${res.filename}，共 ${res.fileCount ?? 95} 個程式檔，低於 GitHub 網頁 100 檔限制)！請解壓後將資料夾內全部檔案拖入 GitHub 倉庫根目錄並 Commit，接著再上傳 Part 2。`
-          : `已下載 GitHub Part 2 (${res.filename}，共 ${res.fileCount ?? 33} 個檔案，含圖片、光匣直播與百貨專櫃元件)！請解壓後直接把裡面的 src 資料夾拖入 GitHub 倉庫根目錄並 Commit，檔案會自動歸位到對應資料夾不會覆蓋核心程式。`,
+          ? `已下載 GitHub Part 1 (${res.filename}，共 ${res.fileCount ?? 89} 個核心程式檔＋Code-v3.9.gs，低於 GitHub 網頁 100 檔限制)！請解壓後將資料夾內全部檔案拖入 GitHub 倉庫根目錄並 Commit，接著再上傳 Part 2。`
+          : `已下載 GitHub Part 2 (${res.filename}，共 ${res.fileCount ?? 49} 個檔案，含後端服務、圖片、企業高管 AI 會議室、光匣直播與百貨專櫃元件)！請解壓後直接把裡面的 server 與 src 資料夾拖入 GitHub 倉庫根目錄並 Commit，檔案會自動歸位不會覆蓋核心程式。`,
     });
   };
 
@@ -487,7 +487,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     setZipFeedback({
       ok: true,
       message:
-        '已下載最新版 Code-v3.9.gs（含 1080p 低延遲直播與雙向視訊、雲端星光百貨 YouTube 直播劇院＋業績獎金、光匣浮水印編輯器整合版 · 已通過全文語法檢驗）！請貼入 Google Apps Script 並建立新版本部署。',
+        '已下載最新版 Code-v3.9.gs（含企業高管 AI 會議室 TODO_T 派工同步、早餐店 POS 獨立專業版、Cloudflare／LiveKit／P2P 三引擎直播、光匣 200／500 月租＋流量防護、雲端星光百貨簽約培訓督導 · 已通過全文語法檢驗）！請貼入 Google Apps Script 並建立新版本部署。',
     });
   };
 
@@ -915,7 +915,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                         <span>
                           {githubPartDownloading === 1
                             ? '打包 Part 1...'
-                            : 'GitHub 網頁上傳 Part 1 (核心程式・95檔)'}
+                            : 'GitHub 網頁上傳 Part 1 (核心程式＋.gs・89檔)'}
                         </span>
                       </button>
                       <button
@@ -928,7 +928,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                         <span>
                           {githubPartDownloading === 2
                             ? '打包 Part 2...'
-                            : 'GitHub 網頁上傳 Part 2 (圖片光匣百貨・33檔)'}
+                            : 'GitHub 網頁上傳 Part 2 (服務圖片高管會議光匣百貨・49檔)'}
                         </span>
                       </button>
                       <button

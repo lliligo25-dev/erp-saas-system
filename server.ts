@@ -11,9 +11,34 @@ import path from 'node:path';
 import fs from 'node:fs';
 import {
   attachLiveRoomWebSocketServer,
+  forceEndLiveRoomByHq,
+  getLiveRoomParticipantAuth,
   getPublicLiveRoomSummary,
+  sendHqWarningToLiveRoom,
 } from './server/services/liveRoomHub.ts';
-import { liveMallStore } from './server/services/liveMallStore.ts';
+import {
+  createLiveKitAccessToken,
+  getSfuProvidersStatus,
+  proxyCloudflareAddTracks,
+  proxyCloudflareCreateSession,
+  proxyCloudflareRenegotiate,
+} from './server/services/liveSfuProviders.ts';
+import { liveSubscriptionStore } from './server/services/liveSubscriptionStore.ts';
+import {
+  liveMallStore,
+  MALL_TRAINING_PUBLIC_QUESTIONS,
+} from './server/services/liveMallStore.ts';
+import {
+  attachExecutiveBoardroomWebSocketServer,
+  getBoardroomParticipantAuth,
+  getPublicBoardroomSummary,
+  listActiveBoardrooms,
+} from './server/services/executiveBoardroomHub.ts';
+import {
+  BOARDROOM_PLAN_CATALOG,
+  executiveBoardroomStore,
+} from './server/services/executiveBoardroomStore.ts';
+import { generateExecutiveMeetingMinutes } from './server/services/executiveAiMinutesService.ts';
 import { serverErpEngine } from './server/services/erpCoreEngine.ts';
 import {
   GOOGLE_APPS_SCRIPT_CODE,
@@ -57,6 +82,22 @@ const IS_PROD = process.env.NODE_ENV === 'production';
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
 // Dedicated public registration rate limiter (spam protection: max 10 / 10 mins per IP)
 const publicRegisterAttempts = new Map<string, { count: number; resetAt: number }>();
+// SFU signaling rate limiter (max 150 requests / 60s per IP)
+const sfuApiAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function checkSfuApiRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const entry = sfuApiAttempts.get(ip);
+  if (!entry || entry.resetAt < now) {
+    sfuApiAttempts.set(ip, { count: 1, resetAt: now + 60_000 });
+    return true;
+  }
+  if (entry.count >= 150) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
 
 function checkLoginRateLimit(ip: string): boolean {
   const now = Date.now();
@@ -467,6 +508,548 @@ async function startServer() {
     res.json({ ok: true, ...summary });
   });
 
+  // 0-Live-SFU. Cloudflare Realtime SFU & LiveKit Cloud SFU Server-Authoritative Proxy & Token Routes
+  app.options(/^\/api\/live\/sfu\//, (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.sendStatus(204);
+  });
+
+  app.get('/api/live/sfu/providers', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.json({ ok: true, ...getSfuProvidersStatus() });
+  });
+
+  app.post('/api/live/sfu/livekit/token', (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    if (!checkSfuApiRateLimit(req.ip || 'unknown')) {
+      res.status(429).json({ ok: false, error: 'LiveKit 連線請求過於頻繁，請稍候再試' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const roomId = typeof body.roomId === 'string' ? body.roomId : '';
+    const peerId = typeof body.peerId === 'string' ? body.peerId : '';
+    const liveAuth = getLiveRoomParticipantAuth(roomId, peerId);
+    const boardAuth = liveAuth ? null : getBoardroomParticipantAuth(roomId, peerId);
+    const auth = liveAuth || boardAuth;
+    if (!auth) {
+      res.status(403).json({ ok: false, error: '找不到對應的房間連線身分，請先加入直播間或高管會議室' });
+      return;
+    }
+    if (auth.sfuEngine !== 'livekit') {
+      res.status(409).json({ ok: false, error: '此房間目前未使用 LiveKit Cloud 引擎' });
+      return;
+    }
+    const canPublish = auth.role === 'host' || auth.role === 'cohost';
+    const roomPrefix = boardAuth ? 'boardroom' : 'live';
+    const tokenResult = createLiveKitAccessToken({
+      roomName: `${roomPrefix}-${auth.roomId}`,
+      identity: auth.peerId,
+      name: auth.displayName,
+      canPublish,
+      canSubscribe: true,
+    });
+    if (!tokenResult.ok) {
+      res.status(503).json({ ok: false, error: tokenResult.error });
+      return;
+    }
+    res.json({
+      ok: true,
+      url: tokenResult.url,
+      token: tokenResult.token,
+      expiresAt: tokenResult.expiresAt,
+      canPublish,
+      role: auth.role,
+    });
+  });
+
+  app.post('/api/live/sfu/cloudflare/sessions/new', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    if (!checkSfuApiRateLimit(req.ip || 'unknown')) {
+      res.status(429).json({ ok: false, error: 'Cloudflare SFU 連線請求過於頻繁，請稍候再試' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const roomId = typeof body.roomId === 'string' ? body.roomId : '';
+    const peerId = typeof body.peerId === 'string' ? body.peerId : '';
+    const auth = getLiveRoomParticipantAuth(roomId, peerId) || getBoardroomParticipantAuth(roomId, peerId);
+    if (!auth) {
+      res.status(403).json({ ok: false, error: '找不到對應的房間連線身分，請先加入直播間或高管會議室' });
+      return;
+    }
+    if (auth.sfuEngine !== 'cloudflare') {
+      res.status(409).json({ ok: false, error: '此房間目前未使用 Cloudflare Realtime 引擎' });
+      return;
+    }
+    try {
+      const result = await proxyCloudflareCreateSession(body);
+      res.status(result.status).json(result.data);
+    } catch {
+      res.status(502).json({ ok: false, error: '無法連線至 Cloudflare Realtime SFU 伺服器' });
+    }
+  });
+
+  app.post('/api/live/sfu/cloudflare/sessions/:sessionId/tracks/new', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    if (!checkSfuApiRateLimit(req.ip || 'unknown')) {
+      res.status(429).json({ ok: false, error: 'Cloudflare SFU 軌道請求過於頻繁，請稍候再試' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const roomId = typeof body.roomId === 'string' ? body.roomId : '';
+    const peerId = typeof body.peerId === 'string' ? body.peerId : '';
+    const auth = getLiveRoomParticipantAuth(roomId, peerId) || getBoardroomParticipantAuth(roomId, peerId);
+    if (!auth) {
+      res.status(403).json({ ok: false, error: '找不到對應的房間連線身分，請先加入直播間或高管會議室' });
+      return;
+    }
+    if (auth.sfuEngine !== 'cloudflare') {
+      res.status(409).json({ ok: false, error: '此房間目前未使用 Cloudflare Realtime 引擎' });
+      return;
+    }
+    const allowLocalPublish = auth.role === 'host' || auth.role === 'cohost';
+    try {
+      const result = await proxyCloudflareAddTracks(
+        String(req.params.sessionId || ''),
+        body,
+        allowLocalPublish
+      );
+      res.status(result.status).json(result.data);
+    } catch {
+      res.status(502).json({ ok: false, error: '無法連線至 Cloudflare Realtime SFU 伺服器' });
+    }
+  });
+
+  app.put('/api/live/sfu/cloudflare/sessions/:sessionId/renegotiate', async (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    if (!checkSfuApiRateLimit(req.ip || 'unknown')) {
+      res.status(429).json({ ok: false, error: 'Cloudflare SFU 重協商請求過於頻繁，請稍候再試' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const roomId = typeof body.roomId === 'string' ? body.roomId : '';
+    const peerId = typeof body.peerId === 'string' ? body.peerId : '';
+    const auth = getLiveRoomParticipantAuth(roomId, peerId) || getBoardroomParticipantAuth(roomId, peerId);
+    if (!auth) {
+      res.status(403).json({ ok: false, error: '找不到對應的房間連線身分，請先加入直播間或高管會議室' });
+      return;
+    }
+    if (auth.sfuEngine !== 'cloudflare') {
+      res.status(409).json({ ok: false, error: '此房間目前未使用 Cloudflare Realtime 引擎' });
+      return;
+    }
+    try {
+      const result = await proxyCloudflareRenegotiate(String(req.params.sessionId || ''), body);
+      res.status(result.status).json(result.data);
+    } catch {
+      res.status(502).json({ ok: false, error: '無法連線至 Cloudflare Realtime SFU 伺服器' });
+    }
+  });
+
+  // 0-Live-Subscription. LightBox Member Self-Service Live Subscription (30d Free Trial / NT$200 P2P / NT$500 Tri-Engine + 100GB Cap)
+  app.get('/api/live/subscription/me', (req, res) => {
+    const session = getRequestSession(req);
+    const queryKey = typeof req.query.accountKey === 'string' ? req.query.accountKey : '';
+    const queryName = typeof req.query.displayName === 'string' ? req.query.displayName : '';
+    const resolvedKey = session?.userId || queryKey || 'MEMBER-DEMO-01';
+    const resolvedName = session?.displayName || queryName || '光匣會員';
+    const subscription = liveSubscriptionStore.getPublicSnapshot(resolvedKey, resolvedName);
+    res.json({
+      ok: true,
+      snapshot: subscription,
+      subscription,
+      isHqAdmin: session?.role === 'HQ_STAFF',
+    });
+  });
+
+  app.post('/api/live/subscription/renewal-request', (req, res) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkPublicRegisterRateLimit(clientIp)) {
+      res.status(429).json({ ok: false, error: '送出申請過於頻繁，請稍後再試' });
+      return;
+    }
+    const session = getRequestSession(req);
+    const body = (req.body || {}) as Record<string, unknown>;
+    const accountKey = session?.userId || body.accountKey || 'MEMBER-DEMO-01';
+    const displayName = session?.displayName || body.displayName || '光匣會員';
+    const result = liveSubscriptionStore.submitRenewalRequest({
+      accountKey,
+      displayName,
+      targetPlan: body.targetPlan,
+      paymentMethod: body.paymentMethod,
+      paymentLast5: body.paymentLast5,
+      note: body.note,
+    });
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.get('/api/live/subscription/admin/list', requireHqRole, (_req, res) => {
+    res.json({ ok: true, ...liveSubscriptionStore.listAdminOverview() });
+  });
+
+  app.post(
+    '/api/live/subscription/admin/review',
+    requireHqRole,
+    verifyHqMutationOrigin,
+    (req: AuthedRequest, res) => {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const requestId = typeof body.requestId === 'string' ? body.requestId.trim() : '';
+      const action = body.action === 'reject' ? 'reject' : 'approve';
+      const result = liveSubscriptionStore.reviewRenewalRequestByHq({
+        requestId,
+        action,
+        reviewedBy: req.erpSession?.displayName || '總部財務',
+        reviewNote: typeof body.reviewNote === 'string' ? body.reviewNote : '',
+      });
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      res.json({ ...result, adminOverview: liveSubscriptionStore.listAdminOverview() });
+    }
+  );
+
+  app.post(
+    '/api/live/subscription/admin/update',
+    requireHqRole,
+    verifyHqMutationOrigin,
+    (req: AuthedRequest, res) => {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const result = liveSubscriptionStore.adminUpdateSubscription({
+        accountKey: body.accountKey,
+        displayName: body.displayName,
+        plan:
+          body.plan === 'trial_30d' || body.plan === 'standard_200' || body.plan === 'pro_500'
+            ? body.plan
+            : undefined,
+        status:
+          body.status === 'active' || body.status === 'expired' || body.status === 'suspended'
+            ? body.status
+            : undefined,
+        addDays: typeof body.addDays === 'number' ? body.addDays : undefined,
+        addSfuGb: typeof body.addSfuGb === 'number' ? body.addSfuGb : undefined,
+        resetSfuUsed: Boolean(body.resetSfuUsed),
+      });
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      res.json({ ...result, adminOverview: liveSubscriptionStore.listAdminOverview() });
+    }
+  );
+
+  // 0-Executive-Boardroom. Enterprise AI Executive Boardroom (Tri-Engine SFU + Breakout Rooms + Gemini AI Minutes + ERP TODO_T + HQ Billing)
+  app.get('/api/boardroom/subscription/me', (req, res) => {
+    const session = getRequestSession(req);
+    const queryKey = typeof req.query.companyKey === 'string' ? req.query.companyKey : '';
+    const queryName = typeof req.query.companyName === 'string' ? req.query.companyName : '';
+    const resolvedKey = session?.userId || queryKey || 'EXEC-DEMO-CORP';
+    const resolvedName = session?.displayName || queryName || '高管測試企業';
+    const snapshot = executiveBoardroomStore.getPublicSnapshot(resolvedKey, resolvedName);
+    res.json({
+      ok: true,
+      snapshot,
+      plans: BOARDROOM_PLAN_CATALOG,
+      isHqAdmin: session?.role === 'HQ_STAFF',
+      canDispatchErpTodo: Boolean(session),
+      erpTargetMid: session?.userId || null,
+    });
+  });
+
+  app.post('/api/boardroom/subscription/request', (req, res) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkPublicRegisterRateLimit(clientIp)) {
+      res.status(429).json({ ok: false, error: '送出月租申請過於頻繁，請稍候再試' });
+      return;
+    }
+    const session = getRequestSession(req);
+    const body = (req.body || {}) as Record<string, unknown>;
+    const companyKey = session?.userId || body.companyKey || 'EXEC-DEMO-CORP';
+    const companyName = session?.displayName || body.companyName || '高管測試企業';
+    const result = executiveBoardroomStore.submitBillingRequest({
+      companyKey,
+      companyName,
+      targetPlan: body.targetPlan,
+      paymentMethod: body.paymentMethod,
+      paymentRef: body.paymentRef ?? body.paymentLast5,
+      contactName: body.contactName,
+      note: body.note,
+    });
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json(result);
+  });
+
+  app.get('/api/boardroom/subscription/admin/list', requireHqRole, (_req, res) => {
+    res.json({
+      ok: true,
+      ...executiveBoardroomStore.listAdminOverview(),
+      activeRooms: listActiveBoardrooms(),
+    });
+  });
+
+  app.post(
+    '/api/boardroom/subscription/admin/review',
+    requireHqRole,
+    verifyHqMutationOrigin,
+    (req: AuthedRequest, res) => {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const requestId = typeof body.requestId === 'string' ? body.requestId.trim() : '';
+      const action = body.action === 'reject' ? 'reject' : 'approve';
+      const result = executiveBoardroomStore.reviewBillingRequestByHq({
+        requestId,
+        action,
+        reviewedBy: req.erpSession?.displayName || '總部財務',
+        reviewNote: typeof body.reviewNote === 'string' ? body.reviewNote : '',
+      });
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      res.json({
+        ...result,
+        adminOverview: executiveBoardroomStore.listAdminOverview(),
+      });
+    }
+  );
+
+  app.post(
+    '/api/boardroom/subscription/admin/update',
+    requireHqRole,
+    verifyHqMutationOrigin,
+    (req: AuthedRequest, res) => {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const validPlans = ['trial_14d', 'sme_1200', 'flagship_2900', 'private_8800'] as const;
+      const validStatuses = ['active', 'expired', 'suspended'] as const;
+      const addSfuGbRaw =
+        typeof body.addSfuGb === 'number'
+          ? body.addSfuGb
+          : typeof body.addCloudGb === 'number'
+          ? body.addCloudGb
+          : undefined;
+      const result = executiveBoardroomStore.adminUpdateSubscription({
+        companyKey: body.companyKey,
+        companyName: body.companyName,
+        plan: validPlans.includes(body.plan as any) ? (body.plan as any) : undefined,
+        status: validStatuses.includes(body.status as any) ? (body.status as any) : undefined,
+        addDays: typeof body.addDays === 'number' ? body.addDays : undefined,
+        addSfuGb: addSfuGbRaw,
+        resetSfuUsed: Boolean(body.resetSfuUsed ?? body.resetCloudUsed),
+      });
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      res.json({
+        ...result,
+        adminOverview: executiveBoardroomStore.listAdminOverview(),
+      });
+    }
+  );
+
+  app.get('/api/boardroom/rooms/:roomId', (req, res) => {
+    res.json({ ok: true, ...getPublicBoardroomSummary(String(req.params.roomId || '')) });
+  });
+
+  app.get('/api/boardroom/active', requireHqRole, (_req, res) => {
+    res.json({ ok: true, rooms: listActiveBoardrooms() });
+  });
+
+  app.get('/api/boardroom/archives', (req, res) => {
+    const session = getRequestSession(req);
+    const isHq = session?.role === 'HQ_STAFF';
+    const requestedKey = typeof req.query.companyKey === 'string' ? req.query.companyKey : '';
+    const scopeKey = isHq
+      ? requestedKey || undefined
+      : session?.userId || requestedKey || 'EXEC-DEMO-CORP';
+    res.json({
+      ok: true,
+      archives: executiveBoardroomStore.listArchives(scopeKey, isHq),
+    });
+  });
+
+  app.post('/api/boardroom/ai-minutes', async (req, res) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkSfuApiRateLimit(clientIp)) {
+      res.status(429).json({ ok: false, error: 'AI 會議紀要生成過於頻繁，請稍候再試' });
+      return;
+    }
+    const session = getRequestSession(req);
+    const body = (req.body || {}) as Record<string, unknown>;
+    const roomId = sanitizePublicText(body.roomId, 32) || 'EXEC-ADHOC';
+    const companyKey = session?.userId || sanitizePublicText(body.companyKey, 48) || 'EXEC-DEMO-CORP';
+    const meetingTitle = sanitizePublicText(body.meetingTitle, 90) || '企業高管策略例會';
+    const hostName = sanitizePublicText(body.hostName, 40) || session?.displayName || '會議主席';
+    const agenda = Array.isArray(body.agenda)
+      ? body.agenda.map((a) => sanitizePublicText(a, 120)).filter(Boolean).slice(0, 12)
+      : [];
+    const participantNames = Array.isArray(body.participants)
+      ? body.participants
+          .slice(0, 100)
+          .map((p: any) => {
+            if (typeof p === 'string') return sanitizePublicText(p, 48);
+            const name = sanitizePublicText(p?.displayName, 28);
+            const title = sanitizePublicText(p?.title, 20);
+            return name ? (title ? `${name}(${title})` : name) : '';
+          })
+          .filter(Boolean)
+      : [hostName];
+    const transcript = Array.isArray(body.transcript)
+      ? body.transcript
+          .slice(0, 400)
+          .map((t: any) => ({
+            speakerName: sanitizePublicText(t?.speakerName, 40) || '與會主管',
+            speakerTitle: sanitizePublicText(t?.speakerTitle, 40) || '',
+            roomName: sanitizePublicText(t?.roomName, 48) || '主會議室',
+            text: sanitizePublicText(t?.text, 600),
+            createdAt: typeof t?.createdAt === 'string' ? t.createdAt : new Date().toISOString(),
+          }))
+          .filter((t) => t.text.length > 0)
+      : [];
+
+    if (transcript.length === 0) {
+      res.status(400).json({ ok: false, error: '請先累積至少一則逐字稿或會議發言紀錄，再請 AI 產出高管紀要。' });
+      return;
+    }
+
+    const breakoutRoomsUsed = Array.from(
+      new Set(transcript.map((t) => t.roomName).filter((name) => name && name !== '主會議室'))
+    );
+
+    try {
+      const minutes = await generateExecutiveMeetingMinutes({
+        meetingTitle,
+        todayDateIso: new Date().toISOString().slice(0, 10),
+        agenda,
+        participants: participantNames,
+        transcript,
+      });
+
+      const archive = executiveBoardroomStore.saveMinutesArchive({
+        roomId,
+        companyKey,
+        meetingTitle,
+        hostName,
+        heldAt: new Date().toISOString(),
+        participantNames,
+        breakoutRoomsUsed,
+        transcriptCount: transcript.length,
+        executiveSummary: minutes.executiveSummary,
+        keyDecisions: minutes.keyDecisions,
+        breakoutHighlights: minutes.breakoutHighlights,
+        actionItems: minutes.actionItems,
+        risksAndFollowups: minutes.risksAndFollowups,
+        modelUsed: minutes.modelUsed,
+      });
+
+      res.json({ ok: true, archive });
+    } catch (err: any) {
+      res.status(502).json({
+        ok: false,
+        error: err?.message || 'Gemini AI 會議紀要服務暫時無法使用，請稍後重試。',
+      });
+    }
+  });
+
+  app.post(
+    '/api/boardroom/dispatch-todos',
+    requireAuth,
+    verifyHqMutationOrigin,
+    async (req: AuthedRequest, res) => {
+      const session = req.erpSession!;
+      const body = (req.body || {}) as Record<string, unknown>;
+      const requestedMid = sanitizePublicText(body.targetMid, 32).toUpperCase();
+      const targetMid = requestedMid || session.userId.toUpperCase();
+
+      if (!canAccessMemberWorkspace(session, targetMid)) {
+        res.status(403).json({ ok: false, error: '權限不足：僅能寫入本人或授權企業工作區之 ERP 代辦清單' });
+        return;
+      }
+
+      const archiveId = sanitizePublicText(body.archiveId, 48);
+      const meetingTitle = sanitizePublicText(body.meetingTitle, 80) || '高管 AI 會議決議';
+      const rawItems = Array.isArray(body.items) ? body.items.slice(0, 30) : [];
+      if (rawItems.length === 0) {
+        res.status(400).json({ ok: false, error: '請至少勾選一項高管決議待辦事項' });
+        return;
+      }
+
+      const nowIso = new Date().toISOString();
+      const createdTodos: Array<Record<string, string>> = [];
+      let gasSuccessCount = 0;
+
+      for (let i = 0; i < rawItems.length; i++) {
+        const item = rawItems[i] as Record<string, unknown>;
+        const actionId = sanitizePublicText(item.id, 48);
+        const title = sanitizePublicText(item.title, 100);
+        if (!title) continue;
+        const owner =
+          sanitizePublicText(item.ownerName ?? item.owner, 40) || session.displayName || '專案負責人';
+        const dept = sanitizePublicText(item.department, 40) || '管理部';
+        const dueDate =
+          sanitizePublicText(item.dueDate, 16) ||
+          new Date(Date.now() + 7 * 86400_000).toISOString().slice(0, 10);
+        const priorityRaw = sanitizePublicText(item.priority, 8);
+        const priority = priorityRaw === '高' || priorityRaw === '低' ? priorityRaw : '中';
+        const detail = sanitizePublicText(item.detail, 400);
+        const todoId = `TDT-${Date.now().toString(36).toUpperCase()}-${(i + 1).toString().padStart(2, '0')}`;
+
+        const record: Record<string, string> = {
+          ID: todoId,
+          狀態: '進行中',
+          事項標題: title,
+          專案名稱: `[高管例會] ${meetingTitle}`,
+          優先級: priority,
+          截止日期: dueDate,
+          提醒時間: '09:00',
+          承辦人: `${owner} (${dept})`,
+          結束時間: '',
+          詳細說明: detail || `由「${meetingTitle}」AI 會議紀要自動派工`,
+          會員MID: targetMid,
+          更新時間: nowIso,
+        };
+
+        try {
+          const saved = serverErpEngine.upsertMemberWorkspaceRecord(targetMid, 'TODO_T', record);
+          createdTodos.push(saved as Record<string, string>);
+          if (archiveId && actionId) {
+            executiveBoardroomStore.markArchiveActionDispatched(archiveId, actionId, todoId);
+          }
+          const gasOk = await Promise.race([
+            forwardErpEventToGas('upsertTodo', {
+              memberMid: targetMid,
+              todo: saved,
+            }).catch(() => false),
+            new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1800)),
+          ]);
+          if (gasOk) gasSuccessCount += 1;
+        } catch {
+          // Continue dispatching remaining items
+        }
+      }
+
+      if (createdTodos.length === 0) {
+        res.status(400).json({ ok: false, error: '沒有可寫入的有效待辦項目' });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        targetMid,
+        createdCount: createdTodos.length,
+        gasSyncedCount: gasSuccessCount,
+        todos: createdTodos,
+      });
+    }
+  );
+
   // 0-Mall. Public Real-Time Online Live Department Store Counter Directory (merged with live WS presence)
   app.get('/api/mall/booths', (_req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -596,6 +1179,171 @@ async function startServer() {
     });
     res.json({ ok: true, analytics: liveMallStore.getAnalyticsSummary() });
   });
+
+  // 0-Mall-Governance. 3-Gate Contract + Training Exam + HQ Live Supervision Routes
+  app.get('/api/mall/training/questions', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.json({ ok: true, questions: MALL_TRAINING_PUBLIC_QUESTIONS });
+  });
+
+  app.post('/api/mall/booths/:boothId/contract', (req, res) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkPublicRegisterRateLimit(clientIp)) {
+      res.status(429).json({ ok: false, error: '操作過於頻繁，請稍後再試' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const result = liveMallStore.signBoothContract(String(req.params.boothId || ''), {
+      signerName: body.signerName,
+      businessRef: body.businessRef,
+      agreedClauses: body.agreedClauses,
+    });
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json({ ...result, ...liveMallStore.listBoothsWithLiveStatus() });
+  });
+
+  app.post('/api/mall/booths/:boothId/training-exam', (req, res) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkPublicRegisterRateLimit(clientIp)) {
+      res.status(429).json({ ok: false, error: '作答過於頻繁，請稍後再試' });
+      return;
+    }
+    const body = (req.body || {}) as Record<string, unknown>;
+    const result = liveMallStore.submitTrainingExam(String(req.params.boothId || ''), {
+      answers: body.answers,
+      completedModules: body.completedModules,
+      candidateName: body.candidateName,
+    });
+    if (!result.ok) {
+      res.status(400).json(result);
+      return;
+    }
+    res.json({ ...result, ...liveMallStore.listBoothsWithLiveStatus() });
+  });
+
+  app.get('/api/mall/governance/summary', requireHqRole, (_req, res) => {
+    res.json({
+      ok: true,
+      governance: liveMallStore.getGovernanceSummary(),
+      subscriptions: liveSubscriptionStore.listAdminOverview(),
+    });
+  });
+
+  app.post(
+    '/api/mall/booths/:boothId/governance/review',
+    requireHqRole,
+    verifyHqMutationOrigin,
+    (req: AuthedRequest, res) => {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const action =
+        body.action === 'approve' ||
+        body.action === 'suspend' ||
+        body.action === 'certify_training' ||
+        body.action === 'restore'
+          ? body.action
+          : null;
+      if (!action) {
+        res.status(400).json({ ok: false, error: '無效的總部審核動作' });
+        return;
+      }
+      const boothId = String(req.params.boothId || '');
+      const result = liveMallStore.reviewBoothGovernanceByHq(boothId, {
+        action,
+        actorName: req.erpSession?.displayName || '總部督導',
+        note: typeof body.note === 'string' ? body.note : '',
+      });
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      if (action === 'suspend') {
+        const booth = liveMallStore.getBoothById(boothId);
+        if (booth?.isLive) {
+          forceEndLiveRoomByHq(
+            booth.roomId,
+            typeof body.note === 'string' && body.note.trim()
+              ? body.note.trim()
+              : '專櫃已被總部暫停開播權限',
+            req.erpSession?.displayName || '總部督導'
+          );
+        }
+      }
+      res.json({
+        ...result,
+        governance: liveMallStore.getGovernanceSummary(),
+        ...liveMallStore.listBoothsWithLiveStatus(),
+      });
+    }
+  );
+
+  app.post(
+    '/api/mall/booths/:boothId/supervise/warn',
+    requireHqRole,
+    verifyHqMutationOrigin,
+    (req: AuthedRequest, res) => {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const message =
+        typeof body.message === 'string' && body.message.trim()
+          ? body.message.trim()
+          : '請遵守雲端星光百貨直播規範，切勿誇大商品療效或引導私下交易。';
+      const actor = req.erpSession?.displayName || '總部督導';
+      const recRes = liveMallStore.recordSupervisionEvent(
+        String(req.params.boothId || ''),
+        'hq_warning',
+        actor,
+        message,
+        false
+      );
+      if (!recRes.ok) {
+        res.status(400).json(recRes);
+        return;
+      }
+      const wsRes = sendHqWarningToLiveRoom(recRes.booth.roomId, message, actor);
+      res.json({
+        ok: true,
+        deliveredLive: wsRes.ok,
+        governance: liveMallStore.getGovernanceSummary(),
+        ...liveMallStore.listBoothsWithLiveStatus(),
+      });
+    }
+  );
+
+  app.post(
+    '/api/mall/booths/:boothId/supervise/force-end',
+    requireHqRole,
+    verifyHqMutationOrigin,
+    (req: AuthedRequest, res) => {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const reason =
+        typeof body.reason === 'string' && body.reason.trim()
+          ? body.reason.trim()
+          : '違反雲端星光百貨直播合規條款，總部督導處立即強制結束本場直播。';
+      const suspendBooth = Boolean(body.suspendBooth);
+      const actor = req.erpSession?.displayName || '總部督導';
+      const recRes = liveMallStore.recordSupervisionEvent(
+        String(req.params.boothId || ''),
+        'hq_force_end',
+        actor,
+        reason,
+        suspendBooth
+      );
+      if (!recRes.ok) {
+        res.status(400).json(recRes);
+        return;
+      }
+      const ended = forceEndLiveRoomByHq(recRes.booth.roomId, reason, actor);
+      res.json({
+        ok: true,
+        wasLive: ended.wasLive,
+        suspended: suspendBooth,
+        governance: liveMallStore.getGovernanceSummary(),
+        ...liveMallStore.listBoothsWithLiveStatus(),
+      });
+    }
+  );
 
   // 0. Public Unauthenticated Onboarding Routes (Strict Input Validation + Rate Limit, Zero PII Leakage)
   app.get('/api/public/sponsor-info', (req, res) => {
@@ -2070,10 +2818,20 @@ async function startServer() {
 
   // Increase maxHeaderSize (64KB) so browsers carrying large Google/AI Studio cookies never hit HTTP 400/431
   const httpServer = http.createServer({ maxHeaderSize: 65536 }, app);
-  attachLiveRoomWebSocketServer(httpServer);
+  attachLiveRoomWebSocketServer(httpServer, {
+    checkMallBoothLivePermission: (roomId) => liveMallStore.checkBoothCanGoLiveByRoomId(roomId),
+    resolveHqSession: (req) => {
+      const sess = getRequestSession(req as Request);
+      if (sess && sess.role === 'HQ_STAFF') {
+        return { displayName: sess.displayName, userId: sess.userId };
+      }
+      return null;
+    },
+  });
+  attachExecutiveBoardroomWebSocketServer(httpServer);
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`[Confidential ERP Server] Listening on http://0.0.0.0:${PORT} (mode=${IS_PROD ? 'production' : 'development'}, ws=/ws/live)`);
+    console.log(`[Confidential ERP Server] Listening on http://0.0.0.0:${PORT} (mode=${IS_PROD ? 'production' : 'development'}, ws=/ws/live,/ws/boardroom)`);
     // Shared cold-start hydration promise (awaited by login/session/workspace reads so Render sleep never resets activated systems)
     void triggerSharedHydration('startup');
   });

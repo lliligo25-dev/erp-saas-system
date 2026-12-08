@@ -255,6 +255,7 @@ interface MemberFiveStarWorkspaceProps {
   onOpenBreakfastSystem?: () => void;
   onOpenHairSalonSystem?: () => void;
   onOpenLightBoxStudio?: () => void;
+  onOpenBoardroom?: () => void;
   onNodesChanged?: () => void;
   onNavigateToRegisterWithClient?: (client: {
     name: string;
@@ -532,6 +533,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
   onOpenBreakfastSystem,
   onOpenHairSalonSystem,
   onOpenLightBoxStudio,
+  onOpenBoardroom,
   onNodesChanged,
   onNavigateToRegisterWithClient,
   unifiedTopBar,
@@ -2840,14 +2842,34 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
               setAiQuickMenuOpen(false);
             },
           },
+          ...(onOpenBoardroom
+            ? [
+                {
+                  id: 'ai-menu-executive-boardroom',
+                  category: '企業高管與專業模組',
+                  subTag: '月租專業版',
+                  title: '企業高管 AI 會議室',
+                  desc: '多人簡報、分組討論、即時逐字稿與 Gemini AI 寫入 ERP 代辦',
+                  countLabel: '14天體驗',
+                  actionHint: '點擊進入',
+                  imageUrl: resolveAiModuleCoverImage('TODO'),
+                  primaryLabel: '開啟',
+                  highlight: true,
+                  onPrimaryClick: () => {
+                    setAiQuickMenuOpen(false);
+                    onOpenBoardroom();
+                  },
+                } as AiMenuVisualCardItem,
+              ]
+            : []),
           ...(onOpenBreakfastSystem
             ? [
                 {
                   id: 'ai-menu-breakfast-pos',
-                  category: '餐飲與訂購',
-                  subTag: '餐飲門市',
-                  title: '專屬早餐店 POS 系統',
-                  desc: '掃碼點餐、菜單編輯與廚房出餐',
+                  category: '企業高管與專業模組',
+                  subTag: '獨立模組專業版',
+                  title: '專屬早餐店 POS 系統（專業版）',
+                  desc: '掃碼點餐、菜單編輯、廚房出餐、收銀結帳與原料進銷存',
                   countLabel: '30天體驗',
                   actionHint: '點擊進入',
                   imageUrl: resolveAiModuleCoverImage('BREAKFAST'),

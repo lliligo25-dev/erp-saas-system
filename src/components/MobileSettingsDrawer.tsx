@@ -23,6 +23,7 @@ import {
   Scissors,
   Camera,
   Store,
+  Video,
 } from 'lucide-react';
 import type { AuthSession } from '../types/erp';
 import type { NavItem } from './Header';
@@ -61,6 +62,7 @@ interface MobileSettingsDrawerProps {
   onOpenHairSalonSystem?: () => void;
   onOpenLightBoxStudio?: () => void;
   onOpenLiveMall?: () => void;
+  onOpenBoardroom?: () => void;
 }
 
 const ROLE_TITLES: Record<AuthSession['role'], string> = {
@@ -103,6 +105,7 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
   onOpenHairSalonSystem,
   onOpenLightBoxStudio,
   onOpenLiveMall,
+  onOpenBoardroom,
 }) => {
   useEffect(() => {
     if (!isOpen) return;
@@ -353,11 +356,37 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
           </div>
 
           {/* Section 4: Industry System & Share/Deploy Quick Actions */}
-          {(onOpenLiveMall || onOpenBreakfastSystem || onOpenHairSalonSystem || onOpenLightBoxStudio || onOpenShareModal || onOpenDeployModal) && (
+          {(onOpenBoardroom || onOpenLiveMall || onOpenBreakfastSystem || onOpenHairSalonSystem || onOpenLightBoxStudio || onOpenShareModal || onOpenDeployModal) && (
             <div className="space-y-2 pt-2 border-t border-slate-800/80">
               <div className="text-[11px] font-semibold text-slate-400 px-1">
-                專屬行業系統與工具
+                獨立專業版模組與工具
               </div>
+              {onOpenBoardroom && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenBoardroom();
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 bg-indigo-950/60 hover:bg-indigo-900/60 text-indigo-100 border border-indigo-500/55 transition-colors cursor-pointer"
+                >
+                  <Video className="w-4 h-4 shrink-0 text-indigo-400" />
+                  <span>企業高管 AI 會議室｜月租專業版</span>
+                </button>
+              )}
+              {onOpenBreakfastSystem && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenBreakfastSystem();
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-200 border border-amber-500/50 transition-colors cursor-pointer"
+                >
+                  <UtensilsCrossed className="w-4 h-4 shrink-0 text-amber-400" />
+                  <span>{loadBreakfastPosCustomTexts().systemTitle}｜獨立模組專業版</span>
+                </button>
+              )}
               {onOpenLiveMall && (
                 <button
                   type="button"
@@ -382,19 +411,6 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
                 >
                   <Camera className="w-4 h-4 shrink-0 text-[#E5A93B]" />
                   <span>光匣｜專業拍照與錄影</span>
-                </button>
-              )}
-              {onOpenBreakfastSystem && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenBreakfastSystem();
-                  }}
-                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-200 border border-amber-500/50 transition-colors cursor-pointer"
-                >
-                  <UtensilsCrossed className="w-4 h-4 shrink-0 text-amber-400" />
-                  <span>{loadBreakfastPosCustomTexts().systemTitle}</span>
                 </button>
               )}
               {onOpenHairSalonSystem && (

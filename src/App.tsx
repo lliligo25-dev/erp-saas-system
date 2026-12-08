@@ -56,7 +56,7 @@ import { LineInAppBanner } from './components/LineInAppBanner';
 import { MobileSettingsDrawer } from './components/MobileSettingsDrawer';
 import { MobileDeviceShell, MobilePhonePreset } from './components/MobileDeviceShell';
 import welcomeSplashImg from './assets/images/welcome_splash_1795778610216.jpg';
-import { Search, RotateCcw, ShieldCheck, Menu, Camera, Store } from 'lucide-react';
+import { Search, RotateCcw, ShieldCheck, Menu, Camera, Store, Video, UtensilsCrossed } from 'lucide-react';
 import type { LightBoxErpContext, LightBoxMediaItem } from './services/lightBoxMediaStore';
 import {
   NATIVE_PUBLISHED_EVENT,
@@ -109,6 +109,11 @@ const LightBoxLiveRoomView = lazy(() =>
 const LiveDepartmentMallView = lazy(() =>
   import('./components/LiveDepartmentMallView').then((m) => ({
     default: m.LiveDepartmentMallView,
+  }))
+);
+const ExecutiveBoardroomView = lazy(() =>
+  import('./components/boardroom/ExecutiveBoardroomView').then((m) => ({
+    default: m.ExecutiveBoardroomView,
   }))
 );
 
@@ -213,6 +218,23 @@ export default function App() {
     return {
       active: p === 'mall' || p === 'department' || Boolean(b && !p),
       boothId: b,
+    };
+  });
+  const [boardroomPortalParam, setBoardroomPortalParam] = useState<{
+    active: boolean;
+    roomId: string;
+  }>(() => {
+    if (typeof window === 'undefined') return { active: false, roomId: '' };
+    const sp = new URLSearchParams(window.location.search);
+    const p = (sp.get('portal') || '').trim().toLowerCase();
+    const r = (sp.get('room') || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9-]/g, '')
+      .slice(0, 24);
+    return {
+      active: p === 'boardroom' || p === 'meeting' || p === 'exec',
+      roomId: r,
     };
   });
 
@@ -779,6 +801,7 @@ export default function App() {
           <LightBoxLiveRoomView
             initialRoomId={liveRoomPortalParam.roomId}
             defaultDisplayName={session?.displayName || ''}
+            accountKey={session?.userId || ''}
             onExit={() => {
               setLiveRoomPortalParam({ active: false, roomId: '' });
               if (typeof window !== 'undefined') {
@@ -820,6 +843,43 @@ export default function App() {
               }
             }}
             exitLabel={session ? '返回主系統' : '前往登入入口'}
+          />
+        </Suspense>
+      </div>
+    );
+  }
+
+  // Standalone Independent Pro Module: Enterprise Executive AI Boardroom (?portal=boardroom&room=EXEC-XXXXXX)
+  if (boardroomPortalParam.active) {
+    return (
+      <div className="min-h-screen bg-[#0B1120] text-slate-100">
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center text-sm font-semibold text-slate-200">
+              正在啟動「企業高管 AI 會議室｜月租專業版」...
+            </div>
+          }
+        >
+          <ExecutiveBoardroomView
+            initialRoomId={boardroomPortalParam.roomId}
+            companyKey={session?.userId || null}
+            companyName={session?.displayName || null}
+            defaultDisplayName={session?.displayName || null}
+            defaultTitle={session?.role === 'HQ_STAFF' ? '總部高階主管' : '企業主管'}
+            isHqAdmin={session?.role === 'HQ_STAFF'}
+            onOpenBreakfastSystem={() => {
+              setBoardroomPortalParam({ active: false, roomId: '' });
+              setShowBreakfastPortal(true);
+            }}
+            onExit={() => {
+              setBoardroomPortalParam({ active: false, roomId: '' });
+              if (typeof window !== 'undefined') {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('portal');
+                url.searchParams.delete('room');
+                window.history.replaceState({}, '', url.toString());
+              }
+            }}
           />
         </Suspense>
       </div>
@@ -1107,6 +1167,11 @@ export default function App() {
                 ? undefined
                 : () => setLiveMallPortalParam({ active: true, boothId: '' })
             }
+            onOpenBoardroom={
+              lockedPortalRole
+                ? undefined
+                : () => setBoardroomPortalParam({ active: true, roomId: '' })
+            }
           />
         )}
       </>
@@ -1136,6 +1201,11 @@ export default function App() {
           lockedPortalRole
             ? undefined
             : () => setLiveMallPortalParam({ active: true, boothId: '' })
+        }
+        onOpenBoardroom={
+          lockedPortalRole
+            ? undefined
+            : () => setBoardroomPortalParam({ active: true, roomId: '' })
         }
       />
     );
@@ -1270,10 +1340,17 @@ export default function App() {
           ))}
           <button
             type="button"
+            onClick={() => setBoardroomPortalParam({ active: true, roomId: '' })}
+            className="px-3 py-1.5 rounded-md font-semibold transition-colors cursor-pointer whitespace-nowrap bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-200 border border-indigo-500/45"
+          >
+            開啟企業高管 AI 會議室 (月租專業版)
+          </button>
+          <button
+            type="button"
             onClick={() => setShowBreakfastPortal(true)}
             className="px-3 py-1.5 rounded-md font-semibold transition-colors cursor-pointer whitespace-nowrap bg-amber-600/20 hover:bg-amber-600/35 text-amber-300 border border-amber-500/40"
           >
-            開啟獨立專屬早餐店系統 (500元 · 1×5)
+            開啟早餐店 POS 系統 (獨立模組專業版)
           </button>
         </div>
       );
@@ -1446,11 +1523,64 @@ export default function App() {
             {renderHqSubNav()}
 
             {currentTab === 'overview' && (
-              <OverviewView
-                stats={stats}
-                onNavigate={setCurrentTab}
-                onOpenRegister={() => setCurrentTab('registration')}
-              />
+              <div className="space-y-6">
+                {/* Independent Pro Modules Hub (Executive AI Boardroom + Breakfast POS Pro) */}
+                <section className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div>
+                      <h2 className="text-sm font-semibold text-white">獨立模組專業版中心</h2>
+                      <p className="text-xs text-slate-400">
+                        共用本系統三引擎 SFU、ERP 代辦寫入與總部月租收費管理，一鍵切換啟動
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="rounded-lg border border-indigo-500/45 bg-slate-950/90 p-4 flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 text-sm font-semibold text-indigo-200">
+                          <Video className="w-4 h-4 text-indigo-400 shrink-0" />
+                          <span className="truncate">企業高管 AI 會議室（月租專業版）</span>
+                        </div>
+                        <p className="text-xs text-slate-400 mt-1">
+                          多人簡報、分組討論、即時逐字稿、Gemini AI 紀要直寫 ERP TODO_T 與全公司月租收費
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setBoardroomPortalParam({ active: true, roomId: '' })}
+                        className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shrink-0 cursor-pointer transition-colors"
+                      >
+                        開啟會議室
+                      </button>
+                    </div>
+
+                    <div className="rounded-lg border border-amber-500/45 bg-slate-950/90 p-4 flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 text-sm font-semibold text-amber-200">
+                          <UtensilsCrossed className="w-4 h-4 text-amber-400 shrink-0" />
+                          <span className="truncate">早餐店 POS 智慧點餐（獨立模組專業版）</span>
+                        </div>
+                        <p className="text-xs text-slate-400 mt-1">
+                          掃碼點餐、KDS 廚房出餐、收銀結帳、原料進銷存、500 元月租閉環與獨立樣本匯出
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowBreakfastPortal(true)}
+                        className="px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold shrink-0 cursor-pointer transition-colors"
+                      >
+                        開啟早餐 POS
+                      </button>
+                    </div>
+                  </div>
+                </section>
+
+                <OverviewView
+                  stats={stats}
+                  onNavigate={setCurrentTab}
+                  onOpenRegister={() => setCurrentTab('registration')}
+                />
+              </div>
             )}
 
             {currentTab === 'member_portal' && (
@@ -1604,6 +1734,7 @@ export default function App() {
                 onOpenBreakfastSystem={() => setShowBreakfastPortal(true)}
                 onOpenHairSalonSystem={() => setShowHairSalonPortal(true)}
                 onOpenLightBoxStudio={() => setShowLightBoxStudio(true)}
+                onOpenBoardroom={() => setBoardroomPortalParam({ active: true, roomId: '' })}
                 onNavigateToRegisterWithClient={(client) => {
                   setPrefillRegClient(client);
                   setCurrentTab('registration');
@@ -1761,12 +1892,29 @@ export default function App() {
         }
         onOpenLightBoxStudio={() => setShowLightBoxStudio(true)}
         onOpenLiveMall={() => setLiveMallPortalParam({ active: true, boothId: '' })}
+        onOpenBoardroom={() => setBoardroomPortalParam({ active: true, roomId: '' })}
       />
 
       {/* HQ-Only Floating Bottom Quick Toolbar & Global Lookup Modal */}
       {session.role === 'HQ_STAFF' && (
         <>
-          <aside aria-label="總部工具列" className="fixed bottom-4 right-4 z-30 flex items-center gap-2">
+          <aside aria-label="總部工具列" className="fixed bottom-4 right-4 z-30 flex flex-wrap justify-end items-center gap-2">
+            <button
+              onClick={() => setBoardroomPortalParam({ active: true, roomId: '' })}
+              className="px-3.5 py-2 bg-indigo-950/95 hover:bg-indigo-900 border border-indigo-500/75 text-indigo-100 text-xs font-semibold rounded-lg shadow-lg flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <Video className="w-3.5 h-3.5 text-indigo-400" />
+              <span>高管 AI 會議室</span>
+            </button>
+
+            <button
+              onClick={() => setShowBreakfastPortal(true)}
+              className="px-3.5 py-2 bg-amber-950/95 hover:bg-amber-900 border border-amber-500/70 text-amber-100 text-xs font-semibold rounded-lg shadow-lg flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <UtensilsCrossed className="w-3.5 h-3.5 text-amber-400" />
+              <span>早餐 POS 專業版</span>
+            </button>
+
             <button
               onClick={() => setLiveMallPortalParam({ active: true, boothId: '' })}
               className="px-3.5 py-2 bg-[#1B1915]/95 hover:bg-[#26221B] border border-[#D4A553]/75 text-[#F4F1EA] text-xs font-semibold rounded-lg shadow-lg flex items-center gap-2 cursor-pointer transition-colors"

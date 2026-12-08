@@ -18,6 +18,7 @@ import {
   Radio,
   RefreshCw,
   Search,
+  ShieldCheck,
   ShoppingBag,
   Store,
   TrendingUp,
@@ -47,6 +48,12 @@ import {
   MallPerformanceDashboardView,
   type MallAnalyticsSummaryClient,
 } from './mall/MallPerformanceDashboardView';
+import {
+  BoothComplianceModal,
+  getComplianceBadgeMeta,
+  MallHqSupervisionPanel,
+  type PublicMallBoothCompliance,
+} from './mall/MallComplianceAndSupervisionViews';
 import {
   listLightBoxMedia,
   type LightBoxMediaItem,
@@ -109,6 +116,7 @@ export interface LiveMallBoothItem {
   totalOrders?: number;
   totalSalesNtd?: number;
   hostCommissionNtd?: number;
+  compliance?: PublicMallBoothCompliance;
 }
 
 export interface LiveDepartmentMallViewProps {
@@ -203,10 +211,13 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Workspace Mode: Brand Directory vs Live Sales & Commission Analytics
-  const [mallViewMode, setMallViewMode] = useState<'directory' | 'analytics'>('directory');
+  // Workspace Mode: Brand Directory vs Live Sales & Commission Analytics vs Contract/Training/HQ Supervision
+  const [mallViewMode, setMallViewMode] = useState<'directory' | 'analytics' | 'governance'>(
+    'directory'
+  );
   const [analytics, setAnalytics] = useState<MallAnalyticsSummaryClient | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [complianceBooth, setComplianceBooth] = useState<LiveMallBoothItem | null>(null);
 
   // Navigation & Filters
   const [selectedFloor, setSelectedFloor] = useState<'ALL' | MallFloorId>('ALL');
@@ -255,9 +266,9 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
   const [lightBoxVideos, setLightBoxVideos] = useState<LightBoxMediaItem[]>([]);
   const [playingVideo, setPlayingVideo] = useState<{ id: string; title: string } | null>(null);
 
-  // Active Live Broadcast / Viewer Session launched directly from a Booth
+  // Active Live Broadcast / Viewer / HQ Silent Supervisor Session launched directly from a Booth
   const [activeLiveSession, setActiveLiveSession] = useState<{
-    mode: 'host' | 'viewer';
+    mode: 'host' | 'viewer' | 'supervisor';
     booth: LiveMallBoothItem;
   } | null>(null);
 
@@ -634,7 +645,7 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
           (b: LiveMallBoothItem) => b.boothId === data.booth.boothId
         );
         if (createdItem) {
-          openBoothDetail(createdItem);
+          setComplianceBooth(createdItem);
         }
       }
     } catch {
@@ -644,16 +655,17 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
     }
   };
 
-  // If user entered a Booth's Live Broadcast / 2-Way Video Room, render it full-screen
+  // If user entered a Booth's Live Broadcast / 2-Way Video / HQ Silent Supervision Room, render it full-screen
   if (activeLiveSession) {
     const { mode, booth } = activeLiveSession;
     return (
       <div className="min-h-[100dvh] h-[100dvh] bg-[#0B0C0E] text-[#F3F4F6] flex flex-col overflow-hidden">
         <LightBoxLiveRoomView
-          initialRoomId={mode === 'viewer' ? booth.roomId : ''}
+          initialRoomId={mode !== 'host' ? booth.roomId : ''}
           presetRoomId={mode === 'host' ? booth.roomId : ''}
           presetTitle={`${booth.floorId} ${booth.name}`}
           presetScenario={booth.defaultScenario}
+          supervisorMode={mode === 'supervisor'}
           presetProduct={{
             title: booth.signatureItem.title,
             price: booth.signatureItem.priceNtd,
@@ -661,13 +673,21 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
             imageUrl: COVER_IMAGE_MAP[booth.coverKey],
           }}
           defaultDisplayName={
-            mode === 'host' ? booth.hostName : defaultDisplayName || '專櫃貴賓'
+            mode === 'host'
+              ? booth.hostName
+              : mode === 'supervisor'
+              ? '總部督導員'
+              : defaultDisplayName || '專櫃貴賓'
           }
           onExit={() => {
             setActiveLiveSession(null);
             void fetchMallBooths(true);
           }}
-          exitLabel={`返回百貨大廳（${booth.boothId}）`}
+          exitLabel={
+            mode === 'supervisor'
+              ? `結束靜默巡房（${booth.boothId}）`
+              : `返回百貨大廳（${booth.boothId}）`
+          }
         />
       </div>
     );
@@ -867,6 +887,18 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
                   </span>
                 )}
               </button>
+              <button
+                type="button"
+                onClick={() => setMallViewMode('governance')}
+                className={`h-9 px-4 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap ${
+                  mallViewMode === 'governance'
+                    ? 'bg-[#D4A553] text-[#0E0F12]'
+                    : 'text-[#B8B2A6] hover:text-white'
+                }`}
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>合約培訓與總部督導台</span>
+              </button>
             </div>
 
             {analytics && (
@@ -888,7 +920,46 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
             )}
           </div>
 
-          {mallViewMode === 'analytics' ? (
+          {mallViewMode === 'governance' ? (
+            <MallHqSupervisionPanel
+              onSilentWatchBooth={(govBooth) => {
+                const matched = booths.find(
+                  (b) => b.boothId.toUpperCase() === govBooth.boothId.toUpperCase()
+                );
+                if (matched) {
+                  setActiveLiveSession({ mode: 'supervisor', booth: matched });
+                  return;
+                }
+                setActiveLiveSession({
+                  mode: 'supervisor',
+                  booth: {
+                    boothId: govBooth.boothId,
+                    roomId: govBooth.roomId,
+                    floorId: (govBooth.floorId as MallFloorId) || '1F',
+                    name: govBooth.name,
+                    brandSubtitle: '總部督導巡房',
+                    tagline: '',
+                    hostName: govBooth.hostName || '櫃長',
+                    ownerCode: govBooth.ownerCode || '',
+                    businessHours: '',
+                    coverKey: 'mall_beauty',
+                    defaultScenario: 'live_commerce',
+                    signatureItem: { title: '', priceNtd: 0, unitLabel: '', note: '' },
+                    highlights: [],
+                    createdAt: new Date().toISOString(),
+                    isLive: true,
+                    liveParticipantCount: govBooth.liveParticipantCount || 1,
+                    liveCohostCount: 0,
+                    reservationCount: 0,
+                    compliance: govBooth.compliance,
+                  },
+                });
+              }}
+              onBoothsChanged={() => {
+                void fetchMallBooths(true);
+              }}
+            />
+          ) : mallViewMode === 'analytics' ? (
             <MallPerformanceDashboardView
               analytics={analytics}
               loading={analyticsLoading}
@@ -1185,20 +1256,33 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
 
                               <button
                                 type="button"
-                                onClick={() =>
-                                  hasYoutubeLive || booth.isLive
-                                    ? openBoothDetail(booth)
-                                    : setActiveLiveSession({ mode: 'host', booth })
-                                }
+                                onClick={() => {
+                                  if (hasYoutubeLive || booth.isLive) {
+                                    openBoothDetail(booth);
+                                  } else if (
+                                    booth.compliance &&
+                                    booth.compliance.status !== 'approved'
+                                  ) {
+                                    setComplianceBooth(booth);
+                                  } else {
+                                    setActiveLiveSession({ mode: 'host', booth });
+                                  }
+                                }}
                                 className="h-10 px-3 rounded-lg bg-white/5 hover:bg-white/10 border border-white/15 text-[#E5E0D5] text-xs font-semibold whitespace-nowrap cursor-pointer inline-flex items-center justify-center gap-1.5 transition-colors"
                               >
                                 {hasYoutubeLive || booth.isLive ? (
                                   <Store className="w-3.5 h-3.5 text-[#D4A553]" />
+                                ) : booth.compliance && booth.compliance.status !== 'approved' ? (
+                                  <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
                                 ) : (
                                   <Video className="w-3.5 h-3.5 text-[#D4A553]" />
                                 )}
                                 <span>
-                                  {hasYoutubeLive || booth.isLive ? '專櫃與綁定' : '櫃長開燈開播'}
+                                  {hasYoutubeLive || booth.isLive
+                                    ? '專櫃與綁定'
+                                    : booth.compliance && booth.compliance.status !== 'approved'
+                                    ? getComplianceBadgeMeta(booth.compliance.status).label
+                                    : '櫃長開燈開播'}
                                 </span>
                               </button>
                             </div>
@@ -1516,18 +1600,50 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
                     </div>
                   ) : null}
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const target = activeBooth;
-                      setActiveBooth(null);
-                      setActiveLiveSession({ mode: 'host', booth: target });
-                    }}
-                    className="w-full h-11 rounded-xl bg-[#D4A553] hover:bg-[#C39341] text-[#0E0F12] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
-                  >
-                    <Video className="w-4 h-4" />
-                    <span>我是櫃長：開啟 1080p 低延遲視訊直播</span>
-                  </button>
+                  {activeBooth.compliance && activeBooth.compliance.status !== 'approved' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = activeBooth;
+                        setActiveBooth(null);
+                        setComplianceBooth(target);
+                      }}
+                      className="w-full h-11 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#0E0F12] text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                    >
+                      <ShieldCheck className="w-4 h-4" />
+                      <span>
+                        前往完成簽約／培訓認證（目前：
+                        {getComplianceBadgeMeta(activeBooth.compliance.status).label}）
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = activeBooth;
+                          setActiveBooth(null);
+                          setActiveLiveSession({ mode: 'host', booth: target });
+                        }}
+                        className="w-full h-11 rounded-xl bg-[#D4A553] hover:bg-[#C39341] text-[#0E0F12] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                      >
+                        <Video className="w-4 h-4" />
+                        <span>我是櫃長：開啟 1080p 低延遲視訊直播</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const target = activeBooth;
+                          setActiveBooth(null);
+                          setComplianceBooth(target);
+                        }}
+                        className="w-full h-9 rounded-lg bg-white/5 hover:bg-white/10 border border-white/15 text-[#B8B2A6] text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>檢視簽約規範、培訓成績與總部認證紀錄</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {/* Host YouTube Live Stream Binding Card */}
@@ -1914,6 +2030,30 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
             } else {
               void fetchMallAnalytics(true);
             }
+          }}
+        />
+      )}
+
+      {/* 3-Gate Mall Contract, Training Exam & HQ Approval Modal */}
+      {complianceBooth && (
+        <BoothComplianceModal
+          booth={{
+            boothId: complianceBooth.boothId,
+            name: complianceBooth.name,
+            hostName: complianceBooth.hostName,
+            compliance: complianceBooth.compliance || {
+              status: 'pending_contract',
+              contractSigned: false,
+              contractNumber: '',
+              contractSignerName: '',
+              trainingCompleted: false,
+              trainingScore: 0,
+              warningCount: 0,
+            },
+          }}
+          onClose={() => setComplianceBooth(null)}
+          onUpdated={() => {
+            void fetchMallBooths(true);
           }}
         />
       )}
