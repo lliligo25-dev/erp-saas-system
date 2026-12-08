@@ -6,6 +6,8 @@
 import crypto from 'node:crypto';
 import type http from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
+import { resolveEffectiveSfuEngine, type LiveSfuEngine } from './liveSfuProviders.ts';
+import { liveSubscriptionStore } from './liveSubscriptionStore.ts';
 
 export type LiveRoomScenario =
   | 'live_commerce'
@@ -15,6 +17,11 @@ export type LiveRoomScenario =
   | 'meeting';
 
 export type LiveParticipantRole = 'host' | 'cohost' | 'viewer';
+
+export interface CloudflarePeerTrackBundle {
+  sessionId: string;
+  tracks: Array<{ trackName: string; kind: 'audio' | 'video' }>;
+}
 
 export interface LiveRoomParticipant {
   peerId: string;
@@ -57,6 +64,7 @@ export interface PublicLiveRoomSnapshot {
   roomId: string;
   title: string;
   scenario: LiveRoomScenario;
+  sfuEngine: LiveSfuEngine;
   hostPeerId: string;
   hostName: string;
   autoApproveCohost: boolean;
@@ -66,6 +74,7 @@ export interface PublicLiveRoomSnapshot {
   pinnedProduct: LivePinnedProduct | null;
   chat: LiveChatMessage[];
   likeCount: number;
+  cloudflareTracks: Record<string, CloudflarePeerTrackBundle>;
 }
 
 interface ConnectedPeer {
@@ -73,6 +82,7 @@ interface ConnectedPeer {
   socket: WebSocket;
   displayName: string;
   role: LiveParticipantRole;
+  isHqSupervisor?: boolean;
   joinedAt: string;
   micMuted: boolean;
   camOff: boolean;
@@ -86,6 +96,9 @@ interface InternalLiveRoom {
   roomId: string;
   title: string;
   scenario: LiveRoomScenario;
+  sfuEngine: LiveSfuEngine;
+  isMallBooth: boolean;
+  hostAccountKey?: string;
   hostPeerId: string;
   hostToken: string;
   hostName: string;
@@ -93,6 +106,7 @@ interface InternalLiveRoom {
   createdAt: string;
   peers: Map<string, ConnectedPeer>;
   cohostRequests: Map<string, LiveCohostRequest>;
+  cloudflareTracks: Map<string, CloudflarePeerTrackBundle>;
   pinnedProduct: LivePinnedProduct | null;
   chat: LiveChatMessage[];
   likeCount: number;
@@ -166,19 +180,29 @@ function sendJson(ws: WebSocket, payload: Record<string, unknown>): void {
 }
 
 function serializeRoom(room: InternalLiveRoom): PublicLiveRoomSnapshot {
-  const participants: LiveRoomParticipant[] = Array.from(room.peers.values()).map((p) => ({
-    peerId: p.peerId,
-    displayName: p.displayName,
-    role: p.role,
-    joinedAt: p.joinedAt,
-    micMuted: p.micMuted,
-    camOff: p.camOff,
-  }));
+  const participants: LiveRoomParticipant[] = Array.from(room.peers.values())
+    .filter((p) => !p.isHqSupervisor)
+    .map((p) => ({
+      peerId: p.peerId,
+      displayName: p.displayName,
+      role: p.role,
+      joinedAt: p.joinedAt,
+      micMuted: p.micMuted,
+      camOff: p.camOff,
+    }));
+
+  const cloudflareTracks: Record<string, CloudflarePeerTrackBundle> = {};
+  for (const [pid, bundle] of room.cloudflareTracks.entries()) {
+    if (room.peers.has(pid)) {
+      cloudflareTracks[pid] = bundle;
+    }
+  }
 
   return {
     roomId: room.roomId,
     title: room.title,
     scenario: room.scenario,
+    sfuEngine: room.sfuEngine,
     hostPeerId: room.hostPeerId,
     hostName: room.hostName,
     autoApproveCohost: room.autoApproveCohost,
@@ -188,6 +212,7 @@ function serializeRoom(room: InternalLiveRoom): PublicLiveRoomSnapshot {
     pinnedProduct: room.pinnedProduct,
     chat: room.chat,
     likeCount: room.likeCount,
+    cloudflareTracks,
   };
 }
 
@@ -244,13 +269,14 @@ export interface ActiveLiveRoomItem {
 export function listActiveLiveRooms(): ActiveLiveRoomItem[] {
   const result: ActiveLiveRoomItem[] = [];
   for (const room of rooms.values()) {
-    if (room.peers.size === 0) continue;
+    const publicPeers = Array.from(room.peers.values()).filter((p) => !p.isHqSupervisor);
+    if (publicPeers.length === 0) continue;
     result.push({
       roomId: room.roomId,
       title: room.title,
       scenario: room.scenario,
       hostName: room.hostName,
-      participantCount: room.peers.size,
+      participantCount: publicPeers.length,
       cohostCount: countActiveCohosts(room),
       pinnedProduct: room.pinnedProduct,
       createdAt: room.createdAt,
@@ -264,6 +290,7 @@ export function getPublicLiveRoomSummary(rawRoomId: string): {
   roomId: string;
   title?: string;
   scenario?: LiveRoomScenario;
+  sfuEngine?: LiveSfuEngine;
   hostName?: string;
   participantCount?: number;
   createdAt?: string;
@@ -277,13 +304,112 @@ export function getPublicLiveRoomSummary(rawRoomId: string): {
     roomId: room.roomId,
     title: room.title,
     scenario: room.scenario,
+    sfuEngine: room.sfuEngine,
     hostName: room.hostName,
     participantCount: room.peers.size,
     createdAt: room.createdAt,
   };
 }
 
-export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketServer {
+/**
+ * Server-authoritative membership and role check used by /api/live/sfu/* endpoints.
+ */
+export function getLiveRoomParticipantAuth(
+  rawRoomId: string,
+  rawPeerId: string
+): {
+  roomId: string;
+  peerId: string;
+  role: LiveParticipantRole;
+  displayName: string;
+  sfuEngine: LiveSfuEngine;
+} | null {
+  const roomId = sanitizeRoomId(rawRoomId);
+  const peerId = typeof rawPeerId === 'string' ? rawPeerId.trim() : '';
+  if (!roomId || !peerId) return null;
+  const room = rooms.get(roomId);
+  if (!room) return null;
+  const peer = room.peers.get(peerId);
+  if (!peer) return null;
+  return {
+    roomId: room.roomId,
+    peerId: peer.peerId,
+    role: peer.role,
+    displayName: peer.displayName,
+    sfuEngine: room.sfuEngine,
+  };
+}
+
+export interface LiveRoomHubHooks {
+  checkMallBoothLivePermission?: (roomId: string) => { allowed: boolean; reason?: string };
+  resolveHqSession?: (req: http.IncomingMessage) => { displayName: string; userId: string } | null;
+}
+
+/**
+ * HQ Supervision: Sends a real-time yellow-card compliance warning directly to the host (and cohosts).
+ */
+export function sendHqWarningToLiveRoom(
+  rawRoomId: string,
+  message: string,
+  supervisorName: string
+): { ok: true; deliveredToPeers: number } | { ok: false; error: string } {
+  const roomId = sanitizeRoomId(rawRoomId);
+  const room = rooms.get(roomId);
+  if (!room) {
+    return { ok: false, error: '該專櫃目前未在線上開播，警告已寫入合規稽核紀錄。' };
+  }
+  const cleanMsg = sanitizeText(message, 200) || '請遵守雲端星光百貨直播話術與商品揭露規範。';
+  const cleanActor = sanitizeText(supervisorName, 40) || '總部督導';
+  const issuedAt = new Date().toISOString();
+  let deliveredToPeers = 0;
+
+  for (const peer of room.peers.values()) {
+    if (peer.role === 'host' || peer.role === 'cohost' || peer.isHqSupervisor) {
+      sendJson(peer.socket, {
+        type: 'hq:warning',
+        message: cleanMsg,
+        supervisorName: cleanActor,
+        issuedAt,
+      });
+      deliveredToPeers += 1;
+    }
+  }
+  return { ok: true, deliveredToPeers };
+}
+
+/**
+ * HQ Supervision: Immediately terminates an active live room and notifies all connected participants.
+ */
+export function forceEndLiveRoomByHq(
+  rawRoomId: string,
+  reason: string,
+  supervisorName: string
+): { ok: true; wasLive: boolean } {
+  const roomId = sanitizeRoomId(rawRoomId);
+  const room = rooms.get(roomId);
+  if (!room) {
+    return { ok: true, wasLive: false };
+  }
+  const cleanReason =
+    sanitizeText(reason, 200) || '此專櫃直播因違反雲端星光百貨規範，已由總部督導處強制結束。';
+  const cleanActor = sanitizeText(supervisorName, 40) || '總部督導';
+
+  broadcastRoom(room, {
+    type: 'room:ended',
+    forcedByHq: true,
+    supervisorName: cleanActor,
+    reason: `【總部督導處強制下播】${cleanReason}`,
+  });
+
+  if (room.cleanupTimer) clearTimeout(room.cleanupTimer);
+  rooms.delete(roomId);
+  return { ok: true, wasLive: true };
+}
+
+export function attachLiveRoomWebSocketServer(
+  server: http.Server,
+  hooks: LiveRoomHubHooks = {}
+): WebSocketServer {
   const wss = new WebSocketServer({
     noServer: true,
     maxPayload: 384 * 1024, // 384KB max WS frame (covers thumbnail + SDP safely)
@@ -313,11 +439,40 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
     });
   }, 25_000);
 
+  // Periodic 30-second metering for independent Pro-500 cloud SFU rooms (protects 100GB monthly cap)
+  const meteringTimer = setInterval(() => {
+    for (const room of rooms.values()) {
+      if (room.isMallBooth || !room.hostAccountKey) continue;
+      const publicPeers = Array.from(room.peers.values()).filter((p) => !p.isHqSupervisor);
+      if (publicPeers.length === 0) continue;
+      const viewers = Math.max(0, publicPeers.length - 1);
+      const estimatedGb =
+        room.sfuEngine === 'cloudflare' || room.sfuEngine === 'livekit'
+          ? Math.max(1, viewers) * 0.0075
+          : 0;
+      const usage = liveSubscriptionStore.recordCloudSfuUsage(room.hostAccountKey, 0.5, estimatedGb);
+      if (usage.quotaExhausted && (room.sfuEngine === 'cloudflare' || room.sfuEngine === 'livekit')) {
+        const hostPeer = room.peers.get(room.hostPeerId);
+        if (hostPeer) {
+          sendJson(hostPeer.socket, {
+            type: 'hq:warning',
+            message:
+              '本月 100 GB 雲端高速流量額度已達上限，下次開播將自動切回「內建 P2P 直連」不爆帳（可隨時加購 +100 GB 流量包）。',
+            supervisorName: '系統流量防護',
+            issuedAt: new Date().toISOString(),
+          });
+        }
+      }
+    }
+  }, 30_000);
+
   wss.on('close', () => {
     clearInterval(heartbeat);
+    clearInterval(meteringTimer);
   });
 
-  wss.on('connection', (ws) => {
+  wss.on('connection', (ws, request) => {
+    const hqSession = hooks.resolveHqSession ? hooks.resolveHqSession(request) : null;
     let activeRoomId: string | null = null;
     let activePeerId: string | null = null;
 
@@ -333,6 +488,7 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
       if (!peer) return;
       room.peers.delete(leavingPeerId);
       room.cohostRequests.delete(leavingPeerId);
+      room.cloudflareTracks.delete(leavingPeerId);
 
       broadcastRoom(room, {
         type: 'peer:left',
@@ -432,10 +588,56 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
           likeWindowCount: 0,
         };
 
+        const isMallBooth = Boolean(requestedId && requestedId.startsWith('MALL-'));
+        let sfuEngine: LiveSfuEngine = 'mesh';
+        let hostAccountKey: string | undefined;
+        let policyNotice: string | undefined;
+
+        if (isMallBooth) {
+          // Cloud Starlight Department Store booth: enforce 3-gate contract + training + HQ approval
+          if (hooks.checkMallBoothLivePermission) {
+            const gate = hooks.checkMallBoothLivePermission(roomId);
+            if (!gate.allowed) {
+              sendJson(ws, {
+                type: 'error',
+                code: 'MALL_COMPLIANCE_REQUIRED',
+                message:
+                  gate.reason ||
+                  '雲端星光百貨專櫃須先完成簽約、教育培訓與總部核准後方可開播。',
+              });
+              return;
+            }
+          }
+          sfuEngine = resolveEffectiveSfuEngine(msg.sfuEngine);
+        } else {
+          // Independent LightBox room: enforce 30-day trial / NT$200 P2P / NT$500 Tri-Engine + 100GB cap
+          const entitlement = liveSubscriptionStore.checkHostEntitlement(
+            msg.accountKey,
+            msg.sfuEngine,
+            hostName
+          );
+          if (!entitlement.allowed) {
+            sendJson(ws, {
+              type: 'error',
+              code: 'SUBSCRIPTION_REQUIRED',
+              message:
+                entitlement.reason ||
+                '您的光匣直播方案已到期，請續約 NT$ 200 標準版或升級 NT$ 500 專業版後再開播。',
+            });
+            return;
+          }
+          hostAccountKey = entitlement.accountKey;
+          sfuEngine = entitlement.resolvedEngine;
+          policyNotice = entitlement.downgradedToMeshReason;
+        }
+
         const room: InternalLiveRoom = {
           roomId,
           title,
           scenario,
+          sfuEngine,
+          isMallBooth,
+          hostAccountKey,
           hostPeerId: peerId,
           hostToken,
           hostName,
@@ -443,6 +645,7 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
           createdAt: nowIso,
           peers: new Map([[peerId, hostPeer]]),
           cohostRequests: new Map(),
+          cloudflareTracks: new Map(),
           pinnedProduct: null,
           likeCount: 0,
           chat: [
@@ -451,7 +654,9 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
               senderId: 'system',
               senderName: '系統通知',
               role: 'system',
-              text: `直播間「${title}」已開啟！分享 QR Code 或連結即可讓家人、長輩或客人加入觀看與視訊連麥。`,
+              text: isMallBooth
+                ? `雲端星光百貨專櫃「${title}」已開播！本專櫃受總部督導認證保障，歡迎安心互動喊單。`
+                : `直播間「${title}」已開啟！分享 QR Code 或連結即可讓家人、長輩或客人加入觀看與視訊連麥。`,
               createdAt: nowIso,
             },
           ],
@@ -465,6 +670,7 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
           type: 'room:created',
           peerId,
           hostToken,
+          policyNotice,
           room: serializeRoom(room),
         });
         return;
@@ -499,6 +705,7 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
           providedHostToken.length === room.hostToken.length &&
           crypto.timingSafeEqual(Buffer.from(providedHostToken), Buffer.from(room.hostToken));
 
+        const wantsSilentSupervisor = Boolean(msg.supervisorMode) && Boolean(hqSession);
         const peerId = generatePeerId();
         const role: LiveParticipantRole = isReconnectingHost ? 'host' : 'viewer';
         const nowIso = new Date().toISOString();
@@ -511,8 +718,11 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
         const peer: ConnectedPeer = {
           peerId,
           socket: ws,
-          displayName,
+          displayName: wantsSilentSupervisor
+            ? `總部督導（${hqSession?.displayName || '稽核員'}）`
+            : displayName,
           role,
+          isHqSupervisor: wantsSilentSupervisor,
           joinedAt: nowIso,
           micMuted: false,
           camOff: false,
@@ -529,8 +739,29 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
           type: 'room:joined',
           peerId,
           role,
+          supervisorMode: wantsSilentSupervisor,
           room: serializeRoom(room),
         });
+
+        if (wantsSilentSupervisor) {
+          // Silent HQ supervision: ask host/cohosts to stream to supervisor without broadcasting join chat
+          const hostPeer = room.peers.get(room.hostPeerId);
+          if (hostPeer) {
+            sendJson(hostPeer.socket, {
+              type: 'peer:joined',
+              silentSupervisor: true,
+              participant: {
+                peerId: peer.peerId,
+                displayName: '系統訊號節點',
+                role: 'viewer',
+                joinedAt: peer.joinedAt,
+                micMuted: true,
+                camOff: true,
+              },
+            });
+          }
+          return;
+        }
 
         broadcastRoom(
           room,
@@ -668,6 +899,7 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
           sender.role = 'viewer';
           sender.micMuted = false;
           sender.camOff = false;
+          room.cloudflareTracks.delete(sender.peerId);
           pushSystemChat(room, `「${sender.displayName}」已結束連麥，回到觀看席`);
           broadcastRoom(room, { type: 'cohost:ended', peerId: sender.peerId });
           broadcastRoom(room, { type: 'room:state', room: serializeRoom(room) });
@@ -744,11 +976,36 @@ export function attachLiveRoomWebSocketServer(server: http.Server): WebSocketSer
         return;
       }
 
+      // Cloudflare Realtime SFU publisher track announcement (host or approved cohost only)
+      if (type === 'sfu:cf:announce') {
+        if (sender.role !== 'host' && sender.role !== 'cohost') return;
+        const sessionId = typeof msg.sessionId === 'string' ? msg.sessionId.trim() : '';
+        if (!/^[a-zA-Z0-9_-]{8,128}$/.test(sessionId)) return;
+        const rawTracks = Array.isArray(msg.tracks) ? msg.tracks : [];
+        const cleanTracks: Array<{ trackName: string; kind: 'audio' | 'video' }> = [];
+        for (const t of rawTracks.slice(0, 6)) {
+          if (!t || typeof t !== 'object') continue;
+          const rec = t as Record<string, unknown>;
+          const trackName = typeof rec.trackName === 'string' ? rec.trackName.trim() : '';
+          const kind = rec.kind === 'audio' || rec.kind === 'video' ? rec.kind : null;
+          if (!kind || !/^[a-zA-Z0-9._:-]{1,96}$/.test(trackName)) continue;
+          cleanTracks.push({ trackName, kind });
+        }
+        if (cleanTracks.length === 0) {
+          room.cloudflareTracks.delete(sender.peerId);
+        } else {
+          room.cloudflareTracks.set(sender.peerId, { sessionId, tracks: cleanTracks });
+        }
+        broadcastRoom(room, { type: 'room:state', room: serializeRoom(room) });
+        return;
+      }
+
       if (type === 'cohost:revoke') {
         const targetPeerId = typeof msg.targetPeerId === 'string' ? msg.targetPeerId.trim() : '';
         const target = room.peers.get(targetPeerId);
         if (!target || target.role !== 'cohost') return;
         target.role = 'viewer';
+        room.cloudflareTracks.delete(target.peerId);
         sendJson(target.socket, { type: 'cohost:revoked' });
         broadcastRoom(room, { type: 'cohost:ended', peerId: target.peerId });
         pushSystemChat(room, `主播已結束「${target.displayName}」的連麥通話`);

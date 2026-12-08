@@ -12,13 +12,18 @@ import {
   Briefcase,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronUp,
+  Cloud,
   Copy,
   Eye,
   EyeOff,
+  Gauge,
   Globe,
+  Heart,
   HeartHandshake,
   LayoutGrid,
+  Maximize2,
   MessageSquare,
   Mic,
   MicOff,
@@ -27,9 +32,13 @@ import {
   Pin,
   QrCode,
   Radio,
+  RefreshCw,
   Send,
+  Shield,
   ShoppingBag,
+  SlidersHorizontal,
   Store,
+  Sun,
   SwitchCamera,
   UserCheck,
   Users,
@@ -42,6 +51,36 @@ import {
 import type { LightBoxMediaItem } from '../../services/lightBoxMediaStore';
 import { renderVirtualStudioSource } from '../../services/lightBoxCanvasEngine';
 import { OFFICIAL_SHARED_APP_URL } from '../../services/rolePortalUrlService';
+import {
+  buildBeautyVideoFilter,
+  DEFAULT_BEAUTY_LIGHT,
+  getPipDimensions,
+  getSignalQuality,
+  getSplitGridRowsStyle,
+  playLiveChime,
+  type BeautyLightSettings,
+  type ChatFontSizePreset,
+  type ChatOpacityPreset,
+  type MobileVideoLayoutMode,
+  type PipSizePreset,
+  type SplitRatioPreset,
+} from './liveRoomAudioAndHelpers';
+import { LiveStudioPreferencesSheet } from './LiveStudioPreferencesSheet';
+import {
+  CloudflareRealtimeSfuTransport,
+  fetchSfuProvidersStatus,
+  LiveKitSfuTransport,
+  type CloudflarePeerTrackBundle,
+  type LiveSfuEngine,
+  type LiveSfuEnginePreference,
+  type SfuProvidersStatus,
+  type UnifiedSfuTransport,
+} from '../../services/liveSfuClient';
+import { buildAuthHeaders } from '../../services/confidentialApiClient';
+import {
+  LightBoxSubscriptionCard,
+  type LightBoxSubscriptionSnapshot,
+} from './LightBoxSubscriptionCard';
 
 export type LiveRoomScenario =
   | 'live_commerce'
@@ -101,6 +140,9 @@ interface PublicLiveRoomSnapshot {
   cohostRequests: LiveCohostRequest[];
   pinnedProduct: LivePinnedProduct | null;
   chat: LiveChatMessage[];
+  likeCount?: number;
+  sfuEngine?: LiveSfuEngine;
+  cloudflareTracks?: Record<string, CloudflarePeerTrackBundle>;
 }
 
 export interface LightBoxLiveRoomViewProps {
@@ -117,6 +159,10 @@ export interface LightBoxLiveRoomViewProps {
     imageUrl?: string;
   } | null;
   defaultDisplayName?: string;
+  /** Independent member / operator key for LightBox NT$200/500 subscription & 100GB quota metering */
+  accountKey?: string;
+  /** True when HQ supervisor enters a live Mall booth in silent patrol mode */
+  supervisorMode?: boolean;
   latestItem?: LightBoxMediaItem | null;
   /** Optional callback to grab the live optical LightBox canvas+mic stream when embedded in LightBox */
   getLightBoxHostStream?: () => MediaStream | null;
@@ -187,7 +233,190 @@ const RTC_CONFIG: RTCConfiguration = {
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
   ],
+  bundlePolicy: 'max-bundle',
+  rtcpMuxPolicy: 'require',
 };
+
+export type LiveQualityPreset = 'ultra_low' | 'hd_balanced' | 'uhd_1080p';
+
+interface QualityPresetConfig {
+  id: LiveQualityPreset;
+  label: string;
+  shortLabel: string;
+  specLabel: string;
+  desc: string;
+  width: number;
+  height: number;
+  frameRate: number;
+  maxBitrate: number;
+  degradationPreference: RTCDegradationPreference;
+  contentHint: 'motion' | 'detail';
+  playoutDelaySec: number;
+  jitterBufferMs: number;
+}
+
+const QUALITY_PRESET_CONFIG: Record<LiveQualityPreset, QualityPresetConfig> = {
+  ultra_low: {
+    id: 'ultra_low',
+    label: '極速零延遲',
+    shortLabel: '極速',
+    specLabel: '720p · 30fps · 1.8M',
+    desc: '將緩衝壓至毫秒級並優先維持流暢幀率，最適合雙向視訊通話、長輩照護與即時對話。',
+    width: 1280,
+    height: 720,
+    frameRate: 30,
+    maxBitrate: 1_800_000,
+    degradationPreference: 'maintain-framerate',
+    contentHint: 'motion',
+    playoutDelaySec: 0.04,
+    jitterBufferMs: 40,
+  },
+  hd_balanced: {
+    id: 'hd_balanced',
+    label: '標準高清',
+    shortLabel: '高清',
+    specLabel: '720p · 30fps · 2.5M',
+    desc: '兼顧清晰度與行動網路穩定度，適合戶外 4G/5G 直播或一般走動介紹。',
+    width: 1280,
+    height: 720,
+    frameRate: 30,
+    maxBitrate: 2_500_000,
+    degradationPreference: 'balanced',
+    contentHint: 'detail',
+    playoutDelaySec: 0.08,
+    jitterBufferMs: 80,
+  },
+  uhd_1080p: {
+    id: 'uhd_1080p',
+    label: '超清 1080p',
+    shortLabel: '1080p',
+    specLabel: '1080p · 30fps · 4.2M',
+    desc: '鎖定高解析度與高碼率細節銳利輸出，最適合商品特寫、珠寶工藝、生鮮精品帶貨。',
+    width: 1920,
+    height: 1080,
+    frameRate: 30,
+    maxBitrate: 4_200_000,
+    degradationPreference: 'maintain-resolution',
+    contentHint: 'detail',
+    playoutDelaySec: 0.1,
+    jitterBufferMs: 100,
+  },
+};
+
+const QUALITY_PRESET_ORDER: LiveQualityPreset[] = ['ultra_low', 'hd_balanced', 'uhd_1080p'];
+
+function getDefaultQualityForScenario(sc: LiveRoomScenario): LiveQualityPreset {
+  return sc === 'live_commerce' || sc === 'personal_shop' ? 'uhd_1080p' : 'ultra_low';
+}
+
+function applyTrackContentHints(stream: MediaStream, preset: LiveQualityPreset): void {
+  const cfg = QUALITY_PRESET_CONFIG[preset];
+  stream.getVideoTracks().forEach((track) => {
+    try {
+      if ('contentHint' in track) {
+        (track as MediaStreamTrack & { contentHint: string }).contentHint = cfg.contentHint;
+      }
+    } catch {
+      // ignore unsupported browsers
+    }
+  });
+  stream.getAudioTracks().forEach((track) => {
+    try {
+      if ('contentHint' in track) {
+        (track as MediaStreamTrack & { contentHint: string }).contentHint = 'speech';
+      }
+    } catch {
+      // ignore unsupported browsers
+    }
+  });
+}
+
+function preferHardwareLowLatencyCodec(pc: RTCPeerConnection): void {
+  try {
+    if (
+      typeof RTCRtpSender === 'undefined' ||
+      typeof RTCRtpSender.getCapabilities !== 'function'
+    ) {
+      return;
+    }
+    const caps = RTCRtpSender.getCapabilities('video');
+    if (!caps?.codecs || caps.codecs.length === 0) return;
+    const h264 = caps.codecs.filter((c) => c.mimeType.toLowerCase() === 'video/h264');
+    const vp8 = caps.codecs.filter((c) => c.mimeType.toLowerCase() === 'video/vp8');
+    const rest = caps.codecs.filter(
+      (c) =>
+        c.mimeType.toLowerCase() !== 'video/h264' &&
+        c.mimeType.toLowerCase() !== 'video/vp8'
+    );
+    const prioritized = [...h264, ...vp8, ...rest];
+    pc.getTransceivers().forEach((transceiver) => {
+      const kind = transceiver.sender?.track?.kind || transceiver.receiver?.track?.kind;
+      if (kind === 'video' && typeof transceiver.setCodecPreferences === 'function') {
+        try {
+          transceiver.setCodecPreferences(prioritized);
+        } catch {
+          // ignore codec preference restrictions on specific browsers
+        }
+      }
+    });
+  } catch {
+    // ignore unsupported browsers
+  }
+}
+
+async function applySenderQualityParameters(
+  pc: RTCPeerConnection,
+  preset: LiveQualityPreset
+): Promise<void> {
+  const cfg = QUALITY_PRESET_CONFIG[preset];
+  const senders = pc.getSenders();
+  for (const sender of senders) {
+    if (!sender.track || sender.track.kind !== 'video') continue;
+    try {
+      const params = sender.getParameters();
+      if (!params.encodings || params.encodings.length === 0) {
+        params.encodings = [{}];
+      }
+      params.degradationPreference = cfg.degradationPreference;
+      params.encodings[0] = {
+        ...params.encodings[0],
+        maxBitrate: cfg.maxBitrate,
+        maxFramerate: cfg.frameRate,
+        priority: 'high',
+        networkPriority: 'high',
+      };
+      await sender.setParameters(params);
+    } catch {
+      // ignore transient setParameters rejections while negotiating
+    }
+  }
+}
+
+function applyLowLatencyReceiverHints(
+  receiver: RTCRtpReceiver | null | undefined,
+  preset: LiveQualityPreset
+): void {
+  if (!receiver) return;
+  const cfg = QUALITY_PRESET_CONFIG[preset];
+  const ext = receiver as RTCRtpReceiver & {
+    playoutDelayHint?: number;
+    jitterBufferTarget?: number;
+  };
+  try {
+    if ('playoutDelayHint' in ext) {
+      ext.playoutDelayHint = cfg.playoutDelaySec;
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    if ('jitterBufferTarget' in ext) {
+      ext.jitterBufferTarget = cfg.jitterBufferMs;
+    }
+  } catch {
+    // ignore
+  }
+}
 
 const LIVE_PUBLIC_ORIGIN_STORAGE_KEY = 'erp_lightbox_live_public_origin_v1';
 
@@ -252,6 +481,32 @@ function getNameplatePositionClass(pos: TileNameplatePosition, compact: boolean)
   return 'top-2.5 left-2.5 max-w-[78%]';
 }
 
+interface SignalStrengthBarsProps {
+  bars: 0 | 1 | 2 | 3 | 4;
+  colorClass: string;
+  label?: string;
+}
+
+const SignalStrengthBars: React.FC<SignalStrengthBarsProps> = ({ bars, colorClass, label }) => {
+  const heights = ['h-1.5', 'h-2', 'h-2.5', 'h-3'];
+  return (
+    <span
+      className={`inline-flex items-end gap-[2px] ${colorClass}`}
+      title={label ? `訊號狀態：${label}` : undefined}
+      aria-label={label ? `訊號狀態 ${label}` : '連線訊號'}
+    >
+      {heights.map((h, idx) => (
+        <span
+          key={h}
+          className={`w-[2.5px] rounded-full ${h} ${
+            idx < bars ? 'bg-current' : 'bg-white/25'
+          }`}
+        />
+      ))}
+    </span>
+  );
+};
+
 interface RemoteVideoTileProps {
   stream: MediaStream;
   label: string;
@@ -259,6 +514,7 @@ interface RemoteVideoTileProps {
   isMutedAudio: boolean;
   isPrimary?: boolean;
   remoteCamOff?: boolean;
+  remoteMicMuted?: boolean;
   canRevoke?: boolean;
   onRevoke?: () => void;
   fullBleed?: boolean;
@@ -276,6 +532,7 @@ const RemoteVideoTile: React.FC<RemoteVideoTileProps> = ({
   isMutedAudio,
   isPrimary = false,
   remoteCamOff = false,
+  remoteMicMuted = false,
   canRevoke = false,
   onRevoke,
   fullBleed = false,
@@ -401,6 +658,12 @@ const RemoteVideoTile: React.FC<RemoteVideoTileProps> = ({
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0" />
           {!compact && <span className="shrink-0 text-white/85">{badge}</span>}
           <span className="text-[#E5A93B] truncate">{label}</span>
+          {remoteMicMuted && (
+            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-rose-600/90 text-[9px] text-white shrink-0">
+              <MicOff className="w-2.5 h-2.5" />
+              {!compact && <span>對方靜音</span>}
+            </span>
+          )}
           {shouldRenderKick && !compact && fullBleed && (
             <button
               type="button"
@@ -413,6 +676,17 @@ const RemoteVideoTile: React.FC<RemoteVideoTileProps> = ({
               請下麥
             </button>
           )}
+        </div>
+      )}
+
+      {remoteMicMuted && !shouldRenderNameplate && (
+        <div
+          className={`absolute ${
+            compact ? 'bottom-1.5 right-1.5 p-1' : 'bottom-3 left-3 px-2.5 py-1'
+          } rounded-lg bg-rose-600/90 backdrop-blur-sm border border-rose-300/40 text-white text-[11px] font-bold inline-flex items-center gap-1 shadow-md`}
+        >
+          <MicOff className="w-3.5 h-3.5" />
+          {!compact && <span>對方已靜音</span>}
         </div>
       )}
 
@@ -440,6 +714,7 @@ interface LocalVideoSurfaceProps {
   roleLabel: string;
   displayName: string;
   isVirtualFallback: boolean;
+  videoFilter?: string;
   fullBleed?: boolean;
   compact?: boolean;
   compactHint?: string;
@@ -456,6 +731,7 @@ const LocalVideoSurface: React.FC<LocalVideoSurfaceProps> = ({
   roleLabel,
   displayName,
   isVirtualFallback,
+  videoFilter,
   fullBleed = false,
   compact = false,
   compactHint,
@@ -495,6 +771,7 @@ const LocalVideoSurface: React.FC<LocalVideoSurfaceProps> = ({
         autoPlay
         playsInline
         muted
+        style={videoFilter ? { filter: videoFilter } : undefined}
         className={`w-full h-full object-cover ${mirrored ? '-scale-x-100' : ''} ${
           camOff ? 'opacity-20' : ''
         }`}
@@ -553,6 +830,8 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
   presetScenario,
   presetProduct = null,
   defaultDisplayName = '',
+  accountKey = '',
+  supervisorMode = false,
   latestItem = null,
   getLightBoxHostStream,
   onExit,
@@ -562,6 +841,23 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
 }) => {
   const cleanInitialRoomId = initialRoomId.trim().toUpperCase();
   const cleanPresetRoomId = presetRoomId.trim().toUpperCase();
+  const isMallBoothMode = cleanPresetRoomId.startsWith('MALL-');
+  const resolvedAccountKey = useMemo(() => {
+    if (accountKey.trim()) return accountKey.trim();
+    if (typeof window !== 'undefined') {
+      const storageKey = 'lightbox_independent_live_account_v1';
+      try {
+        const saved = window.localStorage.getItem(storageKey);
+        if (saved && saved.trim()) return saved.trim();
+        const generated = `MEM-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+        window.localStorage.setItem(storageKey, generated);
+        return generated;
+      } catch {
+        return 'MEMBER-GUEST';
+      }
+    }
+    return 'MEMBER-GUEST';
+  }, [accountKey]);
   const initialScenarioMeta =
     SCENARIO_PRESETS.find((s) => s.id === presetScenario) || SCENARIO_PRESETS[0];
 
@@ -598,6 +894,27 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
   const [speakerMuted, setSpeakerMuted] = useState(false);
   const [cameraFacing, setCameraFacing] = useState<'user' | 'environment'>('user');
   const [switchingCamera, setSwitchingCamera] = useState(false);
+  const [qualityPreset, setQualityPreset] = useState<LiveQualityPreset>(() =>
+    getDefaultQualityForScenario(initialScenarioMeta.id)
+  );
+  const [switchingQuality, setSwitchingQuality] = useState(false);
+  const [liveStats, setLiveStats] = useState<{
+    width: number;
+    height: number;
+    fps: number;
+    rttMs: number | null;
+  } | null>(null);
+  const [sfuProviders, setSfuProviders] = useState<SfuProvidersStatus | null>(null);
+  const [sfuPreference, setSfuPreference] = useState<LiveSfuEnginePreference>('auto');
+  const [subscription, setSubscription] = useState<LightBoxSubscriptionSnapshot | null>(null);
+  const [isHqAdmin, setIsHqAdmin] = useState(false);
+  const [hqWarningBanner, setHqWarningBanner] = useState<{
+    message: string;
+    issuerName: string;
+    issuedAt: string;
+    warningCount: number;
+  } | null>(null);
+  const autoJoinedSupervisorRef = useRef(false);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [isUsingVirtualFallback, setIsUsingVirtualFallback] = useState(false);
   const [cohostPending, setCohostPending] = useState(false);
@@ -606,10 +923,36 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
   // Mobile Live Studio HUD & Slide-Up Sheet State
   const [cleanMode, setCleanMode] = useState(false);
   const [mobileSheet, setMobileSheet] = useState<
-    null | 'chat' | 'people' | 'product' | 'endConfirm'
+    null | 'chat' | 'people' | 'product' | 'prefs' | 'endConfirm'
   >(null);
-  const [mobileVideoLayout, setMobileVideoLayout] = useState<'pip' | 'split'>('pip');
+  const [prefsInitialTab, setPrefsInitialTab] = useState<
+    'layout' | 'light' | 'interact' | 'quality'
+  >('layout');
+  const [desktopPrefsOpen, setDesktopPrefsOpen] = useState(false);
+  const [mobileVideoLayout, setMobileVideoLayout] = useState<MobileVideoLayoutMode>('pip');
+  const [splitRatio, setSplitRatio] = useState<SplitRatioPreset>('50_50');
+  const [pipSize, setPipSize] = useState<PipSizePreset>('md');
+  const [pipPos, setPipPos] = useState<{ x: number; y: number } | null>(null);
   const [mobilePipSwapped, setMobilePipSwapped] = useState(false);
+
+  // Simplicity, Elder Mode, Auto-Hide, Chat & Product Customization
+  const [elderSimpleMode, setElderSimpleMode] = useState<boolean>(Boolean(isSenior));
+  const [autoHideControls, setAutoHideControls] = useState(false);
+  const [hudAutoHidden, setHudAutoHidden] = useState(false);
+  const [chimeEnabled, setChimeEnabled] = useState(true);
+  const [chatFontSize, setChatFontSize] = useState<ChatFontSizePreset>('md');
+  const [chatOpacity, setChatOpacity] = useState<ChatOpacityPreset>('medium');
+  const [productCollapsed, setProductCollapsed] = useState(false);
+  const [beautyLight, setBeautyLight] = useState<BeautyLightSettings>(() => ({
+    ...DEFAULT_BEAUTY_LIGHT,
+  }));
+
+  // Connection Health, Reconnect & Floating Like Hearts
+  const [wsStatus, setWsStatus] = useState<'connected' | 'reconnecting' | 'offline'>('connected');
+  const [reconnectAttempt, setReconnectAttempt] = useState(0);
+  const [floatingHearts, setFloatingHearts] = useState<
+    Array<{ id: string; color: string; drift: number; rightOffset: number; size: number }>
+  >([]);
 
   // Share QR, Public Live Server & Side Panel State
   const isPrivateDevHost = useMemo(() => isPrivateAiStudioDevHost(), []);
@@ -653,9 +996,12 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
 
   // Refs for WebSocket, WebRTC, local media & virtual fallback animation
   const rootRef = useRef<HTMLDivElement | null>(null);
+  const mobileStageRef = useRef<HTMLDivElement | null>(null);
   const manualMobileLayoutRef = useRef(false);
   const wsRef = useRef<WebSocket | null>(null);
   const pcsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
+  const sfuTransportRef = useRef<UnifiedSfuTransport | null>(null);
+  const activeSfuEngineRef = useRef<LiveSfuEngine>('mesh');
   const localStreamRef = useRef<MediaStream | null>(null);
   const ownsLocalStreamRef = useRef<boolean>(false);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -663,11 +1009,36 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
   const myPeerIdRef = useRef<string>('');
   const myRoleRef = useRef<LiveParticipantRole>('viewer');
   const roomStateRef = useRef<PublicLiveRoomSnapshot | null>(null);
+  const phaseRef = useRef<'lobby' | 'connecting' | 'live'>(phase);
+  const hostTokenRef = useRef<string>('');
+  const activeRoomIdRef = useRef<string>('');
+  const intentionalCloseRef = useRef<boolean>(false);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const reconnectAttemptRef = useRef<number>(0);
+  const chimeEnabledRef = useRef<boolean>(true);
+  const prevPendingCountRef = useRef<number>(0);
+  const autoHideTimerRef = useRef<number | null>(null);
+  const pipDragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    moved: boolean;
+  } | null>(null);
+  const qualityPresetRef = useRef<LiveQualityPreset>(
+    getDefaultQualityForScenario(initialScenarioMeta.id)
+  );
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    phaseRef.current = phase;
     onPhaseChange?.(phase);
   }, [onPhaseChange, phase]);
+
+  useEffect(() => {
+    chimeEnabledRef.current = chimeEnabled;
+  }, [chimeEnabled]);
 
   useEffect(() => {
     myPeerIdRef.current = myPeerId;
@@ -680,6 +1051,10 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
   useEffect(() => {
     roomStateRef.current = roomState;
   }, [roomState]);
+
+  useEffect(() => {
+    qualityPresetRef.current = qualityPreset;
+  }, [qualityPreset]);
 
   // Fetch room metadata if landing via QR link (?portal=live&room=...)
   useEffect(() => {
@@ -697,14 +1072,148 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
     };
   }, [cleanInitialRoomId]);
 
+  // Fetch server-side SFU provider readiness (Cloudflare Realtime / LiveKit Cloud / Built-in P2P)
+  useEffect(() => {
+    let alive = true;
+    void fetchSfuProvidersStatus(effectiveLiveOrigin).then((status) => {
+      if (alive && status) {
+        setSfuProviders(status);
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [effectiveLiveOrigin]);
+
+  // Fetch independent LightBox member subscription (30d trial / NT$200 / NT$500 + 100GB cap)
+  useEffect(() => {
+    if (isMallBoothMode || cleanInitialRoomId) return;
+    let alive = true;
+    const base = effectiveLiveOrigin ? effectiveLiveOrigin.replace(/\/+$/, '') : '';
+    const params = new URLSearchParams({
+      accountKey: resolvedAccountKey,
+      displayName: defaultDisplayName.trim() || '光匣主播',
+    });
+    fetch(`${base}/api/live/subscription/me?${params.toString()}`, {
+      credentials: 'include',
+      headers: buildAuthHeaders(),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!alive || !data?.ok || !data.snapshot) return;
+        setSubscription(data.snapshot as LightBoxSubscriptionSnapshot);
+        setIsHqAdmin(Boolean(data.isHqAdmin));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [cleanInitialRoomId, defaultDisplayName, effectiveLiveOrigin, isMallBoothMode, resolvedAccountKey]);
+
   // Live elapsed clock
   useEffect(() => {
     if (phase !== 'live') {
       setElapsedSec(0);
+      setLiveStats(null);
       return;
     }
     const id = window.setInterval(() => setElapsedSec((prev) => prev + 1), 1000);
     return () => window.clearInterval(id);
+  }, [phase]);
+
+  // Real-time WebRTC resolution, FPS & round-trip latency (RTT ms) telemetry via pc.getStats()
+  useEffect(() => {
+    if (phase !== 'live') return;
+    let alive = true;
+    const pollStats = async () => {
+      let width = 0;
+      let height = 0;
+      let fps = 0;
+      let bestRttMs: number | null = null;
+
+      const localVideoTrack = localStreamRef.current?.getVideoTracks()[0];
+      if (localVideoTrack && typeof localVideoTrack.getSettings === 'function') {
+        const settings = localVideoTrack.getSettings();
+        if (typeof settings.width === 'number') width = settings.width;
+        if (typeof settings.height === 'number') height = settings.height;
+        if (typeof settings.frameRate === 'number') fps = Math.round(settings.frameRate);
+      }
+
+      const pcs = Array.from(pcsRef.current.values());
+      for (const pc of pcs) {
+        if (pc.connectionState === 'closed') continue;
+        try {
+          const stats = await pc.getStats();
+          stats.forEach((report) => {
+            if (
+              report.type === 'candidate-pair' &&
+              (report as { state?: string; nominated?: boolean; currentRoundTripTime?: number }).state === 'succeeded' &&
+              typeof (report as { currentRoundTripTime?: number }).currentRoundTripTime === 'number'
+            ) {
+              const rtt = Math.round(
+                ((report as { currentRoundTripTime: number }).currentRoundTripTime) * 1000
+              );
+              if (bestRttMs === null || rtt < bestRttMs) {
+                bestRttMs = rtt;
+              }
+            }
+            if (
+              (report.type === 'outbound-rtp' || report.type === 'inbound-rtp') &&
+              (report as { kind?: string }).kind === 'video'
+            ) {
+              const r = report as {
+                frameWidth?: number;
+                frameHeight?: number;
+                framesPerSecond?: number;
+              };
+              if (!width && typeof r.frameWidth === 'number' && r.frameWidth > 0) {
+                width = r.frameWidth;
+              }
+              if (!height && typeof r.frameHeight === 'number' && r.frameHeight > 0) {
+                height = r.frameHeight;
+              }
+              if (typeof r.framesPerSecond === 'number' && r.framesPerSecond > 0) {
+                fps = Math.round(r.framesPerSecond);
+              }
+            }
+          });
+        } catch {
+          // ignore transient stats error
+        }
+      }
+
+      if (sfuTransportRef.current) {
+        try {
+          const sfuStats = await sfuTransportRef.current.getLiveStats();
+          if (sfuStats.rttMs !== null) {
+            bestRttMs = bestRttMs === null ? sfuStats.rttMs : Math.min(bestRttMs, sfuStats.rttMs);
+          }
+          if (!width && sfuStats.resolution) {
+            const match = sfuStats.resolution.match(/(\d+)×(\d+)(?:\s*·\s*(\d+)fps)?/);
+            if (match) {
+              width = Number(match[1]) || 0;
+              height = Number(match[2]) || 0;
+              if (match[3]) fps = Number(match[3]) || fps;
+            }
+          }
+        } catch {
+          // ignore transient SFU stats failures
+        }
+      }
+
+      if (alive && (width > 0 || bestRttMs !== null)) {
+        setLiveStats({ width, height, fps, rttMs: bestRttMs });
+      }
+    };
+
+    void pollStats();
+    const timer = window.setInterval(() => {
+      void pollStats();
+    }, 2500);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
   }, [phase]);
 
   // Auto-scroll chat to newest message
@@ -766,10 +1275,29 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
       }
     });
     pcsRef.current.clear();
+    if (sfuTransportRef.current) {
+      void sfuTransportRef.current.close().catch(() => {});
+      sfuTransportRef.current = null;
+    }
+    activeSfuEngineRef.current = 'mesh';
     setRemoteStreams({});
   }, []);
 
+  const clearReconnectTimer = useCallback(() => {
+    if (reconnectTimerRef.current !== null) {
+      window.clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+  }, []);
+
   const cleanupSession = useCallback(() => {
+    intentionalCloseRef.current = true;
+    clearReconnectTimer();
+    reconnectAttemptRef.current = 0;
+    setReconnectAttempt(0);
+    setWsStatus('connected');
+    hostTokenRef.current = '';
+    activeRoomIdRef.current = '';
     closeAllPeerConnections();
     stopLocalMedia();
     if (wsRef.current) {
@@ -782,8 +1310,11 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
     }
     setCohostPending(false);
     setMobileSheet(null);
+    setDesktopPrefsOpen(false);
     setCleanMode(false);
-  }, [closeAllPeerConnections, stopLocalMedia]);
+    setHudAutoHidden(false);
+    setFloatingHearts([]);
+  }, [clearReconnectTimer, closeAllPeerConnections, stopLocalMedia]);
 
   useEffect(() => {
     return () => {
@@ -797,6 +1328,59 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
     }
   }, []);
 
+  const startSfuTransport = useCallback(
+    async (snapshot: PublicLiveRoomSnapshot, peerId: string, role: LiveParticipantRole) => {
+      const engine: LiveSfuEngine = snapshot.sfuEngine || 'mesh';
+      activeSfuEngineRef.current = engine;
+      if (engine === 'mesh') return;
+
+      if (sfuTransportRef.current) {
+        await sfuTransportRef.current.close().catch(() => {});
+        sfuTransportRef.current = null;
+      }
+
+      const streamToPublish =
+        role === 'host' || role === 'cohost' ? localStreamRef.current : null;
+
+      try {
+        if (engine === 'cloudflare') {
+          const cf = new CloudflareRealtimeSfuTransport({
+            apiOrigin: effectiveLiveOrigin,
+            roomId: snapshot.roomId,
+            peerId,
+            onRemoteStreamsChange: (streams) => setRemoteStreams(streams),
+            onPublishedTracks: (sessionId, tracks) => {
+              sendWs({ type: 'sfu:cf:announce', sessionId, tracks });
+            },
+            onError: (msg) => setStatusNotice(msg),
+          });
+          sfuTransportRef.current = cf;
+          await cf.connect(streamToPublish);
+          if (snapshot.cloudflareTracks) {
+            cf.syncCloudflareTracks(snapshot.cloudflareTracks, peerId);
+          }
+        } else if (engine === 'livekit') {
+          const lk = new LiveKitSfuTransport({
+            apiOrigin: effectiveLiveOrigin,
+            roomId: snapshot.roomId,
+            peerId,
+            onRemoteStreamsChange: (streams) => setRemoteStreams(streams),
+            onError: (msg) => setStatusNotice(msg),
+          });
+          sfuTransportRef.current = lk;
+          await lk.connect(streamToPublish);
+        }
+      } catch (err) {
+        setStatusNotice(
+          err instanceof Error
+            ? `雲端 SFU 連線異常（${err.message}），請確認網路或環境變數設定`
+            : '雲端 SFU 連線異常，請檢查網路狀態'
+        );
+      }
+    },
+    [effectiveLiveOrigin, sendWs]
+  );
+
   /**
    * Acquires local camera + mic stream (or LightBox optical canvas stream for host,
    * with automatic Virtual Studio fallback canvas if no physical camera exists).
@@ -808,11 +1392,14 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
     ): Promise<MediaStream> => {
       stopLocalMedia();
       const targetFacing = facingOverride || cameraFacing;
+      const activePreset = qualityPresetRef.current;
+      const presetCfg = QUALITY_PRESET_CONFIG[activePreset];
 
       // 1. If Host inside LightBox studio, try grabbing the live graded + watermarked LightBox stream
       if (mode === 'host' && getLightBoxHostStream) {
         const lbxStream = getLightBoxHostStream();
         if (lbxStream && lbxStream.getTracks().length > 0) {
+          applyTrackContentHints(lbxStream, activePreset);
           localStreamRef.current = lbxStream;
           ownsLocalStreamRef.current = false;
           setLocalStream(lbxStream);
@@ -827,7 +1414,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
         }
       }
 
-      // 2. Try physical camera & microphone
+      // 2. Try physical camera & microphone with 1080p / Ultra-Low-Latency profile
       if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
         try {
           const stream = await navigator.mediaDevices.getUserMedia({
@@ -835,12 +1422,18 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
               mode === 'cohost-audio'
                 ? false
                 : {
-                    width: { ideal: 1280 },
-                    height: { ideal: 720 },
+                    width: { ideal: presetCfg.width },
+                    height: { ideal: presetCfg.height },
+                    frameRate: { ideal: presetCfg.frameRate, max: presetCfg.frameRate },
                     facingMode: { ideal: targetFacing },
                   },
-            audio: { echoCancellation: true, noiseSuppression: true },
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
           });
+          applyTrackContentHints(stream, activePreset);
           localStreamRef.current = stream;
           ownsLocalStreamRef.current = true;
           setLocalStream(stream);
@@ -862,8 +1455,8 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
 
       // 3. Fallback: Live Virtual Studio Canvas stream so live room stays testable without hardware cam
       const fallbackCanvas = document.createElement('canvas');
-      fallbackCanvas.width = 960;
-      fallbackCanvas.height = 540;
+      fallbackCanvas.width = activePreset === 'uhd_1080p' ? 1280 : 960;
+      fallbackCanvas.height = activePreset === 'uhd_1080p' ? 720 : 540;
       const drawLoop = (nowMs: number) => {
         const ctx = fallbackCanvas.getContext('2d');
         if (ctx) {
@@ -873,7 +1466,8 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
       };
       virtualRafRef.current = window.requestAnimationFrame(drawLoop);
 
-      const fallbackStream = fallbackCanvas.captureStream(24);
+      const fallbackStream = fallbackCanvas.captureStream(presetCfg.frameRate);
+      applyTrackContentHints(fallbackStream, activePreset);
       localStreamRef.current = fallbackStream;
       ownsLocalStreamRef.current = true;
       setLocalStream(fallbackStream);
@@ -908,6 +1502,8 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
         pc.addTrack(track, stream);
       }
     });
+    preferHardwareLowLatencyCodec(pc);
+    void applySenderQualityParameters(pc, qualityPresetRef.current);
   }, []);
 
   const getOrCreatePeerConnection = useCallback(
@@ -930,6 +1526,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
       };
 
       pc.ontrack = (ev) => {
+        applyLowLatencyReceiverHints(ev.receiver, qualityPresetRef.current);
         setRemoteStreams((prev) => {
           if (ev.streams[0]) {
             return { ...prev, [remotePeerId]: ev.streams[0] };
@@ -943,6 +1540,12 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
       };
 
       pc.onconnectionstatechange = () => {
+        if (pc.connectionState === 'connected') {
+          void applySenderQualityParameters(pc, qualityPresetRef.current);
+          pc.getReceivers().forEach((r) =>
+            applyLowLatencyReceiverHints(r, qualityPresetRef.current)
+          );
+        }
         if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
           setRemoteStreams((prev) => {
             if (!prev[remotePeerId]) return prev;
@@ -970,8 +1573,10 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
       try {
         const pc = getOrCreatePeerConnection(remotePeerId);
         attachLocalTracksToPc(pc);
+        preferHardwareLowLatencyCodec(pc);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
+        void applySenderQualityParameters(pc, qualityPresetRef.current);
         sendWs({
           type: 'webrtc:signal',
           targetPeerId: remotePeerId,
@@ -1022,15 +1627,42 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
     [attachLocalTracksToPc, getOrCreatePeerConnection, sendWs]
   );
 
-  const connectAndEnterRoom = useCallback(
-    async (mode: 'create' | 'join', targetRoomId?: string) => {
-      cleanupSession();
-      setErrorNotice(null);
-      setStatusNotice(null);
-      setPhase('connecting');
+  const spawnFloatingHearts = useCallback((count = 1) => {
+    const palette = ['#FB7185', '#F43F5E', '#E5A93B', '#FBBF24', '#F472B6'];
+    const batch = Math.max(1, Math.min(5, count));
+    const created = Array.from({ length: batch }).map((_, idx) => ({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}-${idx}`,
+      color: palette[Math.floor(Math.random() * palette.length)],
+      drift: Math.round((Math.random() - 0.5) * 44),
+      rightOffset: 16 + Math.round(Math.random() * 44),
+      size: 20 + Math.round(Math.random() * 10),
+    }));
+    setFloatingHearts((prev) => [...prev.slice(-24), ...created]);
+    window.setTimeout(() => {
+      const ids = new Set(created.map((c) => c.id));
+      setFloatingHearts((prev) => prev.filter((item) => !ids.has(item.id)));
+    }, 1850);
+  }, []);
 
-      if (mode === 'create') {
-        await acquirePublishStream('host');
+  const handleSendLike = useCallback(() => {
+    spawnFloatingHearts(2);
+    sendWs({ type: 'like:burst', count: 1 });
+  }, [sendWs, spawnFloatingHearts]);
+
+  const openLiveSocket = useCallback(
+    (mode: 'create' | 'join', targetRoomId: string | undefined, isReconnect: boolean) => {
+      clearReconnectTimer();
+      intentionalCloseRef.current = false;
+
+      if (wsRef.current) {
+        try {
+          wsRef.current.onclose = null;
+          wsRef.current.onerror = null;
+          wsRef.current.close();
+        } catch {
+          // ignore
+        }
+        wsRef.current = null;
       }
 
       const wsUrl = getLiveWebSocketUrl(effectiveLiveOrigin);
@@ -1038,7 +1670,11 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
       wsRef.current = ws;
 
       ws.onopen = () => {
-        if (mode === 'create') {
+        setWsStatus('connected');
+        reconnectAttemptRef.current = 0;
+        setReconnectAttempt(0);
+
+        if (mode === 'create' && !isReconnect) {
           ws.send(
             JSON.stringify({
               type: 'room:create',
@@ -1047,14 +1683,21 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
               scenario,
               displayName: displayName.trim() || '主播',
               autoApproveCohost,
+              sfuEngine: sfuPreference,
+              accountKey: resolvedAccountKey,
             })
           );
         } else {
+          const roomCode = (targetRoomId || activeRoomIdRef.current || joinRoomIdInput)
+            .trim()
+            .toUpperCase();
           ws.send(
             JSON.stringify({
               type: 'room:join',
-              roomId: (targetRoomId || joinRoomIdInput).trim().toUpperCase(),
-              displayName: displayName.trim() || '訪客',
+              roomId: roomCode,
+              displayName: displayName.trim() || (hostTokenRef.current ? '主播' : '訪客'),
+              hostToken: hostTokenRef.current || undefined,
+              supervisorMode: Boolean(supervisorMode),
             })
           );
         }
@@ -1073,27 +1716,55 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
         if (type === 'error') {
           const errMsg = typeof data.message === 'string' ? data.message : '連線失敗';
           setErrorNotice(errMsg);
-          if (phase !== 'live') {
+          if (phaseRef.current !== 'live') {
             setPhase('lobby');
+          } else {
+            setStatusNotice(errMsg);
           }
           return;
         }
 
         if (type === 'room:created') {
           const pid = String(data.peerId || '');
+          const token = typeof data.hostToken === 'string' ? data.hostToken : '';
           const snapshot = data.room as PublicLiveRoomSnapshot;
+          const resolvedEngine: LiveSfuEngine = snapshot.sfuEngine || 'mesh';
           myPeerIdRef.current = pid;
           myRoleRef.current = 'host';
+          hostTokenRef.current = token;
+          activeRoomIdRef.current = snapshot.roomId;
+          activeSfuEngineRef.current = resolvedEngine;
           setMyPeerId(pid);
           setMyRole('host');
           setRoomState(snapshot);
           setPhase('live');
+
+          if (resolvedEngine !== 'mesh') {
+            void startSfuTransport(snapshot, pid, 'host');
+          }
+
           const stageWidth =
-            rootRef.current?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1024);
-          if (stageWidth >= 1024) {
+            rootRef.current?.clientWidth ||
+            (typeof window !== 'undefined' ? window.innerWidth : 1024);
+          const policyNotice =
+            typeof data.policyNotice === 'string' && data.policyNotice.trim()
+              ? data.policyNotice.trim()
+              : '';
+          if (policyNotice) {
+            setStatusNotice(policyNotice);
+          } else if (stageWidth >= 1024) {
             setQrModalOpen(true);
+          } else if (
+            (sfuPreference === 'cloudflare' || sfuPreference === 'livekit') &&
+            resolvedEngine === 'mesh'
+          ) {
+            setStatusNotice('雲端 SFU 尚未填入伺服器金鑰，已自動改用內建 P2P 極速直連開播！');
+          } else if (resolvedEngine === 'cloudflare') {
+            setStatusNotice('已啟用 Cloudflare Realtime SFU（1TB 免費流量）開播！');
+          } else if (resolvedEngine === 'livekit') {
+            setStatusNotice('已啟用 LiveKit Cloud SFU（支援百人同時觀看）開播！');
           } else {
-            setStatusNotice('已正式開播！點右側「掃碼」即可分享 QR Code 給觀眾');
+            setStatusNotice('已正式開播！點右上或右側「掃碼」即可分享 QR Code 給觀眾');
           }
           return;
         }
@@ -1102,22 +1773,79 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
           const pid = String(data.peerId || '');
           const role = (data.role as LiveParticipantRole) || 'viewer';
           const snapshot = data.room as PublicLiveRoomSnapshot;
+          const resolvedEngine: LiveSfuEngine = snapshot.sfuEngine || 'mesh';
           myPeerIdRef.current = pid;
           myRoleRef.current = role;
+          activeRoomIdRef.current = snapshot.roomId;
+          activeSfuEngineRef.current = resolvedEngine;
           setMyPeerId(pid);
           setMyRole(role);
           setRoomState(snapshot);
           setPhase('live');
+
+          if (resolvedEngine !== 'mesh') {
+            void startSfuTransport(snapshot, pid, role);
+          }
+
+          if (isReconnect) {
+            setStatusNotice('網路已恢復，已自動重新連線至直播間');
+            if (chimeEnabledRef.current) {
+              playLiveChime('reconnect');
+            }
+            if (
+              resolvedEngine === 'mesh' &&
+              (role === 'host' || role === 'cohost') &&
+              localStreamRef.current
+            ) {
+              for (const p of snapshot.participants) {
+                if (p.peerId !== pid) {
+                  void sendOfferToPeer(p.peerId);
+                }
+              }
+            }
+          }
           return;
         }
 
         if (type === 'room:state' && data.room) {
           const snapshot = data.room as PublicLiveRoomSnapshot;
+          const nextPending = snapshot.cohostRequests.length;
+          if (
+            myRoleRef.current === 'host' &&
+            nextPending > prevPendingCountRef.current &&
+            chimeEnabledRef.current
+          ) {
+            playLiveChime('request');
+          }
+          prevPendingCountRef.current = nextPending;
           setRoomState(snapshot);
           const me = snapshot.participants.find((p) => p.peerId === myPeerIdRef.current);
           if (me) {
             myRoleRef.current = me.role;
             setMyRole(me.role);
+          }
+          if (
+            snapshot.sfuEngine === 'cloudflare' &&
+            sfuTransportRef.current?.engine === 'cloudflare' &&
+            snapshot.cloudflareTracks
+          ) {
+            sfuTransportRef.current.syncCloudflareTracks?.(
+              snapshot.cloudflareTracks,
+              myPeerIdRef.current
+            );
+          }
+          return;
+        }
+
+        if (type === 'like:burst') {
+          const senderPeerId = String(data.peerId || '');
+          const totalLikes = typeof data.totalLikes === 'number' ? data.totalLikes : undefined;
+          const burstCount = typeof data.count === 'number' ? data.count : 1;
+          if (senderPeerId !== myPeerIdRef.current) {
+            spawnFloatingHearts(burstCount);
+          }
+          if (typeof totalLikes === 'number') {
+            setRoomState((prev) => (prev ? { ...prev, likeCount: totalLikes } : prev));
           }
           return;
         }
@@ -1141,8 +1869,16 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
 
         if (type === 'peer:joined' && data.participant) {
           const newcomer = data.participant as LiveRoomParticipant;
-          // If we are publishing video/audio (host or cohost), push our live stream to the newcomer!
+          const isSilentSupervisor = Boolean(data.silentSupervisor);
           if (
+            newcomer.peerId !== myPeerIdRef.current &&
+            chimeEnabledRef.current &&
+            !isSilentSupervisor
+          ) {
+            playLiveChime('join');
+          }
+          if (
+            activeSfuEngineRef.current === 'mesh' &&
             (myRoleRef.current === 'host' || myRoleRef.current === 'cohost') &&
             newcomer.peerId !== myPeerIdRef.current
           ) {
@@ -1177,11 +1913,22 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
           setMyRole('cohost');
           setCohostPending(false);
           setStatusNotice('已接通上麥！您現在可以與主播雙向視訊／語音即時對話');
-          await acquirePublishStream(mediaKind);
-          const peers = roomStateRef.current?.participants || [];
-          for (const p of peers) {
-            if (p.peerId !== myPeerIdRef.current) {
-              void sendOfferToPeer(p.peerId);
+          if (chimeEnabledRef.current) {
+            playLiveChime('join');
+          }
+          const stream = await acquirePublishStream(mediaKind);
+          if (activeSfuEngineRef.current !== 'mesh' && sfuTransportRef.current) {
+            void sfuTransportRef.current.publishLocalStream(stream).catch((err) => {
+              setStatusNotice(
+                err instanceof Error ? `上麥推流失敗：${err.message}` : '上麥推流失敗'
+              );
+            });
+          } else {
+            const peers = roomStateRef.current?.participants || [];
+            for (const p of peers) {
+              if (p.peerId !== myPeerIdRef.current) {
+                void sendOfferToPeer(p.peerId);
+              }
             }
           }
           return;
@@ -1199,19 +1946,22 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
           setCohostPending(false);
           stopLocalMedia();
           setStatusNotice('已結束連麥，回到觀看席');
-          // Remove outgoing tracks from existing connections
-          pcsRef.current.forEach((pc, peerId) => {
-            pc.getSenders().forEach((sender) => {
-              if (sender.track) {
-                try {
-                  pc.removeTrack(sender);
-                } catch {
-                  // ignore
+          if (activeSfuEngineRef.current !== 'mesh' && sfuTransportRef.current) {
+            void sfuTransportRef.current.unpublishLocalStream().catch(() => {});
+          } else {
+            pcsRef.current.forEach((pc, peerId) => {
+              pc.getSenders().forEach((sender) => {
+                if (sender.track) {
+                  try {
+                    pc.removeTrack(sender);
+                  } catch {
+                    // ignore
+                  }
                 }
-              }
+              });
+              void sendOfferToPeer(peerId);
             });
-            void sendOfferToPeer(peerId);
-          });
+          }
           return;
         }
 
@@ -1229,13 +1979,41 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
         }
 
         if (type === 'webrtc:signal' && data.signal) {
+          if (activeSfuEngineRef.current !== 'mesh') return;
           const fromPeerId = String(data.fromPeerId || '');
           void handleIncomingSignal(fromPeerId, data.signal as Record<string, unknown>);
           return;
         }
 
+        if (type === 'hq:warning') {
+          const warningMsg =
+            typeof data.message === 'string' && data.message.trim()
+              ? data.message.trim()
+              : '請注意直播內容規範，避免涉及誇大療效或不實承諾。';
+          setHqWarningBanner({
+            message: warningMsg,
+            issuerName: typeof data.issuerName === 'string' ? data.issuerName : '總部督導人員',
+            issuedAt: typeof data.issuedAt === 'string' ? data.issuedAt : new Date().toISOString(),
+            warningCount: typeof data.warningCount === 'number' ? data.warningCount : 1,
+          });
+          if (chimeEnabledRef.current) {
+            playLiveChime('request');
+          }
+          return;
+        }
+
         if (type === 'room:ended') {
-          setStatusNotice('主播已結束本次直播與視訊對話');
+          intentionalCloseRef.current = true;
+          const endReason =
+            typeof data.reason === 'string' && data.reason.trim()
+              ? data.reason.trim()
+              : '主播已結束本次直播與視訊對話';
+          if (Boolean(data.forcedByHq)) {
+            setErrorNotice(endReason);
+          } else {
+            setStatusNotice(endReason);
+          }
+          setHqWarningBanner(null);
           manualMobileLayoutRef.current = false;
           cleanupSession();
           setRoomState(null);
@@ -1244,37 +2022,91 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
       };
 
       ws.onerror = () => {
-        const isRemotePublic =
-          isPrivateDevHost && liveServerMode === 'public' && effectiveLiveOrigin !== window.location.origin;
-        setErrorNotice(
-          isRemotePublic
-            ? `無法連線至公開主機 (${effectiveLiveOrigin}) 的直播服務：請先確認您已將最新 v3.8 壓縮包（Part 1 與 Part 2）上傳至 GitHub 並等待 Render 部署完成，再重新開播！`
-            : '無法連線至即時直播伺服器，請確認網路狀態後重試'
-        );
-        setPhase('lobby');
+        if (phaseRef.current !== 'live') {
+          const isRemotePublic =
+            isPrivateDevHost &&
+            liveServerMode === 'public' &&
+            effectiveLiveOrigin !== window.location.origin;
+          setErrorNotice(
+            isRemotePublic
+              ? `無法連線至公開主機 (${effectiveLiveOrigin}) 的直播服務：請先確認公開主機已部署最新伺服器後再重新開播！`
+              : '無法連線至即時直播伺服器，請確認網路狀態後重試'
+          );
+          setPhase('lobby');
+        }
       };
 
       ws.onclose = () => {
-        // Keep user notice if kicked cleanly
+        if (intentionalCloseRef.current) return;
+        if (phaseRef.current !== 'live' || !activeRoomIdRef.current) return;
+        const attempt = reconnectAttemptRef.current;
+        const delays = [1500, 3000, 5000, 8000, 10000];
+        if (attempt < delays.length) {
+          reconnectAttemptRef.current = attempt + 1;
+          setReconnectAttempt(attempt + 1);
+          setWsStatus('reconnecting');
+          reconnectTimerRef.current = window.setTimeout(() => {
+            openLiveSocket('join', activeRoomIdRef.current, true);
+          }, delays[attempt]);
+        } else {
+          setWsStatus('offline');
+        }
       };
     },
     [
       acquirePublishStream,
       autoApproveCohost,
+      cleanPresetRoomId,
       cleanupSession,
+      clearReconnectTimer,
       displayName,
       effectiveLiveOrigin,
       handleIncomingSignal,
       isPrivateDevHost,
       joinRoomIdInput,
       liveServerMode,
-      phase,
+      resolvedAccountKey,
       roomTitleInput,
       scenario,
       sendOfferToPeer,
+      sfuPreference,
+      spawnFloatingHearts,
+      startSfuTransport,
       stopLocalMedia,
+      supervisorMode,
     ]
   );
+
+  const connectAndEnterRoom = useCallback(
+    async (mode: 'create' | 'join', targetRoomId?: string) => {
+      cleanupSession();
+      setErrorNotice(null);
+      setStatusNotice(null);
+      setPhase('connecting');
+
+      if (mode === 'create') {
+        await acquirePublishStream('host');
+      }
+
+      openLiveSocket(mode, targetRoomId, false);
+    },
+    [acquirePublishStream, cleanupSession, openLiveSocket]
+  );
+
+  // Auto-enter live room silently when launched from HQ Supervision Console
+  useEffect(() => {
+    if (!supervisorMode || !cleanInitialRoomId || autoJoinedSupervisorRef.current) return;
+    autoJoinedSupervisorRef.current = true;
+    void connectAndEnterRoom('join', cleanInitialRoomId);
+  }, [cleanInitialRoomId, connectAndEnterRoom, supervisorMode]);
+
+  const handleManualReconnect = useCallback(() => {
+    if (!activeRoomIdRef.current) return;
+    reconnectAttemptRef.current = 0;
+    setReconnectAttempt(1);
+    setWsStatus('reconnecting');
+    openLiveSocket('join', activeRoomIdRef.current, true);
+  }, [openLiveSocket]);
 
   const handleToggleMic = () => {
     const next = !micMuted;
@@ -1310,13 +2142,15 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
     }
     const nextFacing: 'user' | 'environment' =
       cameraFacing === 'user' ? 'environment' : 'user';
+    const presetCfg = QUALITY_PRESET_CONFIG[qualityPresetRef.current];
     setSwitchingCamera(true);
     try {
       const nextVideoStream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: nextFacing },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
+          width: { ideal: presetCfg.width },
+          height: { ideal: presetCfg.height },
+          frameRate: { ideal: presetCfg.frameRate, max: presetCfg.frameRate },
         },
         audio: false,
       });
@@ -1339,38 +2173,99 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
       }
 
       const combinedStream = new MediaStream([newVideoTrack, ...existingAudioTracks]);
+      applyTrackContentHints(combinedStream, qualityPresetRef.current);
       localStreamRef.current = combinedStream;
       ownsLocalStreamRef.current = true;
       setLocalStream(combinedStream);
       setCameraFacing(nextFacing);
       setIsUsingVirtualFallback(false);
 
-      // Hot-swap video track on all active WebRTC peer connections
+      // Hot-swap video track on all active WebRTC peer connections & re-apply bitrate parameters
       const replaceJobs: Promise<void>[] = [];
       pcsRef.current.forEach((pc) => {
         const videoSender = pc
           .getSenders()
           .find((s) => s.track && s.track.kind === 'video');
         if (videoSender) {
-          replaceJobs.push(videoSender.replaceTrack(newVideoTrack).catch(() => {}));
+          replaceJobs.push(
+            videoSender
+              .replaceTrack(newVideoTrack)
+              .then(() => applySenderQualityParameters(pc, qualityPresetRef.current))
+              .catch(() => {})
+          );
         } else {
           try {
             pc.addTrack(newVideoTrack, combinedStream);
+            replaceJobs.push(applySenderQualityParameters(pc, qualityPresetRef.current));
           } catch {
             // ignore
           }
         }
       });
+      if (sfuTransportRef.current) {
+        replaceJobs.push(
+          sfuTransportRef.current.replaceVideoTrack(newVideoTrack).catch(() => {})
+        );
+      }
       await Promise.all(replaceJobs);
       setStatusNotice(
         nextFacing === 'environment'
-          ? '已切換為後鏡頭（商品實拍不鏡像）'
-          : '已切換為前鏡頭（主播自拍視角）'
+          ? `已切換為後鏡頭（商品實拍 · ${presetCfg.label}）`
+          : `已切換為前鏡頭（主播自拍 · ${presetCfg.label}）`
       );
     } catch {
       setStatusNotice('此裝置可能僅有單一鏡頭，無法切換前後鏡頭');
     } finally {
       setSwitchingCamera(false);
+    }
+  };
+
+  /**
+   * Hot-switches live resolution, frame rate, bitrate & playout buffer mid-broadcast
+   * without dropping any active WebRTC viewers or co-hosts.
+   */
+  const handleChangeQualityPreset = async (nextPreset: LiveQualityPreset) => {
+    if (switchingQuality && nextPreset === qualityPreset) return;
+    qualityPresetRef.current = nextPreset;
+    setQualityPreset(nextPreset);
+    const cfg = QUALITY_PRESET_CONFIG[nextPreset];
+
+    if (phase !== 'live') return;
+
+    setSwitchingQuality(true);
+    try {
+      const stream = localStreamRef.current;
+      if (stream) {
+        applyTrackContentHints(stream, nextPreset);
+        const videoTrack = stream.getVideoTracks()[0];
+        if (
+          videoTrack &&
+          !isUsingVirtualFallback &&
+          typeof videoTrack.applyConstraints === 'function'
+        ) {
+          try {
+            await videoTrack.applyConstraints({
+              width: { ideal: cfg.width },
+              height: { ideal: cfg.height },
+              frameRate: { ideal: cfg.frameRate, max: cfg.frameRate },
+            });
+          } catch {
+            // Device lens may keep closest native resolution; still push WebRTC bitrate params
+          }
+        }
+      }
+
+      const jobs: Promise<void>[] = [];
+      pcsRef.current.forEach((pc) => {
+        jobs.push(applySenderQualityParameters(pc, nextPreset));
+        pc.getReceivers().forEach((receiver) =>
+          applyLowLatencyReceiverHints(receiver, nextPreset)
+        );
+      });
+      await Promise.all(jobs);
+      setStatusNotice(`已即時切換為「${cfg.label}」（${cfg.specLabel} · 不斷線）`);
+    } finally {
+      setSwitchingQuality(false);
     }
   };
 
@@ -1390,18 +2285,22 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
     setCohostPending(false);
     stopLocalMedia();
     sendWs({ type: 'cohost:leave' });
-    pcsRef.current.forEach((pc, peerId) => {
-      pc.getSenders().forEach((sender) => {
-        if (sender.track) {
-          try {
-            pc.removeTrack(sender);
-          } catch {
-            // ignore
+    if (activeSfuEngineRef.current !== 'mesh' && sfuTransportRef.current) {
+      void sfuTransportRef.current.unpublishLocalStream().catch(() => {});
+    } else {
+      pcsRef.current.forEach((pc, peerId) => {
+        pc.getSenders().forEach((sender) => {
+          if (sender.track) {
+            try {
+              pc.removeTrack(sender);
+            } catch {
+              // ignore
+            }
           }
-        }
+        });
+        void sendOfferToPeer(peerId);
       });
-      void sendOfferToPeer(peerId);
-    });
+    }
   };
 
   const handleSendChat = (text?: string, isOrderPlusOne = false) => {
@@ -1469,6 +2368,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
         role: p?.role || (isHostTile ? 'host' : 'cohost'),
         isHostTile,
         camOff: Boolean(p?.camOff),
+        micMuted: Boolean(p?.micMuted),
       };
     });
   }, [remoteStreams, roomState]);
@@ -1480,6 +2380,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
     if (phase !== 'live') {
       manualMobileLayoutRef.current = false;
       setMobilePipSwapped(false);
+      setPipPos(null);
       return;
     }
     if (totalVideoTiles >= 2 && !manualMobileLayoutRef.current) {
@@ -1490,6 +2391,125 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
 
   const localRoleLabel = myRole === 'host' ? '主播（我）' : '連麥中（我）';
   const localMirrored = cameraFacing === 'user' && !isUsingVirtualFallback;
+  const beautyVideoFilter = useMemo(() => buildBeautyVideoFilter(beautyLight), [beautyLight]);
+  const signalQuality = useMemo(
+    () => getSignalQuality(liveStats?.rttMs ?? null, wsStatus),
+    [liveStats?.rttMs, wsStatus]
+  );
+  const activeSfuEngine: LiveSfuEngine = roomState?.sfuEngine || 'mesh';
+  const activeEngineShortLabel =
+    activeSfuEngine === 'cloudflare'
+      ? 'CF SFU'
+      : activeSfuEngine === 'livekit'
+      ? 'LiveKit'
+      : 'P2P';
+
+  // Auto-hide HUD controls after 6 seconds of inactivity when enabled
+  const resetAutoHideTimer = useCallback(() => {
+    if (autoHideTimerRef.current !== null) {
+      window.clearTimeout(autoHideTimerRef.current);
+      autoHideTimerRef.current = null;
+    }
+    setHudAutoHidden(false);
+    if (
+      autoHideControls &&
+      phase === 'live' &&
+      !mobileSheet &&
+      !qrModalOpen &&
+      !elderSimpleMode &&
+      !cleanMode
+    ) {
+      autoHideTimerRef.current = window.setTimeout(() => {
+        setHudAutoHidden(true);
+      }, 6000);
+    }
+  }, [autoHideControls, cleanMode, elderSimpleMode, mobileSheet, phase, qrModalOpen]);
+
+  useEffect(() => {
+    resetAutoHideTimer();
+    return () => {
+      if (autoHideTimerRef.current !== null) {
+        window.clearTimeout(autoHideTimerRef.current);
+        autoHideTimerRef.current = null;
+      }
+    };
+  }, [resetAutoHideTimer]);
+
+  // Draggable Picture-in-Picture pointer handlers (tap < 8px swaps views, drag clamps inside stage)
+  const pipDimensions = useMemo(() => getPipDimensions(pipSize), [pipSize]);
+
+  const handlePipPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    const curX = pipPos ? pipPos.x : 12;
+    const curY = pipPos ? pipPos.y : 68;
+    pipDragRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: curX,
+      origY: curY,
+      moved: false,
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handlePipPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = pipDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (Math.hypot(dx, dy) > 8) {
+      drag.moved = true;
+    }
+    if (!drag.moved) return;
+    const stageRect = mobileStageRef.current?.getBoundingClientRect();
+    const maxX = stageRect ? Math.max(12, stageRect.width - pipDimensions.width - 12) : 240;
+    const maxY = stageRect ? Math.max(64, stageRect.height - pipDimensions.height - 92) : 420;
+    const nextX = Math.max(8, Math.min(maxX, drag.origX + dx));
+    const nextY = Math.max(58, Math.min(maxY, drag.origY + dy));
+    setPipPos({ x: nextX, y: nextY });
+  };
+
+  const handlePipPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = pipDragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    pipDragRef.current = null;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    if (!drag.moved) {
+      setMobilePipSwapped((v) => !v);
+    }
+  };
+
+  const openPreferencesPanel = (tab: 'layout' | 'light' | 'interact' | 'quality' = 'layout') => {
+    setPrefsInitialTab(tab);
+    const stageWidth =
+      rootRef.current?.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1024);
+    if (stageWidth < 1024) {
+      setMobileSheet('prefs');
+    } else {
+      setDesktopPrefsOpen(true);
+    }
+  };
+
+  const qualityPresetItems = useMemo(
+    () =>
+      QUALITY_PRESET_ORDER.map((id) => ({
+        id,
+        label: QUALITY_PRESET_CONFIG[id].label,
+        shortLabel: QUALITY_PRESET_CONFIG[id].shortLabel,
+        specLabel: QUALITY_PRESET_CONFIG[id].specLabel,
+        desc: QUALITY_PRESET_CONFIG[id].desc,
+      })),
+    []
+  );
 
   const openHostProductEditor = () => {
     if (!pinTitle && latestItem) {
@@ -1668,6 +2688,16 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
             </section>
           ) : (
             <>
+              {/* Independent LightBox Member Subscription & 100GB Cloud SFU Safety Cap Card */}
+              {!isMallBoothMode && subscription && (
+                <LightBoxSubscriptionCard
+                  subscription={subscription}
+                  isHqAdmin={isHqAdmin}
+                  apiBase={effectiveLiveOrigin}
+                  onSubscriptionUpdated={(next) => setSubscription(next)}
+                />
+              )}
+
               {/* Host Create Room Section */}
               <section className="rounded-2xl bg-[#15181F] border border-[#262B36] p-4 sm:p-5 space-y-4">
                 <div className="flex items-center justify-between gap-2">
@@ -1692,6 +2722,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                           setScenario(sc.id);
                           setRoomTitleInput(sc.defaultTitle);
                           setAutoApproveCohost(sc.autoApproveDefault);
+                          setQualityPreset(getDefaultQualityForScenario(sc.id));
                         }}
                         className={`min-h-[44px] px-3.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
                           active
@@ -1722,6 +2753,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                           setScenario(sc.id);
                           setRoomTitleInput(sc.defaultTitle);
                           setAutoApproveCohost(sc.autoApproveDefault);
+                          setQualityPreset(getDefaultQualityForScenario(sc.id));
                         }}
                         className={`text-left p-3.5 rounded-xl border transition-colors cursor-pointer space-y-1.5 ${
                           active
@@ -1797,6 +2829,162 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                   </button>
                 </div>
 
+                {/* Ultra-HD 1080p & Low-Latency Engine Selector */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-bold text-[#D1D5DB] inline-flex items-center gap-1.5">
+                      <Gauge className="w-3.5 h-3.5 text-[#E5A93B]" />
+                      <span>畫質與低延遲引擎（開播後可隨時無縫切換）</span>
+                    </span>
+                    <span className="text-[11px] font-mono tabular-nums text-[#E5A93B]">
+                      {QUALITY_PRESET_CONFIG[qualityPreset].specLabel}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {QUALITY_PRESET_ORDER.map((presetId) => {
+                      const cfg = QUALITY_PRESET_CONFIG[presetId];
+                      const active = qualityPreset === presetId;
+                      return (
+                        <button
+                          key={presetId}
+                          type="button"
+                          onClick={() => setQualityPreset(presetId)}
+                          className={`min-h-[52px] px-2.5 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#E5A93B]/15 border-[#E5A93B] text-white'
+                              : 'bg-[#0B0C0E] border-[#262B36] text-[#9CA3AF] hover:border-[#4B5563]'
+                          }`}
+                        >
+                          <div
+                            className={`text-xs font-extrabold ${
+                              active ? 'text-[#E5A93B]' : 'text-white'
+                            }`}
+                          >
+                            {cfg.label}
+                          </div>
+                          <div className="text-[10px] font-mono tabular-nums text-[#9CA3AF] mt-0.5 truncate">
+                            {cfg.specLabel}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Dual-SFU + Zero-Config P2P Cheapest Route Selector */}
+                <div className="space-y-2 rounded-xl bg-[#0B0C0E] border border-[#262B36] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-bold text-[#D1D5DB] inline-flex items-center gap-1.5">
+                      <Cloud className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>最省錢直播傳輸引擎（雙雲端 SFU ＋ 免設定直連）</span>
+                    </span>
+                    <span className="text-[10px] font-bold text-emerald-300">
+                      目前伺服器優先推薦：
+                      {sfuProviders?.recommendedEngine === 'cloudflare'
+                        ? 'Cloudflare Realtime'
+                        : sfuProviders?.recommendedEngine === 'livekit'
+                        ? 'LiveKit Cloud'
+                        : '內建 P2P 直連'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {(() => {
+                      const cloudSfuLockedByPlan =
+                        !isMallBoothMode && Boolean(subscription) && !subscription!.canUseCloudSfu;
+                      const cloudLockLabel = subscription?.cloudSfuQuotaExhausted
+                        ? '本月 100GB 已達上限'
+                        : '需 NT$ 500 專業版';
+                      return (
+                        [
+                          {
+                            id: 'auto' as const,
+                            title: '自動最省錢路線（推薦）',
+                            badge: cloudSfuLockedByPlan ? '目前走 P2P 零成本' : '智慧切換',
+                            badgeTone: 'text-emerald-300 bg-emerald-500/15 border-emerald-500/40',
+                            desc: cloudSfuLockedByPlan
+                              ? '標準版／免費體驗自動走零成本 P2P 直連；升級 NT$ 500 專業版立即自動啟用 Cloudflare / LiveKit'
+                              : '優先走已設定的 Cloudflare（1TB免費）→ LiveKit（5千分鐘免費）→ 內建 P2P 直連',
+                          },
+                          {
+                            id: 'cloudflare' as const,
+                            title: 'Cloudflare Realtime SFU',
+                            badge: cloudSfuLockedByPlan
+                              ? cloudLockLabel
+                              : sfuProviders?.cloudflare.configured
+                              ? '已就緒'
+                              : '待填伺服器金鑰',
+                            badgeTone: cloudSfuLockedByPlan
+                              ? 'text-rose-300 bg-rose-500/15 border-rose-500/40'
+                              : sfuProviders?.cloudflare.configured
+                              ? 'text-emerald-300 bg-emerald-500/15 border-emerald-500/40'
+                              : 'text-amber-300 bg-amber-500/10 border-amber-500/35',
+                            desc: '每月前 1,000 GB 免費（主播上傳免計費・專業版享 100 GB/月雲端安全額度），高畫質最划算',
+                          },
+                          {
+                            id: 'livekit' as const,
+                            title: 'LiveKit Cloud SFU',
+                            badge: cloudSfuLockedByPlan
+                              ? cloudLockLabel
+                              : sfuProviders?.livekit.configured
+                              ? '已就緒'
+                              : '待填伺服器金鑰',
+                            badgeTone: cloudSfuLockedByPlan
+                              ? 'text-rose-300 bg-rose-500/15 border-rose-500/40'
+                              : sfuProviders?.livekit.configured
+                              ? 'text-emerald-300 bg-emerald-500/15 border-emerald-500/40'
+                              : 'text-amber-300 bg-amber-500/10 border-amber-500/35',
+                            desc: '免綁卡每月送 5,000 分鐘＋50 GB（最高百人同時在線・專業版專屬解鎖）',
+                          },
+                          {
+                            id: 'mesh' as const,
+                            title: '內建 P2P 極速直連',
+                            badge: '免設定零成本',
+                            badgeTone: 'text-sky-300 bg-sky-500/15 border-sky-500/40',
+                            desc: '零流量費即開即播，適合 2–4 人 1080p 面對面視訊對話、長輩照護與自主帶貨',
+                          },
+                        ] as const
+                      );
+                    })().map((opt) => {
+                      const active = sfuPreference === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setSfuPreference(opt.id)}
+                          className={`text-left p-2.5 rounded-xl border transition-colors cursor-pointer space-y-1 ${
+                            active
+                              ? 'bg-[#E5A93B]/15 border-[#E5A93B] text-white'
+                              : 'bg-[#15181F] border-[#262B36] text-[#9CA3AF] hover:border-[#4B5563]'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span
+                              className={`text-xs font-extrabold truncate ${
+                                active ? 'text-[#E5A93B]' : 'text-white'
+                              }`}
+                            >
+                              {opt.title}
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded border text-[9px] font-bold shrink-0 ${opt.badgeTone}`}
+                            >
+                              {opt.badge}
+                            </span>
+                          </div>
+                          <p className="text-[10px] leading-relaxed text-[#9CA3AF]">
+                            {opt.desc}
+                          </p>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <p className="text-[10px] text-[#9CA3AF] leading-relaxed">
+                    成本保護說明：Cloudflare 與 LiveKit 金鑰僅存於伺服器端；非專業版或單月雲端流量達 100 GB 上限時，開播將自動安全降級回「內建 P2P 零成本直連」，絕不產生爆表帳單。
+                  </p>
+                </div>
+
                 <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#0B0C0E] border border-[#262B36] cursor-pointer">
                   <div className="min-w-0">
                     <div className="text-xs sm:text-sm font-bold text-white">
@@ -1816,13 +3004,20 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
 
                 <button
                   type="button"
-                  disabled={phase === 'connecting'}
+                  disabled={
+                    phase === 'connecting' ||
+                    (!isMallBoothMode && Boolean(subscription) && !subscription!.canBroadcast)
+                  }
                   onClick={() => void connectAndEnterRoom('create')}
                   className="lbx-live-lobby-desktop-inline w-full h-13 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-sm sm:text-base font-extrabold items-center justify-center gap-2 cursor-pointer shadow-lg"
                 >
                   <Radio className="w-5 h-5" />
                   <span>
-                    {phase === 'connecting' ? '正在開啟直播視訊間...' : '立即開播並產生分享 QR Code'}
+                    {!isMallBoothMode && subscription && !subscription.canBroadcast
+                      ? '月租方案已到期（請先點擊上方續約／升級）'
+                      : phase === 'connecting'
+                      ? '正在開啟直播視訊間...'
+                      : '立即開播並產生分享 QR Code'}
                   </span>
                 </button>
               </section>
@@ -1869,13 +3064,20 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
           ) : (
             <button
               type="button"
-              disabled={phase === 'connecting'}
+              disabled={
+                phase === 'connecting' ||
+                (!isMallBoothMode && Boolean(subscription) && !subscription!.canBroadcast)
+              }
               onClick={() => void connectAndEnterRoom('create')}
               className="w-full h-13 rounded-2xl bg-rose-600 active:scale-[0.99] disabled:opacity-50 text-white text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-xl transition-transform"
             >
               <Radio className="w-5 h-5" />
               <span>
-                {phase === 'connecting' ? '正在啟動鏡頭開播...' : '立即開播・產生 QR Code'}
+                {!isMallBoothMode && subscription && !subscription.canBroadcast
+                  ? '方案已到期（請先續約）'
+                  : phase === 'connecting'
+                  ? '正在啟動鏡頭開播...'
+                  : '立即開播・產生 QR Code'}
               </span>
             </button>
           )}
@@ -1928,6 +3130,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
           roleLabel={localRoleLabel}
           displayName={displayName}
           isVirtualFallback={isUsingVirtualFallback}
+          videoFilter={beautyVideoFilter}
           fullBleed={opts.fullBleed}
           compact={opts.compact}
           compactHint={opts.compactHint}
@@ -1946,6 +3149,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
         isMutedAudio={speakerMuted}
         isPrimary={item.tile.isHostTile}
         remoteCamOff={item.tile.camOff}
+        remoteMicMuted={item.tile.micMuted}
         canRevoke={myRole === 'host' && !item.tile.isHostTile}
         onRevoke={() => sendWs({ type: 'cohost:revoke', targetPeerId: item.tile.peerId })}
         fullBleed={opts.fullBleed}
@@ -1958,13 +3162,52 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
     );
   };
 
+  const isMobileHudHidden = cleanMode || hudAutoHidden;
+  const chatFontClass =
+    chatFontSize === 'sm'
+      ? 'text-[11px] leading-snug'
+      : chatFontSize === 'lg'
+      ? 'text-sm leading-snug'
+      : 'text-xs leading-snug';
+  const chatBgClass =
+    chatOpacity === 'light'
+      ? 'bg-black/25'
+      : chatOpacity === 'solid'
+      ? 'bg-black/80 border border-white/10'
+      : 'bg-black/50';
+  const totalLikes = roomState?.likeCount || 0;
+  const focusedRemoteItem =
+    mobileVideoItems.find((i) => i.kind === 'remote') || mobileVideoItems[0] || null;
+  const cycleMobileLayout = () => {
+    manualMobileLayoutRef.current = true;
+    setMobileVideoLayout((prev) =>
+      prev === 'pip' ? 'split' : prev === 'split' ? 'focus_remote' : 'pip'
+    );
+  };
+  const cycleSplitRatio = () => {
+    setSplitRatio((prev) =>
+      prev === '50_50' ? '70_30' : prev === '70_30' ? '30_70' : '50_50'
+    );
+  };
+  const splitRatioBadgeLabel =
+    splitRatio === '70_30' ? '70 / 30' : splitRatio === '30_70' ? '30 / 70' : '50 / 50';
+
   return (
     <div
       ref={rootRef}
       className="lbx-live-root flex-1 min-h-0 flex flex-col bg-[#0B0C0E] text-[#F3F4F6] overflow-hidden relative"
     >
       {/* ==================== A. MOBILE FULL-BLEED LIVE STUDIO (< 1024px container) ==================== */}
-      <div className="lbx-live-mobile-stage relative flex-1 min-h-0 bg-black overflow-hidden">
+      <div
+        ref={mobileStageRef}
+        onPointerDown={resetAutoHideTimer}
+        onClick={() => {
+          if (hudAutoHidden) {
+            resetAutoHideTimer();
+          }
+        }}
+        className="lbx-live-mobile-stage relative flex-1 min-h-0 bg-black overflow-hidden"
+      >
         {/* 1. Full-Bleed Live Video Stage */}
         {mobileVideoItems.length === 0 ? (
           <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center gap-3 bg-[#0E1015]">
@@ -1978,24 +3221,60 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
           <div className="w-full h-full">
             {renderMobileVideoItem(mobileVideoItems[0], { fullBleed: true })}
           </div>
+        ) : mobileVideoLayout === 'focus_remote' && focusedRemoteItem ? (
+          <div className="relative w-full h-full">
+            {renderMobileVideoItem(focusedRemoteItem, {
+              fullBleed: true,
+              showNameplate: true,
+              nameplatePosition: 'top-left',
+            })}
+            {!isMobileHudHidden && !elderSimpleMode && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  manualMobileLayoutRef.current = true;
+                  setMobileVideoLayout('pip');
+                }}
+                className="absolute top-[64px] left-3 z-30 h-8 px-3 rounded-full bg-black/70 backdrop-blur-md border border-[#E5A93B]/70 text-[#E5A93B] text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-lg"
+              >
+                <LayoutGrid className="w-3.5 h-3.5" />
+                <span>退出全螢幕放大</span>
+              </button>
+            )}
+          </div>
         ) : mobileVideoItems.length === 2 && mobileVideoLayout === 'pip' ? (
           <div className="relative w-full h-full">
             {renderMobileVideoItem(mobilePipSwapped ? mobileVideoItems[1] : mobileVideoItems[0], {
               fullBleed: true,
               showNameplate: true,
-              nameplatePosition: 'beside-pip',
+              nameplatePosition: pipPos ? 'top-left' : 'beside-pip',
             })}
-            {/* Collision-Free Top-Left Tappable Floating Picture-in-Picture Card */}
-            <div className="absolute top-[68px] left-3 z-20 w-[104px] aspect-[3/4]">
+            {/* Draggable & Tappable Floating Picture-in-Picture Card */}
+            <div
+              onPointerDown={handlePipPointerDown}
+              onPointerMove={handlePipPointerMove}
+              onPointerUp={handlePipPointerUp}
+              onPointerCancel={handlePipPointerUp}
+              style={{
+                left: pipPos ? `${pipPos.x}px` : '12px',
+                top: pipPos ? `${pipPos.y}px` : '68px',
+                width: `${pipDimensions.width}px`,
+                height: `${pipDimensions.height}px`,
+              }}
+              className="absolute z-20 touch-none select-none cursor-grab active:cursor-grabbing"
+            >
               {renderMobileVideoItem(mobilePipSwapped ? mobileVideoItems[0] : mobileVideoItems[1], {
                 compact: true,
-                compactHint: '點按互換',
-                onClick: () => setMobilePipSwapped((v) => !v),
+                compactHint: '拖曳 / 點按互換',
               })}
             </div>
           </div>
         ) : mobileVideoItems.length === 2 ? (
-          <div className="w-full h-full grid grid-rows-2 gap-0.5 bg-[#E5A93B]/35">
+          <div
+            style={{ gridTemplateRows: getSplitGridRowsStyle(splitRatio) }}
+            className="relative w-full h-full grid gap-0.5 bg-[#E5A93B]/35"
+          >
             {mobileVideoItems.map((item, idx) => (
               <div key={item.key} className="min-h-0 overflow-hidden bg-black">
                 {renderMobileVideoItem(item, {
@@ -2005,6 +3284,19 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                 })}
               </div>
             ))}
+            {!isMobileHudHidden && !elderSimpleMode && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  cycleSplitRatio();
+                }}
+                aria-label="切換上下分割比例"
+                className="absolute top-[64px] left-3 z-20 h-7 px-2.5 rounded-full bg-black/70 backdrop-blur-md border border-white/20 text-[10px] font-mono font-bold text-[#E5A93B] cursor-pointer shadow"
+              >
+                分割 {splitRatioBadgeLabel}
+              </button>
+            )}
           </div>
         ) : (
           <div className="w-full h-full grid grid-cols-2 grid-rows-2 gap-0.5 bg-[#262B36]">
@@ -2020,462 +3312,736 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
           </div>
         )}
 
-        {/* 2. Top Compact Translucent Floating HUD (≤ 56px, well within 15% mobile cap) */}
-        <header className="absolute top-0 inset-x-0 z-30 px-3 pt-[max(10px,env(safe-area-inset-top))] pb-6 bg-gradient-to-b from-black/75 via-black/30 to-transparent flex items-start justify-between gap-2 pointer-events-none">
-          {!cleanMode ? (
-            <button
-              type="button"
-              onClick={() => setMobileSheet('people')}
-              className="pointer-events-auto flex items-center gap-2 max-w-[65vw] pl-2 pr-3 py-1.5 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-left cursor-pointer"
-            >
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold shrink-0">
-                <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                <span className="font-mono tabular-nums">{formatElapsed(elapsedSec)}</span>
-              </span>
-              <div className="min-w-0">
-                <div className="text-xs font-bold text-white truncate leading-tight">
-                  {roomState?.title || '即時直播間'}
-                </div>
-                <div className="text-[10px] text-white/75 flex items-center gap-1.5 font-mono tabular-nums leading-tight">
-                  <span>{participantCount} 人</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="truncate">{roomState?.roomId}</span>
-                </div>
-              </div>
-            </button>
-          ) : (
-            <div />
-          )}
-
-          <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => setCleanMode((v) => !v)}
-              aria-label={cleanMode ? '顯示操作面板' : '清屏模式（隱藏面板）'}
-              title={cleanMode ? '顯示操作面板' : '清屏模式'}
-              className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-md border border-white/20 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
-            >
-              {cleanMode ? <Eye className="w-4 h-4 text-[#E5A93B]" /> : <EyeOff className="w-4 h-4" />}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (myRole === 'host') {
-                  setMobileSheet('endConfirm');
-                } else {
-                  handleEndOrLeave();
-                }
-              }}
-              aria-label={myRole === 'host' ? '結束直播' : '離開直播間'}
-              className="w-10 h-10 rounded-full bg-rose-600/90 backdrop-blur-md border border-rose-400/50 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-        </header>
-
-        {/* 3. Mobile Transient Status Toast */}
-        {statusNotice && !cleanMode && (
-          <div className="absolute top-[64px] left-3 right-3 z-30 pointer-events-none flex justify-center">
-            <div className="pointer-events-auto inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/75 backdrop-blur-md border border-[#E5A93B]/60 text-[11px] font-semibold text-amber-200 max-w-full shadow-lg">
-              <span className="truncate">{statusNotice}</span>
-              <button
-                type="button"
-                onClick={() => setStatusNotice(null)}
-                className="text-amber-300 shrink-0 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
+        {/* 1B. Soft Warm-White Screen Ring Light Overlay (Optional Fill Light for Low-Light Rooms) */}
+        {beautyLight.screenRingLight && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-10 border-[10px] border-[#FFF7E6]/85 shadow-[inset_0_0_48px_rgba(255,246,224,0.65)]"
+          />
         )}
 
-        {/* 4. Mobile Host Incoming Co-host Request Banner (Unmissable) */}
-        {myRole === 'host' && pendingCount > 0 && !cleanMode && (
-          <div className="absolute top-[102px] left-3 right-3 z-30 p-3 rounded-2xl bg-emerald-950/90 backdrop-blur-md border border-emerald-400/70 shadow-2xl space-y-2.5">
-            <div className="flex items-center gap-2 text-xs font-bold text-emerald-100">
-              <PhoneCall className="w-4 h-4 text-emerald-400 animate-bounce shrink-0" />
-              <span className="truncate">
-                「{roomState?.cohostRequests[0].displayName}」請求
-                {roomState?.cohostRequests[0].mediaKind === 'audio' ? '語音' : '視訊'}連麥
-                {pendingCount > 1 ? `（+${pendingCount - 1}）` : ''}
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() =>
-                  sendWs({
-                    type: 'cohost:approve',
-                    targetPeerId: roomState?.cohostRequests[0].peerId,
-                  })
-                }
-                className="min-h-[44px] rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold cursor-pointer"
-              >
-                同意上麥
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  sendWs({
-                    type: 'cohost:reject',
-                    targetPeerId: roomState?.cohostRequests[0].peerId,
-                  })
-                }
-                className="min-h-[44px] rounded-xl bg-white/10 text-white text-xs font-bold cursor-pointer"
-              >
-                稍後
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* 5. Mobile Right-Side Ergonomic Vertical Thumb Action Rail */}
-        {!cleanMode && (
-          <div className="absolute right-2.5 bottom-[86px] z-20 flex flex-col items-center gap-2.5">
-            {showLocalTile && (
-              <>
-                <button
-                  type="button"
-                  disabled={switchingCamera}
-                  onClick={() => void handleSwitchCamera()}
-                  aria-label="切換前後鏡頭"
-                  className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-95 transition-transform disabled:opacity-50"
-                >
-                  <span className="w-11 h-11 rounded-full bg-black/55 backdrop-blur-md border border-white/20 text-white flex items-center justify-center shadow-lg">
-                    <SwitchCamera className="w-5 h-5 text-[#E5A93B]" />
-                  </span>
-                  <span className="text-[10px] font-bold text-white drop-shadow">
-                    {cameraFacing === 'user' ? '切後鏡' : '切前鏡'}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleToggleMic}
-                  aria-label={micMuted ? '開啟麥克風' : '靜音麥克風'}
-                  className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-95 transition-transform"
-                >
-                  <span
-                    className={`w-11 h-11 rounded-full backdrop-blur-md border flex items-center justify-center shadow-lg ${
-                      micMuted
-                        ? 'bg-rose-600/90 border-rose-400 text-white'
-                        : 'bg-black/55 border-white/20 text-white'
-                    }`}
-                  >
-                    {micMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5 text-emerald-400" />}
-                  </span>
-                  <span className="text-[10px] font-bold text-white drop-shadow">
-                    {micMuted ? '已靜音' : '收音'}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleToggleCam}
-                  aria-label={camOff ? '開啟鏡頭' : '關閉鏡頭'}
-                  className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-95 transition-transform"
-                >
-                  <span
-                    className={`w-11 h-11 rounded-full backdrop-blur-md border flex items-center justify-center shadow-lg ${
-                      camOff
-                        ? 'bg-rose-600/90 border-rose-400 text-white'
-                        : 'bg-black/55 border-white/20 text-white'
-                    }`}
-                  >
-                    {camOff ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5" />}
-                  </span>
-                  <span className="text-[10px] font-bold text-white drop-shadow">
-                    {camOff ? '已關鏡' : '鏡頭'}
-                  </span>
-                </button>
-              </>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setSpeakerMuted((v) => !v)}
-              aria-label={speakerMuted ? '開啟喇叭聲音' : '關閉喇叭聲音'}
-              className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-95 transition-transform"
-            >
-              <span
-                className={`w-11 h-11 rounded-full backdrop-blur-md border flex items-center justify-center shadow-lg ${
-                  speakerMuted
-                    ? 'bg-amber-600/90 border-amber-400 text-white'
-                    : 'bg-black/55 border-white/20 text-white'
-                }`}
-              >
-                {speakerMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
-              </span>
-              <span className="text-[10px] font-bold text-white drop-shadow">
-                {speakerMuted ? '無聲' : '喇叭'}
-              </span>
-            </button>
-
-            {mobileVideoItems.length === 2 && (
-              <button
-                type="button"
-                onClick={() => {
-                  manualMobileLayoutRef.current = true;
-                  setMobileVideoLayout((prev) => (prev === 'pip' ? 'split' : 'pip'));
-                }}
-                aria-label="切換面對面上下分割或子母畫面"
-                className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-95 transition-transform"
-              >
-                <span className="w-11 h-11 rounded-full bg-black/55 backdrop-blur-md border border-white/20 text-white flex items-center justify-center shadow-lg">
-                  <LayoutGrid className="w-5 h-5 text-[#E5A93B]" />
-                </span>
-                <span className="text-[10px] font-bold text-white drop-shadow">
-                  {mobileVideoLayout === 'pip' ? '面對面' : '子母畫'}
-                </span>
-              </button>
-            )}
-
-            {myRole === 'host' && (
-              <button
-                type="button"
-                onClick={openHostProductEditor}
-                aria-label="商品卡管理"
-                className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-95 transition-transform"
-              >
-                <span
-                  className={`w-11 h-11 rounded-full backdrop-blur-md border flex items-center justify-center shadow-lg ${
-                    roomState?.pinnedProduct
-                      ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
-                      : 'bg-black/55 border-white/20 text-white'
-                  }`}
-                >
-                  <ShoppingBag className="w-5 h-5" />
-                </span>
-                <span className="text-[10px] font-bold text-white drop-shadow">商品</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setMobileSheet('people')}
-              aria-label="成員與連麥名單"
-              className="relative flex flex-col items-center gap-0.5 cursor-pointer active:scale-95 transition-transform"
-            >
-              <span className="w-11 h-11 rounded-full bg-black/55 backdrop-blur-md border border-white/20 text-white flex items-center justify-center shadow-lg">
-                <Users className="w-5 h-5" />
-              </span>
-              {pendingCount > 0 && (
-                <span className="absolute -top-1 -right-0.5 min-w-[20px] h-5 px-1 rounded-full bg-emerald-500 text-slate-950 text-[10px] font-extrabold flex items-center justify-center shadow">
-                  {pendingCount}
-                </span>
-              )}
-              <span className="text-[10px] font-bold text-white drop-shadow">
-                成員 {participantCount}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setQrModalOpen(true)}
-              aria-label="分享直播 QR Code"
-              className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-95 transition-transform"
-            >
-              <span className="w-11 h-11 rounded-full bg-black/55 backdrop-blur-md border border-[#E5A93B]/60 text-[#E5A93B] flex items-center justify-center shadow-lg">
-                <QrCode className="w-5 h-5" />
-              </span>
-              <span className="text-[10px] font-bold text-white drop-shadow">掃碼</span>
-            </button>
-          </div>
-        )}
-
-        {/* 6. Mobile Floating Translucent Live Chat Overlay & Pinned Shopping Card */}
-        {!cleanMode && (
-          <div className="absolute left-3 right-[66px] bottom-[76px] z-20 flex flex-col gap-2 pointer-events-none">
-            {/* Compact Semi-Transparent Recent Messages Feed */}
-            {recentOverlayMessages.length > 0 && (
+        {/* 1C. Floating Like Hearts Animation Layer */}
+        {floatingHearts.length > 0 && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
+          >
+            {floatingHearts.map((h) => (
               <div
-                onClick={() => setMobileSheet('chat')}
-                className="pointer-events-auto flex flex-col items-start gap-1.5 max-h-[155px] overflow-hidden cursor-pointer"
+                key={h.id}
+                className="lbx-floating-heart absolute bottom-[120px]"
+                style={
+                  {
+                    right: `${h.rightOffset}px`,
+                    color: h.color,
+                    '--lbx-drift': `${h.drift}px`,
+                  } as React.CSSProperties
+                }
               >
-                {recentOverlayMessages.map((m) => (
-                  <div
-                    key={m.id}
-                    className={`max-w-full rounded-xl px-2.5 py-1.5 text-xs leading-snug backdrop-blur-sm ${
-                      m.isOrderPlusOne
-                        ? 'bg-emerald-950/75 border border-emerald-400/60 text-emerald-100'
-                        : 'bg-black/45 text-white'
-                    }`}
-                  >
-                    <span className="font-bold text-[#E5A93B] mr-1.5">
-                      {m.role === 'host' ? '主播 ' : ''}
-                      {m.senderName}
-                    </span>
-                    <span className="break-words">{m.text}</span>
-                  </div>
-                ))}
-                {(roomState?.chat.length || 0) > 4 && (
-                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/45 text-[10px] text-white/75">
-                    <ChevronUp className="w-3 h-3" />
-                    <span>查看全部留言</span>
-                  </span>
-                )}
+                <Heart
+                  style={{ width: `${h.size}px`, height: `${h.size}px` }}
+                  className="fill-current drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]"
+                />
               </div>
-            )}
-
-            {/* Floating Compact Pinned Product Card */}
-            {roomState?.pinnedProduct && (
-              <div className="pointer-events-auto p-2 rounded-2xl bg-black/75 backdrop-blur-md border border-[#E5A93B]/65 flex items-center gap-2 shadow-xl">
-                {roomState.pinnedProduct.imageUrl && (
-                  <img
-                    src={roomState.pinnedProduct.imageUrl}
-                    alt={roomState.pinnedProduct.title}
-                    referrerPolicy="no-referrer"
-                    className="w-11 h-11 rounded-xl object-cover border border-white/15 shrink-0"
-                  />
-                )}
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-bold text-white truncate">
-                    {roomState.pinnedProduct.title}
-                  </div>
-                  <div className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums">
-                    <span className="font-extrabold text-[#E5A93B]">
-                      NT$ {roomState.pinnedProduct.price}
-                    </span>
-                    <span className="text-emerald-400 font-sans">
-                      已喊 {roomState.pinnedProduct.orderCount} 份
-                    </span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleSendChat('', true)}
-                  className="h-9 px-3 rounded-xl bg-emerald-500 active:scale-95 text-slate-950 text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  我要 +1
-                </button>
-              </div>
-            )}
+            ))}
           </div>
         )}
 
-        {/* 7. Mobile Bottom Ergonomic Thumb Dock */}
-        {!cleanMode ? (
-          <div className="absolute bottom-0 inset-x-0 z-20 bg-gradient-to-t from-black/90 via-black/60 to-transparent px-3 pt-4 pb-[max(12px,env(safe-area-inset-bottom))]">
-            <div className="flex items-center gap-2">
-              {/* Inline Chat Input */}
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  handleSendChat();
-                }}
-                className="flex-1 min-w-0 flex items-center h-11 rounded-full bg-black/55 backdrop-blur-md border border-white/20 pl-3.5 pr-1.5"
+        {/* 1D. Automatic Reconnect / Offline Status Banner */}
+        {wsStatus !== 'connected' && (
+          <div className="absolute top-[60px] left-3 right-3 z-40 flex justify-center">
+            <div className="px-3 py-2 rounded-2xl bg-rose-950/95 backdrop-blur-md border border-rose-400/70 text-rose-100 text-xs font-bold flex items-center gap-2 shadow-2xl">
+              <RefreshCw
+                className={`w-4 h-4 text-rose-300 shrink-0 ${
+                  wsStatus === 'reconnecting' ? 'animate-spin' : ''
+                }`}
+              />
+              <span>
+                {wsStatus === 'reconnecting'
+                  ? `網路波動，正在自動重連（第 ${reconnectAttempt} 次）...`
+                  : '連線已中斷，請確認網路狀態'}
+              </span>
+              <button
+                type="button"
+                onClick={handleManualReconnect}
+                className="px-2.5 py-1 rounded-lg bg-[#E5A93B] text-[#0B0C0E] text-[11px] font-extrabold shrink-0 cursor-pointer"
               >
-                <input
-                  type="text"
-                  value={chatInput}
-                  onChange={(e) => setChatInput(e.target.value)}
-                  placeholder="說點什麼..."
-                  className="flex-1 min-w-0 bg-transparent text-base text-white placeholder:text-white/65 focus:outline-none"
+                立即重連
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 2. ELDER SIMPLE MODE (High-Contrast Giant 4-Button Interface) */}
+        {elderSimpleMode ? (
+          <>
+            <header className="absolute top-0 inset-x-0 z-30 px-3.5 pt-[max(12px,env(safe-area-inset-top))] pb-6 bg-gradient-to-b from-black/85 via-black/45 to-transparent flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0 px-3 py-2 rounded-2xl bg-black/70 border border-white/20">
+                <span className="w-2.5 h-2.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
+                <span className="text-base font-extrabold text-white font-mono tabular-nums">
+                  {formatElapsed(elapsedSec)}
+                </span>
+                <SignalStrengthBars
+                  bars={signalQuality.bars}
+                  colorClass={signalQuality.colorClass}
+                  label={signalQuality.label}
                 />
-                {chatInput.trim() ? (
-                  <button
-                    type="submit"
-                    aria-label="送出留言"
-                    className="w-8 h-8 rounded-full bg-[#E5A93B] text-[#0B0C0E] flex items-center justify-center shrink-0 cursor-pointer"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                  </button>
-                ) : (
+                <span className="text-sm font-bold text-[#E5A93B] truncate">
+                  {participantCount} 人在線
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setElderSimpleMode(false)}
+                className="h-11 px-3.5 rounded-2xl bg-black/75 border border-[#E5A93B]/70 text-[#E5A93B] text-sm font-extrabold shrink-0 cursor-pointer"
+              >
+                切回標準
+              </button>
+            </header>
+
+            <div className="absolute bottom-0 inset-x-0 z-30 bg-gradient-to-t from-black/95 via-black/80 to-transparent px-3.5 pt-5 pb-[max(16px,env(safe-area-inset-bottom))]">
+              {showLocalTile ? (
+                <div className="grid grid-cols-2 gap-3">
                   <button
                     type="button"
-                    onClick={() => setMobileSheet('chat')}
-                    aria-label="展開留言與常用語"
-                    className="w-8 h-8 rounded-full text-white/75 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
+                    onClick={handleToggleMic}
+                    className={`min-h-[68px] rounded-2xl border-2 text-lg font-extrabold flex items-center justify-center gap-2 cursor-pointer shadow-xl active:scale-95 transition-transform ${
+                      micMuted
+                        ? 'bg-rose-600 border-rose-300 text-white'
+                        : 'bg-[#15181F] border-emerald-400 text-white'
+                    }`}
                   >
-                    <MessageSquare className="w-4 h-4" />
+                    {micMuted ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6 text-emerald-400" />}
+                    <span>{micMuted ? '已靜音' : '麥克風開'}</span>
                   </button>
-                )}
-              </form>
 
-              {/* Quick +1 Button for Shopping Rooms */}
-              {(roomState?.pinnedProduct || activeScenarioMeta.id === 'live_commerce') && (
-                <button
-                  type="button"
-                  onClick={() => handleSendChat('+1 我要！', true)}
-                  className="h-11 px-3 rounded-full bg-[#E5A93B] active:scale-95 text-[#0B0C0E] text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer shadow-lg"
-                >
-                  +1
-                </button>
-              )}
+                  <button
+                    type="button"
+                    disabled={switchingCamera}
+                    onClick={() => void handleSwitchCamera()}
+                    className="min-h-[68px] rounded-2xl bg-[#15181F] border-2 border-[#E5A93B] text-white text-lg font-extrabold flex items-center justify-center gap-2 cursor-pointer shadow-xl active:scale-95 transition-transform disabled:opacity-50"
+                  >
+                    <SwitchCamera className="w-6 h-6 text-[#E5A93B]" />
+                    <span>切換鏡頭</span>
+                  </button>
 
-              {/* Contextual Primary Thumb CTA */}
-              {myRole === 'viewer' && (
-                <>
+                  <button
+                    type="button"
+                    onClick={() => setSpeakerMuted((v) => !v)}
+                    className={`min-h-[68px] rounded-2xl border-2 text-lg font-extrabold flex items-center justify-center gap-2 cursor-pointer shadow-xl active:scale-95 transition-transform ${
+                      speakerMuted
+                        ? 'bg-amber-600 border-amber-300 text-white'
+                        : 'bg-[#15181F] border-white/30 text-white'
+                    }`}
+                  >
+                    {speakerMuted ? <VolumeX className="w-6 h-6" /> : <Volume2 className="w-6 h-6 text-[#E5A93B]" />}
+                    <span>{speakerMuted ? '喇叭關' : '喇叭開'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      myRole === 'host' ? setMobileSheet('endConfirm') : handleEndOrLeave()
+                    }
+                    className="min-h-[68px] rounded-2xl bg-rose-600 border-2 border-rose-300 text-white text-lg font-extrabold flex items-center justify-center gap-2 cursor-pointer shadow-xl active:scale-95 transition-transform"
+                  >
+                    <PhoneOff className="w-6 h-6" />
+                    <span>掛斷結束</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-3">
                   <button
                     type="button"
                     disabled={cohostPending}
                     onClick={() => handleRequestCohost('video')}
-                    className="h-11 px-3.5 rounded-full bg-emerald-600 active:scale-95 disabled:opacity-60 text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-lg"
+                    className="min-h-[68px] rounded-2xl bg-emerald-600 border-2 border-emerald-300 text-white text-lg font-extrabold flex items-center justify-center gap-2 cursor-pointer shadow-xl active:scale-95 transition-transform disabled:opacity-60"
                   >
-                    <Video className="w-4 h-4" />
-                    <span>{cohostPending ? '等待中' : '視訊連麥'}</span>
+                    <Video className="w-6 h-6" />
+                    <span>{cohostPending ? '等待接通' : '接聽視訊'}</span>
                   </button>
+
                   <button
                     type="button"
                     disabled={cohostPending}
                     onClick={() => handleRequestCohost('audio')}
-                    aria-label="語音連麥"
-                    className="w-11 h-11 rounded-full bg-sky-600 active:scale-95 disabled:opacity-60 text-white flex items-center justify-center shrink-0 cursor-pointer shadow-lg"
+                    className="min-h-[68px] rounded-2xl bg-sky-600 border-2 border-sky-300 text-white text-lg font-extrabold flex items-center justify-center gap-2 cursor-pointer shadow-xl active:scale-95 transition-transform disabled:opacity-60"
                   >
-                    <PhoneCall className="w-4 h-4" />
+                    <PhoneCall className="w-6 h-6" />
+                    <span>語音通話</span>
                   </button>
-                </>
-              )}
 
-              {myRole === 'cohost' && (
-                <button
-                  type="button"
-                  onClick={handleLeaveCohost}
-                  className="h-11 px-3.5 rounded-full bg-rose-600 active:scale-95 text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-lg"
-                >
-                  <PhoneOff className="w-4 h-4" />
-                  <span>下麥</span>
-                </button>
-              )}
+                  <button
+                    type="button"
+                    onClick={() => setSpeakerMuted((v) => !v)}
+                    className={`min-h-[68px] rounded-2xl border-2 text-lg font-extrabold flex items-center justify-center gap-2 cursor-pointer shadow-xl active:scale-95 transition-transform ${
+                      speakerMuted
+                        ? 'bg-amber-600 border-amber-300 text-white'
+                        : 'bg-[#15181F] border-white/30 text-white'
+                    }`}
+                  >
+                    {speakerMuted ? <VolumeX className="w-6 h-6" /> : <Volume2 className="w-6 h-6 text-[#E5A93B]" />}
+                    <span>{speakerMuted ? '聲音關' : '聲音開'}</span>
+                  </button>
 
-              {myRole === 'host' && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    pendingCount > 0 ? setMobileSheet('people') : openHostProductEditor()
-                  }
-                  className={`h-11 px-3.5 rounded-full active:scale-95 text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-lg ${
-                    pendingCount > 0
-                      ? 'bg-emerald-500 text-slate-950'
-                      : 'bg-[#E5A93B] text-[#0B0C0E]'
-                  }`}
-                >
-                  {pendingCount > 0 ? (
-                    <>
-                      <PhoneCall className="w-4 h-4" />
-                      <span>審核 ({pendingCount})</span>
-                    </>
-                  ) : (
-                    <>
-                      <Pin className="w-4 h-4" />
-                      <span>上商品卡</span>
-                    </>
-                  )}
-                </button>
+                  <button
+                    type="button"
+                    onClick={handleEndOrLeave}
+                    className="min-h-[68px] rounded-2xl bg-rose-600 border-2 border-rose-300 text-white text-lg font-extrabold flex items-center justify-center gap-2 cursor-pointer shadow-xl active:scale-95 transition-transform"
+                  >
+                    <PhoneOff className="w-6 h-6" />
+                    <span>掛斷離開</span>
+                  </button>
+                </div>
               )}
             </div>
-          </div>
+          </>
         ) : (
-          <button
-            type="button"
-            onClick={() => setCleanMode(false)}
-            className="absolute right-3 bottom-[max(16px,env(safe-area-inset-bottom))] z-30 h-11 px-4 rounded-full bg-black/65 backdrop-blur-md border border-white/25 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-lg"
-          >
-            <Eye className="w-4 h-4 text-[#E5A93B]" />
-            <span>顯示面板</span>
-          </button>
+          <>
+            {/* 2B. Top Compact Translucent Floating HUD */}
+            <header className="absolute top-0 inset-x-0 z-30 px-3 pt-[max(10px,env(safe-area-inset-top))] pb-6 bg-gradient-to-b from-black/75 via-black/30 to-transparent flex items-start justify-between gap-2 pointer-events-none">
+              {!isMobileHudHidden ? (
+                <button
+                  type="button"
+                  onClick={() => setMobileSheet('people')}
+                  className="pointer-events-auto flex items-center gap-2 max-w-[56vw] pl-2 pr-3 py-1.5 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-left cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold shrink-0">
+                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                    <span className="font-mono tabular-nums">{formatElapsed(elapsedSec)}</span>
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-white truncate leading-tight">
+                      {roomState?.title || '即時直播間'}
+                    </div>
+                    <div className="text-[10px] text-white/80 flex items-center gap-1.5 font-mono tabular-nums leading-tight">
+                      <SignalStrengthBars
+                        bars={signalQuality.bars}
+                        colorClass={signalQuality.colorClass}
+                        label={signalQuality.label}
+                      />
+                      <span>{participantCount} 人</span>
+                      <span aria-hidden="true">·</span>
+                      <span className="text-emerald-300 font-bold">{activeEngineShortLabel}</span>
+                      {liveStats?.rttMs !== null && liveStats?.rttMs !== undefined && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span>{liveStats.rttMs}ms</span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </button>
+              ) : (
+                <div />
+              )}
+
+              <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+                {!isMobileHudHidden && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setSpeakerMuted((v) => !v)}
+                      aria-label={speakerMuted ? '開啟喇叭聲音' : '關閉喇叭聲音'}
+                      className={`w-9 h-9 rounded-full backdrop-blur-md border flex items-center justify-center cursor-pointer active:scale-95 transition-transform ${
+                        speakerMuted
+                          ? 'bg-amber-600/90 border-amber-300 text-white'
+                          : 'bg-black/55 border-white/20 text-white'
+                      }`}
+                    >
+                      {speakerMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setQrModalOpen(true)}
+                      aria-label="分享直播 QR Code"
+                      className="w-9 h-9 rounded-full bg-black/55 backdrop-blur-md border border-[#E5A93B]/65 text-[#E5A93B] flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+                    >
+                      <QrCode className="w-4 h-4" />
+                    </button>
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (hudAutoHidden) {
+                      resetAutoHideTimer();
+                    } else {
+                      setCleanMode((v) => !v);
+                    }
+                  }}
+                  aria-label={isMobileHudHidden ? '顯示操作面板' : '清屏模式（隱藏面板）'}
+                  title={isMobileHudHidden ? '顯示操作面板' : '清屏模式'}
+                  className="w-9 h-9 rounded-full bg-black/55 backdrop-blur-md border border-white/20 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+                >
+                  {isMobileHudHidden ? (
+                    <Eye className="w-4 h-4 text-[#E5A93B]" />
+                  ) : (
+                    <EyeOff className="w-4 h-4" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (myRole === 'host') {
+                      setMobileSheet('endConfirm');
+                    } else {
+                      handleEndOrLeave();
+                    }
+                  }}
+                  aria-label={myRole === 'host' ? '結束直播' : '離開直播間'}
+                  className="w-9 h-9 rounded-full bg-rose-600/90 backdrop-blur-md border border-rose-400/50 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </header>
+
+            {/* 3. Mobile Transient Status Toast */}
+            {statusNotice && !isMobileHudHidden && wsStatus === 'connected' && (
+              <div className="absolute top-[64px] left-3 right-3 z-30 pointer-events-none flex justify-center">
+                <div className="pointer-events-auto inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/75 backdrop-blur-md border border-[#E5A93B]/60 text-[11px] font-semibold text-amber-200 max-w-full shadow-lg">
+                  <span className="truncate">{statusNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setStatusNotice(null)}
+                    className="text-amber-300 shrink-0 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* HQ Silent Supervision Mode Indicator (Mobile) */}
+            {supervisorMode && (
+              <div className="absolute top-[58px] left-3 right-3 z-40 px-3 py-1.5 rounded-xl bg-sky-950/90 backdrop-blur-md border border-sky-400/70 text-[11px] font-extrabold text-sky-200 flex items-center justify-between gap-2 shadow-xl">
+                <span className="inline-flex items-center gap-1.5 truncate">
+                  <Shield className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                  <span>總部靜默督導巡房中（主播與觀眾列表皆不可見）</span>
+                </span>
+              </div>
+            )}
+
+            {/* HQ Yellow-Card Compliance Warning Banner (Mobile) */}
+            {hqWarningBanner && (
+              <div className="absolute top-[98px] left-3 right-3 z-40 p-3 rounded-2xl bg-amber-950/95 backdrop-blur-md border-2 border-amber-400 text-amber-100 shadow-2xl space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-amber-300">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>總部督導黃牌提醒（累計第 {hqWarningBanner.warningCount} 次）</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setHqWarningBanner(null)}
+                    className="text-amber-300 hover:text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <p className="text-xs leading-relaxed text-white">{hqWarningBanner.message}</p>
+                <div className="text-[10px] text-amber-300/80">
+                  督導員：{hqWarningBanner.issuerName} · 請立即配合修正直播內容以符合規範
+                </div>
+              </div>
+            )}
+
+            {/* 4. Mobile Host Incoming Co-host Request Banner (Unmissable) */}
+            {myRole === 'host' && pendingCount > 0 && !cleanMode && (
+              <div className="absolute top-[102px] left-3 right-3 z-30 p-3 rounded-2xl bg-emerald-950/90 backdrop-blur-md border border-emerald-400/70 shadow-2xl space-y-2.5">
+                <div className="flex items-center gap-2 text-xs font-bold text-emerald-100">
+                  <PhoneCall className="w-4 h-4 text-emerald-400 animate-bounce shrink-0" />
+                  <span className="truncate">
+                    「{roomState?.cohostRequests[0].displayName}」請求
+                    {roomState?.cohostRequests[0].mediaKind === 'audio' ? '語音' : '視訊'}連麥
+                    {pendingCount > 1 ? `（+${pendingCount - 1}）` : ''}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      sendWs({
+                        type: 'cohost:approve',
+                        targetPeerId: roomState?.cohostRequests[0].peerId,
+                      })
+                    }
+                    className="min-h-[44px] rounded-xl bg-emerald-500 text-slate-950 text-xs font-extrabold cursor-pointer"
+                  >
+                    同意上麥
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      sendWs({
+                        type: 'cohost:reject',
+                        targetPeerId: roomState?.cohostRequests[0].peerId,
+                      })
+                    }
+                    className="min-h-[44px] rounded-xl bg-white/10 text-white text-xs font-bold cursor-pointer"
+                  >
+                    稍後
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* 5. Streamlined Mobile Right-Side Thumb Action Rail (Clean 5–6 Buttons, Zero Crowding) */}
+            {!isMobileHudHidden && (
+              <div className="absolute right-2.5 bottom-[84px] z-20 flex flex-col items-center gap-2.5">
+                {showLocalTile && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={switchingCamera}
+                      onClick={() => void handleSwitchCamera()}
+                      aria-label="切換前後鏡頭"
+                      className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-95 transition-transform disabled:opacity-50"
+                    >
+                      <span className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-md border border-white/20 text-white flex items-center justify-center shadow-lg">
+                        <SwitchCamera className="w-4.5 h-4.5 text-[#E5A93B]" />
+                      </span>
+                      <span className="text-[10px] font-bold text-white drop-shadow">
+                        {cameraFacing === 'user' ? '切後鏡' : '切前鏡'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleToggleMic}
+                      aria-label={micMuted ? '開啟麥克風' : '靜音麥克風'}
+                      className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-95 transition-transform"
+                    >
+                      <span
+                        className={`w-10 h-10 rounded-full backdrop-blur-md border flex items-center justify-center shadow-lg ${
+                          micMuted
+                            ? 'bg-rose-600/90 border-rose-400 text-white'
+                            : 'bg-black/55 border-white/20 text-white'
+                        }`}
+                      >
+                        {micMuted ? <MicOff className="w-4.5 h-4.5" /> : <Mic className="w-4.5 h-4.5 text-emerald-400" />}
+                      </span>
+                      <span className="text-[10px] font-bold text-white drop-shadow">
+                        {micMuted ? '已靜音' : '收音'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleToggleCam}
+                      aria-label={camOff ? '開啟鏡頭' : '關閉鏡頭'}
+                      className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-95 transition-transform"
+                    >
+                      <span
+                        className={`w-10 h-10 rounded-full backdrop-blur-md border flex items-center justify-center shadow-lg ${
+                          camOff
+                            ? 'bg-rose-600/90 border-rose-400 text-white'
+                            : 'bg-black/55 border-white/20 text-white'
+                        }`}
+                      >
+                        {camOff ? <VideoOff className="w-4.5 h-4.5" /> : <Video className="w-4.5 h-4.5" />}
+                      </span>
+                      <span className="text-[10px] font-bold text-white drop-shadow">
+                        {camOff ? '已關鏡' : '鏡頭'}
+                      </span>
+                    </button>
+                  </>
+                )}
+
+                {mobileVideoItems.length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={cycleMobileLayout}
+                    aria-label="切換子母小窗、上下分割或全螢幕放大看對方"
+                    className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-95 transition-transform"
+                  >
+                    <span className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-md border border-[#E5A93B]/60 text-[#E5A93B] flex items-center justify-center shadow-lg">
+                      {mobileVideoLayout === 'focus_remote' ? (
+                        <Maximize2 className="w-4.5 h-4.5" />
+                      ) : (
+                        <LayoutGrid className="w-4.5 h-4.5" />
+                      )}
+                    </span>
+                    <span className="text-[10px] font-bold text-white drop-shadow">
+                      {mobileVideoLayout === 'pip'
+                        ? '子母窗'
+                        : mobileVideoLayout === 'split'
+                        ? '分割'
+                        : '看對方'}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => openPreferencesPanel(showLocalTile ? 'light' : 'layout')}
+                  aria-label="開啟畫面排版、美肌補光與畫質設定"
+                  className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-95 transition-transform"
+                >
+                  <span
+                    className={`w-10 h-10 rounded-full backdrop-blur-md border flex items-center justify-center shadow-lg ${
+                      beautyVideoFilter || beautyLight.screenRingLight
+                        ? 'bg-[#E5A93B]/25 border-[#E5A93B] text-[#E5A93B]'
+                        : 'bg-black/55 border-white/20 text-white'
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-4.5 h-4.5" />
+                  </span>
+                  <span className="text-[10px] font-bold text-white drop-shadow">設定</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSendLike}
+                  aria-label="送出按讚愛心"
+                  className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
+                >
+                  <span className="w-10 h-10 rounded-full bg-rose-600/80 backdrop-blur-md border border-rose-300/60 text-white flex items-center justify-center shadow-lg">
+                    <Heart className="w-4.5 h-4.5 fill-current" />
+                  </span>
+                  <span className="text-[10px] font-bold font-mono tabular-nums text-white drop-shadow">
+                    {totalLikes > 0 ? totalLikes : '按讚'}
+                  </span>
+                </button>
+              </div>
+            )}
+
+            {/* 6. Mobile Floating Translucent Live Chat Overlay & Collapsible Pinned Shopping Card */}
+            {!isMobileHudHidden && (
+              <div className="absolute left-3 right-[62px] bottom-[76px] z-20 flex flex-col gap-2 pointer-events-none">
+                {/* Customizable Semi-Transparent Recent Messages Feed */}
+                {recentOverlayMessages.length > 0 && (
+                  <div
+                    onClick={() => setMobileSheet('chat')}
+                    className="pointer-events-auto flex flex-col items-start gap-1.5 max-h-[168px] overflow-hidden cursor-pointer"
+                  >
+                    {recentOverlayMessages.map((m) => (
+                      <div
+                        key={m.id}
+                        className={`max-w-full rounded-xl px-2.5 py-1.5 ${chatFontClass} backdrop-blur-sm ${
+                          m.isOrderPlusOne
+                            ? 'bg-emerald-950/80 border border-emerald-400/60 text-emerald-100'
+                            : `${chatBgClass} text-white`
+                        }`}
+                      >
+                        <span className="font-bold text-[#E5A93B] mr-1.5">
+                          {m.role === 'host' ? '主播 ' : ''}
+                          {m.senderName}
+                        </span>
+                        <span className="break-words">{m.text}</span>
+                      </div>
+                    ))}
+                    {(roomState?.chat.length || 0) > 4 && (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/50 text-[10px] text-white/80">
+                        <ChevronUp className="w-3 h-3" />
+                        <span>查看全部留言</span>
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {/* Collapsible Pinned Product Card */}
+                {roomState?.pinnedProduct &&
+                  (productCollapsed ? (
+                    <div className="pointer-events-auto inline-flex items-center gap-2 self-start pl-2.5 pr-1.5 py-1.5 rounded-full bg-black/80 backdrop-blur-md border border-[#E5A93B]/70 shadow-xl">
+                      <button
+                        type="button"
+                        onClick={() => setProductCollapsed(false)}
+                        className="inline-flex items-center gap-1.5 text-xs font-bold text-white cursor-pointer"
+                      >
+                        <ShoppingBag className="w-3.5 h-3.5 text-[#E5A93B]" />
+                        <span className="max-w-[110px] truncate">{roomState.pinnedProduct.title}</span>
+                        <span className="font-mono tabular-nums text-[#E5A93B]">
+                          NT${roomState.pinnedProduct.price}
+                        </span>
+                        <ChevronUp className="w-3.5 h-3.5 text-white/75" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSendChat('', true)}
+                        className="h-7 px-2.5 rounded-full bg-emerald-500 text-slate-950 text-[11px] font-extrabold cursor-pointer"
+                      >
+                        +1
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="pointer-events-auto p-2 rounded-2xl bg-black/75 backdrop-blur-md border border-[#E5A93B]/65 flex items-center gap-2 shadow-xl">
+                      {roomState.pinnedProduct.imageUrl && (
+                        <img
+                          src={roomState.pinnedProduct.imageUrl}
+                          alt={roomState.pinnedProduct.title}
+                          referrerPolicy="no-referrer"
+                          className="w-11 h-11 rounded-xl object-cover border border-white/15 shrink-0"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-bold text-white truncate">
+                          {roomState.pinnedProduct.title}
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[11px] font-mono tabular-nums">
+                          <span className="font-extrabold text-[#E5A93B]">
+                            NT$ {roomState.pinnedProduct.price}
+                          </span>
+                          <span className="text-emerald-400 font-sans">
+                            已喊 {roomState.pinnedProduct.orderCount} 份
+                          </span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setProductCollapsed(true)}
+                        aria-label="收合商品卡"
+                        title="收合商品卡"
+                        className="w-8 h-8 rounded-lg bg-white/10 text-white/80 flex items-center justify-center shrink-0 cursor-pointer"
+                      >
+                        <ChevronDown className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSendChat('', true)}
+                        className="h-9 px-3 rounded-xl bg-emerald-500 active:scale-95 text-slate-950 text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        我要 +1
+                      </button>
+                    </div>
+                  ))}
+              </div>
+            )}
+
+            {/* 7. Mobile Bottom Ergonomic Thumb Dock */}
+            {!isMobileHudHidden ? (
+              <div className="absolute bottom-0 inset-x-0 z-20 bg-gradient-to-t from-black/90 via-black/60 to-transparent px-3 pt-4 pb-[max(12px,env(safe-area-inset-bottom))]">
+                <div className="flex items-center gap-2">
+                  {/* Inline Chat Input */}
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleSendChat();
+                    }}
+                    className="flex-1 min-w-0 flex items-center h-11 rounded-full bg-black/55 backdrop-blur-md border border-white/20 pl-3.5 pr-1.5"
+                  >
+                    <input
+                      type="text"
+                      value={chatInput}
+                      onFocus={resetAutoHideTimer}
+                      onChange={(e) => {
+                        setChatInput(e.target.value);
+                        resetAutoHideTimer();
+                      }}
+                      placeholder="說點什麼..."
+                      className="flex-1 min-w-0 bg-transparent text-base text-white placeholder:text-white/65 focus:outline-none"
+                    />
+                    {chatInput.trim() ? (
+                      <button
+                        type="submit"
+                        aria-label="送出留言"
+                        className="w-8 h-8 rounded-full bg-[#E5A93B] text-[#0B0C0E] flex items-center justify-center shrink-0 cursor-pointer"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setMobileSheet('chat')}
+                        aria-label="展開留言與常用語"
+                        className="w-8 h-8 rounded-full text-white/75 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
+                      >
+                        <MessageSquare className="w-4 h-4" />
+                      </button>
+                    )}
+                  </form>
+
+                  {/* Quick +1 Button for Shopping Rooms */}
+                  {(roomState?.pinnedProduct || activeScenarioMeta.id === 'live_commerce') && (
+                    <button
+                      type="button"
+                      onClick={() => handleSendChat('+1 我要！', true)}
+                      className="h-11 px-3 rounded-full bg-[#E5A93B] active:scale-95 text-[#0B0C0E] text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer shadow-lg"
+                    >
+                      +1
+                    </button>
+                  )}
+
+                  {/* Contextual Primary Thumb CTA */}
+                  {myRole === 'viewer' && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={cohostPending}
+                        onClick={() => handleRequestCohost('video')}
+                        className="h-11 px-3.5 rounded-full bg-emerald-600 active:scale-95 disabled:opacity-60 text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-lg"
+                      >
+                        <Video className="w-4 h-4" />
+                        <span>{cohostPending ? '等待中' : '視訊連麥'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={cohostPending}
+                        onClick={() => handleRequestCohost('audio')}
+                        aria-label="語音連麥"
+                        className="w-11 h-11 rounded-full bg-sky-600 active:scale-95 disabled:opacity-60 text-white flex items-center justify-center shrink-0 cursor-pointer shadow-lg"
+                      >
+                        <PhoneCall className="w-4 h-4" />
+                      </button>
+                    </>
+                  )}
+
+                  {myRole === 'cohost' && (
+                    <button
+                      type="button"
+                      onClick={handleLeaveCohost}
+                      className="h-11 px-3.5 rounded-full bg-rose-600 active:scale-95 text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-lg"
+                    >
+                      <PhoneOff className="w-4 h-4" />
+                      <span>下麥</span>
+                    </button>
+                  )}
+
+                  {myRole === 'host' && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        pendingCount > 0 ? setMobileSheet('people') : openHostProductEditor()
+                      }
+                      className={`h-11 px-3.5 rounded-full active:scale-95 text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-lg ${
+                        pendingCount > 0
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'bg-[#E5A93B] text-[#0B0C0E]'
+                      }`}
+                    >
+                      {pendingCount > 0 ? (
+                        <>
+                          <PhoneCall className="w-4 h-4" />
+                          <span>審核 ({pendingCount})</span>
+                        </>
+                      ) : (
+                        <>
+                          <Pin className="w-4 h-4" />
+                          <span>上商品卡</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setCleanMode(false);
+                  resetAutoHideTimer();
+                }}
+                className="absolute right-3 bottom-[max(16px,env(safe-area-inset-bottom))] z-30 h-11 px-4 rounded-full bg-black/65 backdrop-blur-md border border-white/25 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-lg"
+              >
+                <Eye className="w-4 h-4 text-[#E5A93B]" />
+                <span>{hudAutoHidden ? '輕點喚醒工具列' : '顯示面板'}</span>
+              </button>
+            )}
+          </>
         )}
       </div>
 
@@ -2504,11 +4070,46 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                   <Users className="w-3 h-3" />
                   {participantCount} 人在線
                 </span>
+                <span aria-hidden="true">·</span>
+                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold">
+                  <Cloud className="w-3 h-3" />
+                  {activeEngineShortLabel}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span className={`inline-flex items-center gap-1.5 font-sans ${signalQuality.colorClass}`}>
+                  <SignalStrengthBars
+                    bars={signalQuality.bars}
+                    colorClass={signalQuality.colorClass}
+                    label={signalQuality.label}
+                  />
+                  <span>
+                    {signalQuality.label}
+                    {liveStats?.rttMs !== null && liveStats?.rttMs !== undefined
+                      ? ` (${liveStats.rttMs}ms)`
+                      : ''}
+                  </span>
+                </span>
               </div>
             </div>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleSendLike}
+              className="h-9 px-3 rounded-lg bg-rose-600/20 hover:bg-rose-600/35 border border-rose-500/50 text-rose-200 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Heart className="w-3.5 h-3.5 fill-current text-rose-400" />
+              <span className="font-mono tabular-nums">{totalLikes > 0 ? totalLikes : '按讚'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openPreferencesPanel('light')}
+              className="h-9 px-3 rounded-lg bg-[#0B0C0E] hover:border-[#E5A93B] border border-[#262B36] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <Sun className="w-3.5 h-3.5 text-[#E5A93B]" />
+              <span>美肌・設定</span>
+            </button>
             <button
               type="button"
               onClick={() => setQrModalOpen(true)}
@@ -2531,7 +4132,62 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
         {/* Desktop Main Split Workspace: Video Stage + Interactive Chat/People Panel */}
         <div className="flex-1 min-h-0 flex flex-row overflow-hidden">
           {/* Left: Video Stage & Call Controls */}
-          <div className="flex-1 min-h-0 flex flex-col bg-[#08090C] overflow-hidden">
+          <div className="flex-1 min-h-0 flex flex-col bg-[#08090C] overflow-hidden relative">
+            {wsStatus !== 'connected' && (
+              <div className="px-3 py-2 bg-rose-950/90 border-b border-rose-500/60 text-xs text-rose-100 flex items-center justify-between gap-2 shrink-0">
+                <div className="flex items-center gap-2 font-bold">
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 text-rose-300 ${
+                      wsStatus === 'reconnecting' ? 'animate-spin' : ''
+                    }`}
+                  />
+                  <span>
+                    {wsStatus === 'reconnecting'
+                      ? `網路不穩，正在自動重新連線（第 ${reconnectAttempt} 次）...`
+                      : '直播連線已中斷，請點擊右側按鈕立即重連'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleManualReconnect}
+                  className="px-3 py-1 rounded-lg bg-[#E5A93B] text-[#0B0C0E] text-xs font-extrabold cursor-pointer"
+                >
+                  立即重連
+                </button>
+              </div>
+            )}
+
+            {supervisorMode && (
+              <div className="px-3 py-1.5 bg-sky-950/85 border-b border-sky-400/50 text-xs font-bold text-sky-200 flex items-center justify-between gap-2 shrink-0">
+                <span className="inline-flex items-center gap-1.5">
+                  <Shield className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                  <span>總部靜默督導巡房中（您的身分不會出現在主播或觀眾的名單與提示音中）</span>
+                </span>
+              </div>
+            )}
+
+            {hqWarningBanner && (
+              <div className="px-3 py-2.5 bg-amber-950/95 border-b-2 border-amber-400 text-xs text-amber-100 flex items-start justify-between gap-3 shrink-0">
+                <div className="space-y-0.5 min-w-0">
+                  <div className="font-extrabold text-amber-300 inline-flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>
+                      總部督導黃牌警告（累計第 {hqWarningBanner.warningCount} 次 ·{' '}
+                      {hqWarningBanner.issuerName}）
+                    </span>
+                  </div>
+                  <div className="text-white leading-relaxed">{hqWarningBanner.message}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setHqWarningBanner(null)}
+                  className="text-amber-300 hover:text-white shrink-0 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             {statusNotice && (
               <div className="px-3 py-1.5 bg-amber-950/75 border-b border-[#E5A93B]/40 text-xs text-amber-200 flex items-center justify-between gap-2 shrink-0">
                 <span>{statusNotice}</span>
@@ -2546,7 +4202,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
             )}
 
             {/* Desktop Video Grid */}
-            <div className="flex-1 min-h-0 p-3 overflow-y-auto">
+            <div className="flex-1 min-h-0 p-3 overflow-y-auto relative">
               <div
                 className={`h-full grid gap-2.5 ${
                   totalVideoTiles <= 1 ? 'grid-cols-1' : 'grid-cols-2'
@@ -2561,6 +4217,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                     roleLabel={localRoleLabel}
                     displayName={displayName}
                     isVirtualFallback={isUsingVirtualFallback}
+                    videoFilter={beautyVideoFilter}
                   />
                 )}
 
@@ -2573,6 +4230,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                     isMutedAudio={speakerMuted}
                     isPrimary={tile.isHostTile}
                     remoteCamOff={tile.camOff}
+                    remoteMicMuted={tile.micMuted}
                     canRevoke={myRole === 'host' && !tile.isHostTile}
                     onRevoke={() => sendWs({ type: 'cohost:revoke', targetPeerId: tile.peerId })}
                   />
@@ -2588,6 +4246,32 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                   </div>
                 )}
               </div>
+
+              {floatingHearts.length > 0 && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
+                >
+                  {floatingHearts.map((h) => (
+                    <div
+                      key={`desk-${h.id}`}
+                      className="lbx-floating-heart absolute bottom-8"
+                      style={
+                        {
+                          right: `${h.rightOffset + 12}px`,
+                          color: h.color,
+                          '--lbx-drift': `${h.drift}px`,
+                        } as React.CSSProperties
+                      }
+                    >
+                      <Heart
+                        style={{ width: `${h.size}px`, height: `${h.size}px` }}
+                        className="fill-current drop-shadow"
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* Desktop Host Incoming Co-host Request Toast Banner */}
@@ -2684,6 +4368,41 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                 {speakerMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4 text-[#E5A93B]" />}
                 <span>{speakerMuted ? '喇叭已靜音' : '聽取聲音'}</span>
               </button>
+
+              {/* Desktop Inline 1080p / Ultra-Low-Latency Quality Engine Switcher */}
+              <div
+                className="h-11 px-1.5 rounded-xl bg-[#0B0C0E] border border-[#262B36] inline-flex items-center gap-1"
+                role="group"
+                aria-label="直播畫質與延遲模式"
+              >
+                <Gauge className="w-3.5 h-3.5 text-[#E5A93B] ml-1.5 mr-0.5 shrink-0" />
+                {QUALITY_PRESET_ORDER.map((presetId) => {
+                  const cfg = QUALITY_PRESET_CONFIG[presetId];
+                  const active = qualityPreset === presetId;
+                  return (
+                    <button
+                      key={presetId}
+                      type="button"
+                      disabled={switchingQuality}
+                      onClick={() => void handleChangeQualityPreset(presetId)}
+                      className={`h-8 px-2.5 rounded-lg text-[11px] font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-[#E5A93B] text-[#0B0C0E]'
+                          : 'text-[#9CA3AF] hover:text-white'
+                      }`}
+                    >
+                      {cfg.shortLabel}
+                    </button>
+                  );
+                })}
+                {liveStats && (liveStats.width > 0 || liveStats.rttMs !== null) && (
+                  <span className="px-2 text-[11px] font-mono tabular-nums text-[#9CA3AF] border-l border-[#262B36] whitespace-nowrap">
+                    {liveStats.width > 0 ? `${liveStats.width}×${liveStats.height}` : ''}
+                    {liveStats.width > 0 && liveStats.rttMs !== null ? ' · ' : ''}
+                    {liveStats.rttMs !== null ? `${liveStats.rttMs}ms` : ''}
+                  </span>
+                )}
+              </div>
 
               {myRole === 'viewer' && (
                 <>
@@ -3334,7 +5053,49 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
               </>
             )}
 
-            {/* Sheet 4: Host End Broadcast Safety Confirmation */}
+            {/* Sheet 4: Unified 4-Tab Live Studio Preferences Sheet (Layout / Beauty / Interact / 1080p Quality) */}
+            {mobileSheet === 'prefs' && (
+              <LiveStudioPreferencesSheet
+                hasTwoOrMoreVideos={mobileVideoItems.length >= 2}
+                canAdjustCameraLight={showLocalTile}
+                videoLayout={mobileVideoLayout}
+                onChangeVideoLayout={(next) => {
+                  manualMobileLayoutRef.current = true;
+                  setMobileVideoLayout(next);
+                }}
+                splitRatio={splitRatio}
+                onChangeSplitRatio={setSplitRatio}
+                pipSize={pipSize}
+                onChangePipSize={setPipSize}
+                onResetPipPosition={() => setPipPos(null)}
+                elderSimpleMode={elderSimpleMode}
+                onToggleElderSimpleMode={(next) => {
+                  setElderSimpleMode(next);
+                  if (next) setMobileSheet(null);
+                }}
+                autoHideControls={autoHideControls}
+                onToggleAutoHideControls={setAutoHideControls}
+                chimeEnabled={chimeEnabled}
+                onToggleChimeEnabled={setChimeEnabled}
+                chatFontSize={chatFontSize}
+                onChangeChatFontSize={setChatFontSize}
+                chatOpacity={chatOpacity}
+                onChangeChatOpacity={setChatOpacity}
+                productCollapsed={productCollapsed}
+                onToggleProductCollapsed={setProductCollapsed}
+                beautyLight={beautyLight}
+                onChangeBeautyLight={setBeautyLight}
+                qualityPresets={qualityPresetItems}
+                activeQualityId={qualityPreset}
+                switchingQuality={switchingQuality}
+                onChangeQuality={(id) => void handleChangeQualityPreset(id)}
+                liveStats={liveStats}
+                initialTab={prefsInitialTab}
+                onClose={() => setMobileSheet(null)}
+              />
+            )}
+
+            {/* Sheet 5: Host End Broadcast Safety Confirmation */}
             {mobileSheet === 'endConfirm' && (
               <div className="px-5 pt-2 pb-4 space-y-4 text-center">
                 <div className="space-y-1">
@@ -3363,6 +5124,58 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ==================== C2. DESKTOP PREFERENCES MODAL ==================== */}
+      {desktopPrefsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="直播畫面與美肌補光設定"
+          onClick={() => setDesktopPrefsOpen(false)}
+          className="absolute inset-0 z-[75] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg max-h-[85dvh] rounded-3xl bg-[#15181F] border border-[#262B36] pt-4 pb-3 flex flex-col overflow-hidden shadow-2xl"
+          >
+            <LiveStudioPreferencesSheet
+              hasTwoOrMoreVideos={totalVideoTiles >= 2}
+              canAdjustCameraLight={showLocalTile}
+              videoLayout={mobileVideoLayout}
+              onChangeVideoLayout={(next) => {
+                manualMobileLayoutRef.current = true;
+                setMobileVideoLayout(next);
+              }}
+              splitRatio={splitRatio}
+              onChangeSplitRatio={setSplitRatio}
+              pipSize={pipSize}
+              onChangePipSize={setPipSize}
+              onResetPipPosition={() => setPipPos(null)}
+              elderSimpleMode={elderSimpleMode}
+              onToggleElderSimpleMode={setElderSimpleMode}
+              autoHideControls={autoHideControls}
+              onToggleAutoHideControls={setAutoHideControls}
+              chimeEnabled={chimeEnabled}
+              onToggleChimeEnabled={setChimeEnabled}
+              chatFontSize={chatFontSize}
+              onChangeChatFontSize={setChatFontSize}
+              chatOpacity={chatOpacity}
+              onChangeChatOpacity={setChatOpacity}
+              productCollapsed={productCollapsed}
+              onToggleProductCollapsed={setProductCollapsed}
+              beautyLight={beautyLight}
+              onChangeBeautyLight={setBeautyLight}
+              qualityPresets={qualityPresetItems}
+              activeQualityId={qualityPreset}
+              switchingQuality={switchingQuality}
+              onChangeQuality={(id) => void handleChangeQualityPreset(id)}
+              liveStats={liveStats}
+              initialTab={prefsInitialTab}
+              onClose={() => setDesktopPrefsOpen(false)}
+            />
           </div>
         </div>
       )}

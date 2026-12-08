@@ -146,6 +146,67 @@ export interface MallAnalyticsSummary {
   recentOrders: PublicMallSalesOrder[];
 }
 
+export type MallComplianceStatus =
+  | 'pending_contract'
+  | 'pending_training'
+  | 'pending_hq'
+  | 'approved'
+  | 'suspended';
+
+export interface MallBoothComplianceRecord {
+  boothId: string;
+  status: MallComplianceStatus;
+  contractSigned: boolean;
+  contractNumber: string;
+  contractSignerName: string;
+  contractBusinessRefMasked: string;
+  contractSignedAt?: string;
+  contractVersion: string;
+  trainingCompleted: boolean;
+  trainingScore: number;
+  trainingPassedAt?: string;
+  trainingModulesCompleted: string[];
+  hqApprovedAt?: string;
+  hqApprovedBy?: string;
+  suspensionReason?: string;
+  warningCount: number;
+  lastWarningAt?: string;
+  updatedAt: string;
+}
+
+export interface PublicMallBoothCompliance {
+  status: MallComplianceStatus;
+  contractSigned: boolean;
+  contractNumber: string;
+  contractSignerName: string;
+  contractSignedAt?: string;
+  trainingCompleted: boolean;
+  trainingScore: number;
+  trainingPassedAt?: string;
+  hqApprovedAt?: string;
+  hqApprovedBy?: string;
+  suspensionReason?: string;
+  warningCount: number;
+  lastWarningAt?: string;
+}
+
+export interface MallSupervisionLogEntry {
+  logId: string;
+  boothId: string;
+  boothName: string;
+  action:
+    | 'contract_signed'
+    | 'training_passed'
+    | 'hq_approved'
+    | 'hq_suspended'
+    | 'hq_restored'
+    | 'hq_warning'
+    | 'hq_force_end';
+  actorName: string;
+  detail: string;
+  createdAt: string;
+}
+
 export interface LiveMallBoothView extends MallBoothRecord {
   isLive: boolean;
   liveParticipantCount: number;
@@ -159,6 +220,7 @@ export interface LiveMallBoothView extends MallBoothRecord {
   totalOrders: number;
   totalSalesNtd: number;
   hostCommissionNtd: number;
+  compliance: PublicMallBoothCompliance;
 }
 
 interface PersistedMallState {
@@ -167,6 +229,8 @@ interface PersistedMallState {
   boothYoutubeMap?: Record<string, BoothYouTubeLiveConfig>;
   orders?: MallSalesOrder[];
   monetizationConfig?: Partial<MallMonetizationConfig>;
+  complianceMap?: Record<string, MallBoothComplianceRecord>;
+  supervisionLogs?: MallSupervisionLogEntry[];
 }
 
 const DATA_DIR = path.resolve(process.cwd(), '.erp-server-data');
@@ -435,12 +499,79 @@ function sanitizeText(raw: unknown, maxLen: number): string {
   return raw.replace(/[\u0000-\u001F\u007F]/g, ' ').trim().slice(0, maxLen);
 }
 
+export interface MallTrainingQuestionPublic {
+  id: string;
+  question: string;
+  options: string[];
+}
+
+const MALL_TRAINING_BANK: Array<MallTrainingQuestionPublic & { correctIndex: number }> = [
+  {
+    id: 'Q1',
+    question: '在雲端星光百貨直播介紹保健、美妝或食品時，下列哪一項話術符合公司合規標準？',
+    options: [
+      '宣稱產品三天保證根治慢性病與神奇療效',
+      '如實展示成分、產地與使用方式，絕不誇大醫療療效',
+      '直接保證買到一定賺錢、絕無任何風險',
+    ],
+    correctIndex: 1,
+  },
+  {
+    id: 'Q2',
+    question: '直播帶貨收到顧客「+1 喊單」與預約諮詢時，專櫃主理人應如何處理？',
+    options: [
+      '引導顧客走公司系統專櫃下單，確保業績分潤與售後保障透明可查',
+      '請顧客私下轉帳到個人私人帳號以逃避平台紀錄',
+      '收到款項後不必開立訂單紀錄',
+    ],
+    correctIndex: 0,
+  },
+  {
+    id: 'Q3',
+    question: '面對 60 歲以上長輩或家庭顧客連麥諮詢時，哪一項服務態度最正確？',
+    options: [
+      '催促長輩立刻刷卡高價商品，不給考慮時間',
+      '清楚放慢語速、實拍商品細節並確認規格與退換貨權益後再下單',
+      '不讓長輩提問直接關掉麥克風',
+    ],
+    correctIndex: 1,
+  },
+  {
+    id: 'Q4',
+    question: '若公司總部督導在巡房時發送「黃牌合規提醒」，櫃長應如何配合？',
+    options: [
+      '無視提醒繼續使用爭議話術',
+      '立即修正直播內容或下架爭議商品，並配合總部稽核指示',
+      '立刻要求觀眾轉移到未授權的私人帳號',
+    ],
+    correctIndex: 1,
+  },
+  {
+    id: 'Q5',
+    question: '關於「光匣會員自主直播」與「雲端星光百貨專櫃直播」的權責區別，何者正確？',
+    options: [
+      '兩者完全沒有差別，百貨專櫃不需要簽約也不受監督',
+      '百貨專櫃代表公司品牌形象，必須完成簽約、教育培訓與總部核准並受公司監督',
+      '百貨專櫃可以任意販售未經申報的違禁品',
+    ],
+    correctIndex: 1,
+  },
+];
+
+export const MALL_TRAINING_PUBLIC_QUESTIONS: MallTrainingQuestionPublic[] = MALL_TRAINING_BANK.map(
+  ({ id, question, options }) => ({ id, question, options })
+);
+
+const FLAGSHIP_BOOTH_IDS = new Set(DEFAULT_FLAGSHIP_BOOTHS.map((b) => b.boothId.toUpperCase()));
+
 class LiveMallStore {
   private customBooths: MallBoothRecord[] = [];
   private reservations: MallBoothReservation[] = [];
   private boothYoutubeMap: Record<string, BoothYouTubeLiveConfig> = {};
   private orders: MallSalesOrder[] = [];
   private monetizationConfig: MallMonetizationConfig = { ...DEFAULT_MONETIZATION_CONFIG };
+  private complianceMap: Record<string, MallBoothComplianceRecord> = {};
+  private supervisionLogs: MallSupervisionLogEntry[] = [];
 
   constructor() {
     this.loadFromDisk();
@@ -492,6 +623,12 @@ class LiveMallStore {
           updatedAt: typeof mc.updatedAt === 'string' ? mc.updatedAt : DEFAULT_MONETIZATION_CONFIG.updatedAt,
         };
       }
+      if (parsed.complianceMap && typeof parsed.complianceMap === 'object') {
+        this.complianceMap = parsed.complianceMap;
+      }
+      if (Array.isArray(parsed.supervisionLogs)) {
+        this.supervisionLogs = parsed.supervisionLogs.slice(0, 300);
+      }
     } catch {
       // ignore corrupted file and start cleanly with defaults
     }
@@ -508,11 +645,98 @@ class LiveMallStore {
         boothYoutubeMap: this.boothYoutubeMap,
         orders: this.orders,
         monetizationConfig: this.monetizationConfig,
+        complianceMap: this.complianceMap,
+        supervisionLogs: this.supervisionLogs.slice(0, 300),
       };
       fs.writeFileSync(DATA_FILE, JSON.stringify(payload, null, 2), 'utf8');
     } catch {
       // ignore disk write failures on read-only mounts
     }
+  }
+
+  private getOrCreateComplianceRecord(booth: MallBoothRecord): MallBoothComplianceRecord {
+    const key = booth.boothId.toUpperCase();
+    const existing = this.complianceMap[key];
+    if (existing) return existing;
+
+    const isFlagship = FLAGSHIP_BOOTH_IDS.has(key);
+    const nowIso = new Date().toISOString();
+    const initial: MallBoothComplianceRecord = isFlagship
+      ? {
+          boothId: booth.boothId,
+          status: 'approved',
+          contractSigned: true,
+          contractNumber: `CTR-2026-${key.replace(/[^A-Z0-9]/g, '')}`,
+          contractSignerName: booth.hostName,
+          contractBusinessRefMasked: '總部旗艦認證',
+          contractSignedAt: '2026-01-01T00:00:00.000Z',
+          contractVersion: 'V2026.1',
+          trainingCompleted: true,
+          trainingScore: 100,
+          trainingPassedAt: '2026-01-01T00:00:00.000Z',
+          trainingModulesCompleted: ['品牌話術規範', '商品真實揭露', '退換貨與長輩友善服務', '總部督導合規守則'],
+          hqApprovedAt: '2026-01-01T00:00:00.000Z',
+          hqApprovedBy: '星光百貨總部稽核處',
+          warningCount: 0,
+          updatedAt: nowIso,
+        }
+      : {
+          boothId: booth.boothId,
+          status: 'pending_contract',
+          contractSigned: false,
+          contractNumber: '',
+          contractSignerName: '',
+          contractBusinessRefMasked: '',
+          contractVersion: 'V2026.1',
+          trainingCompleted: false,
+          trainingScore: 0,
+          trainingModulesCompleted: [],
+          warningCount: 0,
+          updatedAt: nowIso,
+        };
+    this.complianceMap[key] = initial;
+    return initial;
+  }
+
+  private toPublicCompliance(rec: MallBoothComplianceRecord): PublicMallBoothCompliance {
+    return {
+      status: rec.status,
+      contractSigned: rec.contractSigned,
+      contractNumber: rec.contractNumber,
+      contractSignerName: rec.contractSignerName,
+      contractSignedAt: rec.contractSignedAt,
+      trainingCompleted: rec.trainingCompleted,
+      trainingScore: rec.trainingScore,
+      trainingPassedAt: rec.trainingPassedAt,
+      hqApprovedAt: rec.hqApprovedAt,
+      hqApprovedBy: rec.hqApprovedBy,
+      suspensionReason: rec.suspensionReason,
+      warningCount: rec.warningCount,
+      lastWarningAt: rec.lastWarningAt,
+    };
+  }
+
+  private appendSupervisionLog(
+    boothId: string,
+    boothName: string,
+    action: MallSupervisionLogEntry['action'],
+    actorName: string,
+    detail: string
+  ): MallSupervisionLogEntry {
+    const entry: MallSupervisionLogEntry = {
+      logId: `LOG-${Date.now().toString(36).toUpperCase()}-${Math.floor(100 + Math.random() * 900)}`,
+      boothId,
+      boothName,
+      action,
+      actorName: sanitizeText(actorName, 40) || '系統',
+      detail: sanitizeText(detail, 200),
+      createdAt: new Date().toISOString(),
+    };
+    this.supervisionLogs.unshift(entry);
+    if (this.supervisionLogs.length > 300) {
+      this.supervisionLogs = this.supervisionLogs.slice(0, 300);
+    }
+    return entry;
   }
 
   private getAllBoothRecords(): MallBoothRecord[] {
@@ -561,6 +785,7 @@ class LiveMallStore {
         youtubeLiveCount += 1;
       }
       const stats = salesByBooth.get(key) || { orders: 0, salesNtd: 0, hostCommNtd: 0 };
+      const complianceRec = this.getOrCreateComplianceRecord(b);
       return {
         ...b,
         isLive,
@@ -575,6 +800,7 @@ class LiveMallStore {
         totalOrders: stats.orders,
         totalSalesNtd: stats.salesNtd,
         hostCommissionNtd: stats.hostCommNtd,
+        compliance: this.toPublicCompliance(complianceRec),
       };
     });
 
@@ -669,6 +895,7 @@ class LiveMallStore {
     };
 
     this.customBooths.push(booth);
+    this.getOrCreateComplianceRecord(booth);
     this.persistToDisk();
     return { ok: true, booth };
   }
@@ -1036,6 +1263,331 @@ class LiveMallStore {
       },
       boothLeaderboard,
       recentOrders,
+    };
+  }
+
+  /**
+   * Server-authoritative gate called by liveRoomHub.ts before allowing a MALL-* booth room to go live.
+   */
+  public checkBoothCanGoLiveByRoomId(rawRoomId: string): {
+    allowed: boolean;
+    reason?: string;
+    boothId?: string;
+    status?: MallComplianceStatus;
+  } {
+    const cleanRoom = sanitizeText(rawRoomId, 32).toUpperCase();
+    const booth = this.getAllBoothRecords().find((b) => b.roomId.toUpperCase() === cleanRoom);
+    if (!booth) {
+      return {
+        allowed: false,
+        reason: '找不到對應的雲端星光百貨專櫃，請先申請進駐專櫃並完成簽約與培訓審核。',
+      };
+    }
+    const rec = this.getOrCreateComplianceRecord(booth);
+    if (rec.status === 'suspended') {
+      return {
+        allowed: false,
+        boothId: booth.boothId,
+        status: rec.status,
+        reason: `專櫃「${booth.name}」目前已被總部暫停開播${rec.suspensionReason ? `（原因：${rec.suspensionReason}）` : ''}，請聯繫總部督導處解除停權。`,
+      };
+    }
+    if (!rec.contractSigned || rec.status === 'pending_contract') {
+      return {
+        allowed: false,
+        boothId: booth.boothId,
+        status: rec.status,
+        reason: `專櫃「${booth.name}」尚未完成第 1 關《雲端星光百貨進駐暨直播規範合約》電子簽署，請先至專櫃詳情完成簽約。`,
+      };
+    }
+    if (!rec.trainingCompleted || rec.status === 'pending_training') {
+      return {
+        allowed: false,
+        boothId: booth.boothId,
+        status: rec.status,
+        reason: `專櫃「${booth.name}」尚未通過第 2 關「直播教育培訓測驗（須達 80 分以上）」，通過後方可申請開播。`,
+      };
+    }
+    if (rec.status !== 'approved') {
+      return {
+        allowed: false,
+        boothId: booth.boothId,
+        status: rec.status,
+        reason: `專櫃「${booth.name}」已完成簽約與培訓，目前等待第 3 關「總部審核核准上架」中，核准後立即解鎖開播。`,
+      };
+    }
+    return { allowed: true, boothId: booth.boothId, status: 'approved' };
+  }
+
+  public signBoothContract(
+    rawBoothId: string,
+    input: {
+      signerName: unknown;
+      businessRef?: unknown;
+      agreedClauses: unknown;
+    }
+  ): { ok: true; compliance: PublicMallBoothCompliance } | { ok: false; error: string } {
+    const cleanId = sanitizeText(rawBoothId, 24).toUpperCase();
+    const booth = this.getAllBoothRecords().find((b) => b.boothId.toUpperCase() === cleanId);
+    if (!booth) return { ok: false, error: '找不到指定的百貨專櫃' };
+
+    const signerName = sanitizeText(input.signerName, 32);
+    if (signerName.length < 2) {
+      return { ok: false, error: '請填寫簽署人真實姓名（至少 2 個字）' };
+    }
+    if (input.agreedClauses !== true) {
+      return { ok: false, error: '請勾選同意《雲端星光百貨進駐暨直播規範合約》與公司督導條款' };
+    }
+
+    const rec = this.getOrCreateComplianceRecord(booth);
+    if (rec.status === 'suspended') {
+      return { ok: false, error: '此專櫃目前為停權狀態，請先聯繫總部解除停權' };
+    }
+
+    const nowIso = new Date().toISOString();
+    rec.contractSigned = true;
+    rec.contractNumber =
+      rec.contractNumber ||
+      `CTR-2026-${cleanId.replace(/[^A-Z0-9]/g, '')}-${Math.floor(100 + Math.random() * 900)}`;
+    rec.contractSignerName = signerName;
+    rec.contractBusinessRefMasked = maskContactInfo(sanitizeText(input.businessRef, 30) || '已驗證');
+    rec.contractSignedAt = nowIso;
+    rec.contractVersion = 'V2026.1';
+    if (rec.status === 'pending_contract') {
+      rec.status = rec.trainingCompleted ? 'pending_hq' : 'pending_training';
+    }
+    rec.updatedAt = nowIso;
+
+    this.appendSupervisionLog(
+      booth.boothId,
+      booth.name,
+      'contract_signed',
+      signerName,
+      `已簽署《雲端星光百貨進駐暨直播規範合約》(${rec.contractNumber})`
+    );
+    this.persistToDisk();
+    return { ok: true, compliance: this.toPublicCompliance(rec) };
+  }
+
+  public submitTrainingExam(
+    rawBoothId: string,
+    input: {
+      answers: unknown;
+      completedModules?: unknown;
+      candidateName?: unknown;
+    }
+  ):
+    | {
+        ok: true;
+        passed: boolean;
+        score: number;
+        correctCount: number;
+        totalQuestions: number;
+        compliance: PublicMallBoothCompliance;
+      }
+    | { ok: false; error: string } {
+    const cleanId = sanitizeText(rawBoothId, 24).toUpperCase();
+    const booth = this.getAllBoothRecords().find((b) => b.boothId.toUpperCase() === cleanId);
+    if (!booth) return { ok: false, error: '找不到指定的百貨專櫃' };
+
+    const rec = this.getOrCreateComplianceRecord(booth);
+    if (!rec.contractSigned) {
+      return { ok: false, error: '請先完成第 1 關電子合約簽署，再進行教育培訓測驗' };
+    }
+    if (!Array.isArray(input.answers) || input.answers.length < MALL_TRAINING_BANK.length) {
+      return { ok: false, error: `請完整作答全部 ${MALL_TRAINING_BANK.length} 題培訓測驗` };
+    }
+    const answerList = input.answers as unknown[];
+
+    let correctCount = 0;
+    MALL_TRAINING_BANK.forEach((q, idx) => {
+      if (Number(answerList[idx]) === q.correctIndex) {
+        correctCount += 1;
+      }
+    });
+    const score = Math.round((correctCount / MALL_TRAINING_BANK.length) * 100);
+    const passed = score >= 80;
+    const nowIso = new Date().toISOString();
+
+    const mods = Array.isArray(input.completedModules)
+      ? input.completedModules.map((m) => sanitizeText(m, 40)).filter(Boolean).slice(0, 8)
+      : ['品牌話術規範', '商品真實揭露', '退換貨與長輩友善服務', '總部督導合規守則'];
+
+    rec.trainingScore = Math.max(rec.trainingScore, score);
+    rec.trainingModulesCompleted = mods;
+    rec.updatedAt = nowIso;
+
+    if (passed) {
+      rec.trainingCompleted = true;
+      rec.trainingPassedAt = nowIso;
+      if (rec.status === 'pending_training' || rec.status === 'pending_contract') {
+        rec.status = 'pending_hq';
+      }
+      this.appendSupervisionLog(
+        booth.boothId,
+        booth.name,
+        'training_passed',
+        sanitizeText(input.candidateName, 32) || booth.hostName,
+        `通過百貨直播主教育培訓測驗（${score} 分，答對 ${correctCount}/${MALL_TRAINING_BANK.length} 題），進入總部核准佇列`
+      );
+    }
+
+    this.persistToDisk();
+    return {
+      ok: true,
+      passed,
+      score,
+      correctCount,
+      totalQuestions: MALL_TRAINING_BANK.length,
+      compliance: this.toPublicCompliance(rec),
+    };
+  }
+
+  public reviewBoothGovernanceByHq(
+    rawBoothId: string,
+    input: {
+      action: 'approve' | 'suspend' | 'certify_training' | 'restore';
+      actorName: string;
+      note?: string;
+    }
+  ): { ok: true; compliance: PublicMallBoothCompliance } | { ok: false; error: string } {
+    const cleanId = sanitizeText(rawBoothId, 24).toUpperCase();
+    const booth = this.getAllBoothRecords().find((b) => b.boothId.toUpperCase() === cleanId);
+    if (!booth) return { ok: false, error: '找不到指定的百貨專櫃' };
+
+    const rec = this.getOrCreateComplianceRecord(booth);
+    const nowIso = new Date().toISOString();
+    const actor = sanitizeText(input.actorName, 40) || '總部督導';
+    const note = sanitizeText(input.note, 160);
+
+    if (input.action === 'certify_training') {
+      rec.trainingCompleted = true;
+      rec.trainingScore = Math.max(rec.trainingScore, 100);
+      rec.trainingPassedAt = nowIso;
+      if (rec.status === 'pending_training') {
+        rec.status = 'pending_hq';
+      }
+      this.appendSupervisionLog(
+        booth.boothId,
+        booth.name,
+        'training_passed',
+        actor,
+        note || '總部講師線下培訓結訓認證通過'
+      );
+    } else if (input.action === 'approve') {
+      if (!rec.contractSigned) {
+        return { ok: false, error: '此專櫃尚未完成合約簽署，無法核准上架開播' };
+      }
+      if (!rec.trainingCompleted) {
+        return { ok: false, error: '此專櫃尚未通過教育培訓認證，無法核准上架開播' };
+      }
+      rec.status = 'approved';
+      rec.hqApprovedAt = nowIso;
+      rec.hqApprovedBy = actor;
+      rec.suspensionReason = undefined;
+      this.appendSupervisionLog(
+        booth.boothId,
+        booth.name,
+        'hq_approved',
+        actor,
+        note || '總部完成合約與培訓複核，正式核准專櫃開播營業'
+      );
+    } else if (input.action === 'suspend') {
+      rec.status = 'suspended';
+      rec.suspensionReason = note || '違反雲端星光百貨直播規範，總部暫停開播權限';
+      this.appendSupervisionLog(
+        booth.boothId,
+        booth.name,
+        'hq_suspended',
+        actor,
+        rec.suspensionReason
+      );
+    } else if (input.action === 'restore') {
+      rec.suspensionReason = undefined;
+      rec.status =
+        rec.contractSigned && rec.trainingCompleted
+          ? 'approved'
+          : rec.contractSigned
+          ? 'pending_training'
+          : 'pending_contract';
+      this.appendSupervisionLog(
+        booth.boothId,
+        booth.name,
+        'hq_restored',
+        actor,
+        note || '總部完成複查，解除專櫃停權並恢復營業資格'
+      );
+    }
+
+    rec.updatedAt = nowIso;
+    this.persistToDisk();
+    return { ok: true, compliance: this.toPublicCompliance(rec) };
+  }
+
+  public recordSupervisionEvent(
+    rawBoothId: string,
+    action: 'hq_warning' | 'hq_force_end',
+    actorName: string,
+    detail: string,
+    suspendBooth = false
+  ): { ok: true; booth: MallBoothRecord; compliance: PublicMallBoothCompliance } | { ok: false; error: string } {
+    const cleanId = sanitizeText(rawBoothId, 24).toUpperCase();
+    const booth = this.getAllBoothRecords().find((b) => b.boothId.toUpperCase() === cleanId);
+    if (!booth) return { ok: false, error: '找不到指定的百貨專櫃' };
+
+    const rec = this.getOrCreateComplianceRecord(booth);
+    const nowIso = new Date().toISOString();
+    rec.warningCount += 1;
+    rec.lastWarningAt = nowIso;
+    if (suspendBooth) {
+      rec.status = 'suspended';
+      rec.suspensionReason = sanitizeText(detail, 160) || '總部督導強制下播並暫停專櫃';
+    }
+    rec.updatedAt = nowIso;
+
+    this.appendSupervisionLog(booth.boothId, booth.name, action, actorName, detail);
+    this.persistToDisk();
+    return { ok: true, booth, compliance: this.toPublicCompliance(rec) };
+  }
+
+  public getGovernanceSummary(): {
+    booths: LiveMallBoothView[];
+    logs: MallSupervisionLogEntry[];
+    totals: {
+      totalBooths: number;
+      approvedCount: number;
+      pendingCount: number;
+      suspendedCount: number;
+      liveNowCount: number;
+      totalWarnings: number;
+    };
+  } {
+    const { booths } = this.listBoothsWithLiveStatus();
+    let approvedCount = 0;
+    let pendingCount = 0;
+    let suspendedCount = 0;
+    let liveNowCount = 0;
+    let totalWarnings = 0;
+
+    booths.forEach((b) => {
+      if (b.isLive) liveNowCount += 1;
+      totalWarnings += b.compliance.warningCount;
+      if (b.compliance.status === 'approved') approvedCount += 1;
+      else if (b.compliance.status === 'suspended') suspendedCount += 1;
+      else pendingCount += 1;
+    });
+
+    return {
+      booths,
+      logs: this.supervisionLogs.slice(0, 80),
+      totals: {
+        totalBooths: booths.length,
+        approvedCount,
+        pendingCount,
+        suspendedCount,
+        liveNowCount,
+        totalWarnings,
+      },
     };
   }
 }

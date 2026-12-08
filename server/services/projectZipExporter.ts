@@ -208,8 +208,8 @@ export function buildProjectSourceZip(
 /**
  * GitHub Web UI ("Upload files") rejects > 100 files in a single drag-and-drop.
  * Splits the repository cleanly into two GitHub-web-safe archives:
- * - Part 1: Core source code, server, configs, and Code-v3.9.gs (~95 files, safely < 100 GitHub web limit)
- * - Part 2: Image assets under src/assets/images/ + LightBox & Mall Live components (~33 files)
+ * - Part 1: Core frontend/root source code, server.ts, configs, and Code-v3.9.gs (~89 files, safely < 100 GitHub web limit)
+ * - Part 2: Backend services (server/services/) + image assets + LightBox & Mall Live components (~44 files)
  */
 export function buildGitHubWebPartZip(
   part: 1 | 2,
@@ -221,9 +221,11 @@ export function buildGitHubWebPartZip(
 } {
   const diskFiles = collectProjectFiles(rootDir);
   const isPart2File = (relPath: string) =>
+    relPath.startsWith('server/services/') ||
     relPath.startsWith('src/assets/images/') ||
     relPath.startsWith('src/components/lightbox/') ||
-    relPath.startsWith('src/components/mall/');
+    relPath.startsWith('src/components/mall/') ||
+    relPath.startsWith('src/components/boardroom/');
   const selectedDiskFiles =
     part === 1
       ? diskFiles.filter((f) => !isPart2File(f.relPath))
@@ -272,6 +274,7 @@ const STANDALONE_BREAKFAST_DISK_FILES = [
   'src/components/lightbox/LightBoxMediaLibrary.tsx',
   'src/components/lightbox/LightBoxSettingsView.tsx',
   'src/components/lightbox/LightBoxLiveRoomView.tsx',
+  'src/components/lightbox/LightBoxSubscriptionCard.tsx',
   'src/components/lightbox/liveRoomAudioAndHelpers.ts',
   'src/components/lightbox/LiveStudioPreferencesSheet.tsx',
   'src/components/lightbox/InlineLightBoxVideoModal.tsx',
@@ -279,6 +282,7 @@ const STANDALONE_BREAKFAST_DISK_FILES = [
   'src/services/lightBoxMediaStore.ts',
   'src/services/lightBoxCanvasEngine.ts',
   'src/services/lightBoxErpRouter.ts',
+  'src/services/liveSfuClient.ts',
 ];
 
 function buildStandaloneBreakfastGeneratedFiles(): ZipExtraFile[] {
@@ -298,6 +302,7 @@ function buildStandaloneBreakfastGeneratedFiles(): ZipExtraFile[] {
         '@tailwindcss/vite': '^4.3.3',
         '@types/qrcode': '^1.5.6',
         '@vitejs/plugin-react': '^6.1.1',
+        'livekit-client': '^2.26.2',
         'lucide-react': '^0.546.0',
         qrcode: '^1.5.4',
         react: '^19.0.1',
@@ -696,11 +701,20 @@ npm run dev
 瀏覽器開啟 \`http://localhost:3000\` 即可使用。
 `;
 
+  const confidentialApiClientStubTs = `/**
+ * Standalone Breakfast POS Auth Header Stub (No ERP backend dependencies)
+ */
+export function buildAuthHeaders(extra?: Record<string, string>): Record<string, string> {
+  return { ...(extra || {}) };
+}
+`;
+
   return [
     { relPath: 'package.json', content: packageJson },
     { relPath: 'metadata.json', content: metadataJson },
     { relPath: 'index.html', content: indexHtml },
     { relPath: 'src/services/rolePortalUrlService.ts', content: rolePortalUrlServiceTs },
+    { relPath: 'src/services/confidentialApiClient.ts', content: confidentialApiClientStubTs },
     { relPath: 'src/App.tsx', content: standaloneAppTsx },
     { relPath: '.gitignore', content: gitignore },
     { relPath: 'README.md', content: readmeMd },
