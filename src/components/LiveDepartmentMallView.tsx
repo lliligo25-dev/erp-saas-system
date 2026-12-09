@@ -8,10 +8,12 @@ import QRCode from 'qrcode';
 import {
   AlertTriangle,
   ArrowLeft,
+  BookOpen,
   CalendarClock,
   Check,
   CheckCircle2,
   Copy,
+  LayoutGrid,
   Play,
   Plus,
   QrCode,
@@ -54,6 +56,15 @@ import {
   MallHqSupervisionPanel,
   type PublicMallBoothCompliance,
 } from './mall/MallComplianceAndSupervisionViews';
+import {
+  StarlightLiveShowcaseWall,
+  type ActiveIndependentLiveRoom,
+} from './mall/StarlightLiveShowcaseWall';
+import {
+  LiveTutorialAcademyModal,
+  type TutorialAcademyTab,
+} from './tutorials/LiveTutorialAcademyModal';
+import type { TutorialLessonId } from './tutorials/tutorialCurriculum';
 import {
   listLightBoxMedia,
   type LightBoxMediaItem,
@@ -211,10 +222,13 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Workspace Mode: Brand Directory vs Live Sales & Commission Analytics vs Contract/Training/HQ Supervision
-  const [mallViewMode, setMallViewMode] = useState<'directory' | 'analytics' | 'governance'>(
-    'directory'
-  );
+  // Workspace Mode: Live Showcase Plaza vs Brand Directory vs Analytics vs HQ Supervision
+  const [mallViewMode, setMallViewMode] = useState<
+    'showcase' | 'directory' | 'analytics' | 'governance'
+  >('showcase');
+  const [independentLiveRooms, setIndependentLiveRooms] = useState<ActiveIndependentLiveRoom[]>([]);
+  const [activeIndependentRoom, setActiveIndependentRoom] =
+    useState<ActiveIndependentLiveRoom | null>(null);
   const [analytics, setAnalytics] = useState<MallAnalyticsSummaryClient | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [complianceBooth, setComplianceBooth] = useState<LiveMallBoothItem | null>(null);
@@ -271,6 +285,9 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
     mode: 'host' | 'viewer' | 'supervisor';
     booth: LiveMallBoothItem;
   } | null>(null);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [tutorialLesson, setTutorialLesson] = useState<TutorialLessonId>('qrcode_mall');
+  const [tutorialTab, setTutorialTab] = useState<TutorialAcademyTab>('interactive');
 
   // Apply / Register New Booth Modal
   const [applyModalOpen, setApplyModalOpen] = useState(false);
@@ -326,6 +343,16 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
         if (!prev) return null;
         return list.find((b) => b.boothId === prev.boothId) || prev;
       });
+      // Also fetch active independent LightBox live rooms for the Showcase Plaza
+      fetch(`/api/live/rooms?t=${Date.now()}`, { cache: 'no-store' })
+        .then((r) => r.json())
+        .then((roomsPayload) => {
+          if (roomsPayload?.ok && Array.isArray(roomsPayload.rooms)) {
+            setIndependentLiveRooms(roomsPayload.rooms as ActiveIndependentLiveRoom[]);
+          }
+        })
+        .catch(() => {});
+
       return list;
     } catch (err: any) {
       if (!silent) {
@@ -655,6 +682,24 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
     }
   };
 
+  // If user entered an Independent LightBox Live Room directly from the Showcase Plaza
+  if (activeIndependentRoom) {
+    return (
+      <div className="min-h-[100dvh] h-[100dvh] bg-[#0B0C0E] text-[#F3F4F6] flex flex-col overflow-hidden">
+        <LightBoxLiveRoomView
+          initialRoomId={activeIndependentRoom.roomId}
+          presetTitle={activeIndependentRoom.title}
+          defaultDisplayName={defaultDisplayName || '星光貴賓'}
+          onExit={() => {
+            setActiveIndependentRoom(null);
+            void fetchMallBooths(true);
+          }}
+          exitLabel="返回星光直播櫥窗牆"
+        />
+      </div>
+    );
+  }
+
   // If user entered a Booth's Live Broadcast / 2-Way Video / HQ Silent Supervision Room, render it full-screen
   if (activeLiveSession) {
     const { mode, booth } = activeLiveSession;
@@ -666,6 +711,8 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
           presetTitle={`${booth.floorId} ${booth.name}`}
           presetScenario={booth.defaultScenario}
           supervisorMode={mode === 'supervisor'}
+          mallBoothId={booth.boothId}
+          mallOwnerCode={booth.ownerCode}
           presetProduct={{
             title: booth.signatureItem.title,
             price: booth.signatureItem.priceNtd,
@@ -836,6 +883,18 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
                       <TrendingUp className="w-4 h-4 text-[#D4A553]" />
                       <span>直播業績與獎金看板</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTutorialLesson('qrcode_mall');
+                        setTutorialTab('interactive');
+                        setTutorialOpen(true);
+                      }}
+                      className="px-4 py-2.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/20 text-[#F4F1EA] text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer inline-flex items-center gap-2"
+                    >
+                      <BookOpen className="w-4 h-4 text-[#D4A553]" />
+                      <span>直播教學影片中心</span>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -848,20 +907,32 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
           id="mall-counter-directory"
           className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12 space-y-8"
         >
-          {/* Segmented Workspace Switch: Brand Directory vs Performance & Bonus Dashboard */}
+          {/* Segmented Workspace Switch: Live Showcase Plaza vs Brand Directory vs Analytics vs Governance */}
           <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/10">
-            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#16181D] border border-white/10">
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#16181D] border border-white/10 overflow-x-auto max-w-full">
+              <button
+                type="button"
+                onClick={() => setMallViewMode('showcase')}
+                className={`h-9 px-4 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  mallViewMode === 'showcase'
+                    ? 'bg-[#D4A553] text-[#0E0F12]'
+                    : 'text-[#B8B2A6] hover:text-white'
+                }`}
+              >
+                <LayoutGrid className="w-4 h-4" />
+                <span>即時直播櫥窗牆</span>
+              </button>
               <button
                 type="button"
                 onClick={() => setMallViewMode('directory')}
-                className={`h-9 px-4 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap ${
+                className={`h-9 px-4 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                   mallViewMode === 'directory'
                     ? 'bg-[#D4A553] text-[#0E0F12]'
                     : 'text-[#B8B2A6] hover:text-white'
                 }`}
               >
                 <Store className="w-4 h-4" />
-                <span>品牌專櫃大廳</span>
+                <span>樓層專櫃目錄</span>
               </button>
               <button
                 type="button"
@@ -869,7 +940,7 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
                   setMallViewMode('analytics');
                   void fetchMallAnalytics(false);
                 }}
-                className={`h-9 px-4 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap ${
+                className={`h-9 px-4 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                   mallViewMode === 'analytics'
                     ? 'bg-[#D4A553] text-[#0E0F12]'
                     : 'text-[#B8B2A6] hover:text-white'
@@ -890,7 +961,7 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
               <button
                 type="button"
                 onClick={() => setMallViewMode('governance')}
-                className={`h-9 px-4 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap ${
+                className={`h-9 px-4 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
                   mallViewMode === 'governance'
                     ? 'bg-[#D4A553] text-[#0E0F12]'
                     : 'text-[#B8B2A6] hover:text-white'
@@ -958,6 +1029,11 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
               onBoothsChanged={() => {
                 void fetchMallBooths(true);
               }}
+              onOpenTutorialManager={() => {
+                setTutorialLesson('qrcode_mall');
+                setTutorialTab('hq_manage');
+                setTutorialOpen(true);
+              }}
             />
           ) : mallViewMode === 'analytics' ? (
             <MallPerformanceDashboardView
@@ -975,6 +1051,34 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
                 if (target) {
                   openBoothDetail(target);
                 }
+              }}
+            />
+          ) : mallViewMode === 'showcase' ? (
+            <StarlightLiveShowcaseWall
+              booths={booths}
+              independentRooms={independentLiveRooms}
+              coverImageMap={COVER_IMAGE_MAP}
+              defaultDisplayName={defaultDisplayName}
+              defaultOwnerCode={defaultOwnerCode}
+              loading={loading}
+              onRefresh={() => {
+                void fetchMallBooths(false);
+                void fetchMallAnalytics(true);
+              }}
+              onEnterBoothLive={(booth, mode) => {
+                setActiveLiveSession({ mode, booth });
+              }}
+              onEnterIndependentRoom={(room) => {
+                setActiveIndependentRoom(room);
+              }}
+              onOpenBoothDetail={(booth) => {
+                openBoothDetail(booth);
+              }}
+              onOrderCompleted={({ booths: nextBooths, liveCount: nextLive, youtubeLiveCount: nextYt, analytics: nextAnalytics }) => {
+                if (nextBooths) setBooths(nextBooths);
+                if (typeof nextLive === 'number') setLiveCount(nextLive);
+                if (typeof nextYt === 'number') setYoutubeLiveCount(nextYt);
+                if (nextAnalytics) setAnalytics(nextAnalytics);
               }}
             />
           ) : (
@@ -2055,6 +2159,11 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
           onUpdated={() => {
             void fetchMallBooths(true);
           }}
+          onOpenTutorialAcademy={() => {
+            setTutorialLesson('qrcode_mall');
+            setTutorialTab('interactive');
+            setTutorialOpen(true);
+          }}
         />
       )}
 
@@ -2066,6 +2175,13 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
           onClose={() => setPlayingVideo(null)}
         />
       )}
+
+      <LiveTutorialAcademyModal
+        open={tutorialOpen}
+        onClose={() => setTutorialOpen(false)}
+        initialLessonId={tutorialLesson}
+        initialTab={tutorialTab}
+      />
     </div>
   );
 };

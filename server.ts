@@ -14,6 +14,7 @@ import {
   forceEndLiveRoomByHq,
   getLiveRoomParticipantAuth,
   getPublicLiveRoomSummary,
+  listActiveLiveRooms,
   sendHqWarningToLiveRoom,
 } from './server/services/liveRoomHub.ts';
 import {
@@ -28,6 +29,7 @@ import {
   liveMallStore,
   MALL_TRAINING_PUBLIC_QUESTIONS,
 } from './server/services/liveMallStore.ts';
+import { liveTutorialStore } from './server/services/liveTutorialStore.ts';
 import {
   attachExecutiveBoardroomWebSocketServer,
   getBoardroomParticipantAuth,
@@ -501,7 +503,13 @@ async function startServer() {
     res.json({ ok: true, securityMode: 'SERVER_CONFIDENTIAL_SEPARATION' });
   });
 
-  // 0-Live. Public Live Broadcast & 2-Way Video Room Summary (zero PII, room existence + title only)
+  // 0-Live. Public Live Broadcast & 2-Way Video Room Directory & Summary (zero PII)
+  app.get('/api/live/rooms', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    const activeRooms = listActiveLiveRooms();
+    res.json({ ok: true, count: activeRooms.length, rooms: activeRooms });
+  });
+
   app.get('/api/live/rooms/:roomId', (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     const summary = getPublicLiveRoomSummary(String(req.params.roomId || ''));
@@ -855,6 +863,7 @@ async function startServer() {
   );
 
   app.get('/api/boardroom/rooms/:roomId', (req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
     res.json({ ok: true, ...getPublicBoardroomSummary(String(req.params.roomId || '')) });
   });
 
@@ -1185,6 +1194,86 @@ async function startServer() {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.json({ ok: true, questions: MALL_TRAINING_PUBLIC_QUESTIONS });
   });
+
+  // 0-Live-Tutorials. Interactive Academy + HQ Custom YouTube/MP4 Video Publishing
+  app.get('/api/tutorials/videos', (req, res) => {
+    const session = getRequestSession(req);
+    res.json({
+      ok: true,
+      videos: liveTutorialStore.listVideos(),
+      isHqAdmin: session?.role === 'HQ_STAFF',
+    });
+  });
+
+  app.post(
+    '/api/tutorials/videos',
+    requireHqRole,
+    verifyHqMutationOrigin,
+    (req: AuthedRequest, res) => {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const result = liveTutorialStore.createVideo({
+        title: body.title,
+        category: body.category,
+        url: body.url,
+        durationLabel: body.durationLabel,
+        summary: body.summary,
+        pinned: body.pinned,
+        publishedBy: req.erpSession?.displayName || '總部教育中心',
+      });
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      res.status(201).json({
+        ok: true,
+        video: result.video,
+        videos: liveTutorialStore.listVideos(),
+      });
+    }
+  );
+
+  app.patch(
+    '/api/tutorials/videos/:videoId',
+    requireHqRole,
+    verifyHqMutationOrigin,
+    (req: AuthedRequest, res) => {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const result = liveTutorialStore.updateVideo(String(req.params.videoId || ''), {
+        title: body.title,
+        category: body.category,
+        url: body.url,
+        durationLabel: body.durationLabel,
+        summary: body.summary,
+        pinned: body.pinned,
+      });
+      if (!result.ok) {
+        res.status(400).json(result);
+        return;
+      }
+      res.json({
+        ok: true,
+        video: result.video,
+        videos: liveTutorialStore.listVideos(),
+      });
+    }
+  );
+
+  app.delete(
+    '/api/tutorials/videos/:videoId',
+    requireHqRole,
+    verifyHqMutationOrigin,
+    (req: AuthedRequest, res) => {
+      const result = liveTutorialStore.deleteVideo(String(req.params.videoId || ''));
+      if (!result.ok) {
+        res.status(404).json(result);
+        return;
+      }
+      res.json({
+        ok: true,
+        videos: liveTutorialStore.listVideos(),
+      });
+    }
+  );
 
   app.post('/api/mall/booths/:boothId/contract', (req, res) => {
     const clientIp = req.ip || 'unknown';
@@ -1617,22 +1706,22 @@ async function startServer() {
     res.json({
       code: GOOGLE_APPS_SCRIPT_CODE,
       schemaDocs: GOOGLE_SHEETS_SCHEMA_DOCS,
-      version: 'v3.9',
+      version: 'v4.0',
     });
   });
 
-  // 4a. HQ-Only Full Project Source ZIP Export (Includes ONLY latest Code-v3.9.gs; excludes old archives, secrets, node_modules, dist)
+  // 4a. HQ-Only Full Project Source ZIP Export (Includes ONLY latest Code-v4.0.gs; excludes old archives, secrets, node_modules, dist)
   app.get('/api/hq/download-project-zip', requireHqRole, (_req, res) => {
     try {
       const { buffer, fileCount } = buildProjectSourceZip(process.cwd(), [
-        { relPath: 'Code-v3.9.gs', content: GOOGLE_APPS_SCRIPT_CODE },
+        { relPath: 'Code-v4.0.gs', content: GOOGLE_APPS_SCRIPT_CODE },
       ]);
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
       res.setHeader('Content-Type', 'application/zip');
-      res.setHeader('Content-Disposition', 'attachment; filename="erp-saas-system-v3.9.zip"');
-      res.setHeader('X-Export-Version', 'v3.9');
+      res.setHeader('Content-Disposition', 'attachment; filename="erp-saas-system-v4.0.zip"');
+      res.setHeader('X-Export-Version', 'v4.0');
       res.setHeader('X-Exported-File-Count', String(fileCount));
       res.setHeader('Content-Length', String(buffer.length));
       res.send(buffer);
@@ -1648,16 +1737,16 @@ async function startServer() {
       const { buffer, fileCount } = buildGitHubWebPartZip(
         partNum,
         process.cwd(),
-        partNum === 1 ? [{ relPath: 'Code-v3.9.gs', content: GOOGLE_APPS_SCRIPT_CODE }] : []
+        partNum === 1 ? [{ relPath: 'Code-v4.0.gs', content: GOOGLE_APPS_SCRIPT_CODE }] : []
       );
       const filename =
-        partNum === 1 ? 'github-part1-code-v3.9.zip' : 'github-part2-images-v3.9.zip';
+        partNum === 1 ? 'github-part1-code-v4.0.zip' : 'github-part2-images-v4.0.zip';
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
       res.setHeader('Content-Type', 'application/zip');
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
-      res.setHeader('X-Export-Version', 'v3.9');
+      res.setHeader('X-Export-Version', 'v4.0');
       res.setHeader('X-Exported-File-Count', String(fileCount));
       res.setHeader('Content-Length', String(buffer.length));
       res.send(buffer);
@@ -1666,7 +1755,7 @@ async function startServer() {
     }
   });
 
-  // 4a-2. HQ-Only Direct Download of Latest Code-v3.9.gs
+  // 4a-2. HQ-Only Direct Download of Latest Code-v4.0.gs
   app.get('/api/hq/download-gas-code', requireHqRole, (_req, res) => {
     try {
       const buf = Buffer.from(GOOGLE_APPS_SCRIPT_CODE, 'utf8');
@@ -1674,12 +1763,12 @@ async function startServer() {
       res.setHeader('Pragma', 'no-cache');
       res.setHeader('Expires', '0');
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="Code-v3.9.gs"');
-      res.setHeader('X-Export-Version', 'v3.9');
+      res.setHeader('Content-Disposition', 'attachment; filename="Code-v4.0.gs"');
+      res.setHeader('X-Export-Version', 'v4.0');
       res.setHeader('Content-Length', String(buf.length));
       res.send(buf);
     } catch (err: any) {
-      res.status(500).json({ ok: false, error: err?.message || '產生最新 Code-v3.9.gs 失敗' });
+      res.status(500).json({ ok: false, error: err?.message || '產生最新 Code-v4.0.gs 失敗' });
     }
   });
 

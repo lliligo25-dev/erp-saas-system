@@ -7,6 +7,7 @@ import {
   Room,
   RoomEvent,
   Track,
+  VideoQuality,
   type LocalTrackPublication,
   type RemoteParticipant,
 } from 'livekit-client';
@@ -48,11 +49,60 @@ export interface SfuLiveStats {
   resolution: string | null;
 }
 
+export interface SfuVideoEncodingProfile {
+  maxBitrate: number;
+  maxFramerate: number;
+  degradationPreference: RTCDegradationPreference;
+  contentHint: 'motion' | 'detail';
+}
+
+export const DEFAULT_DESKTOP_HD_PROFILE: SfuVideoEncodingProfile = {
+  maxBitrate: 3_000_000,
+  maxFramerate: 30,
+  degradationPreference: 'balanced',
+  contentHint: 'motion',
+};
+
+async function tuneVideoSenderEncoding(
+  sender: RTCRtpSender | null | undefined,
+  profile: SfuVideoEncodingProfile
+): Promise<void> {
+  if (!sender || !sender.track || sender.track.kind !== 'video') return;
+  try {
+    if ('contentHint' in sender.track) {
+      (sender.track as MediaStreamTrack & { contentHint: string }).contentHint =
+        profile.contentHint;
+    }
+  } catch {
+    // ignore unsupported contentHint
+  }
+  try {
+    const params = sender.getParameters();
+    if (!params.encodings || params.encodings.length === 0) {
+      params.encodings = [{}];
+    }
+    params.degradationPreference = profile.degradationPreference;
+    params.encodings[0] = {
+      ...params.encodings[0],
+      maxBitrate: profile.maxBitrate,
+      maxFramerate: profile.maxFramerate,
+      scaleResolutionDownBy: 1,
+      priority: 'high',
+      networkPriority: 'high',
+    };
+    await sender.setParameters(params);
+  } catch {
+    // ignore transient setParameters rejections during negotiation
+  }
+}
+
 export interface UnifiedSfuTransport {
   readonly engine: 'cloudflare' | 'livekit';
   publishLocalStream(stream: MediaStream): Promise<void>;
   unpublishLocalStream(): Promise<void>;
   replaceVideoTrack(newTrack: MediaStreamTrack): Promise<void>;
+  replaceAudioTrack?(newTrack: MediaStreamTrack): Promise<void>;
+  applyVideoEncodingProfile(profile: SfuVideoEncodingProfile): Promise<void>;
   syncCloudflareTracks?(
     bundles: Record<string, CloudflarePeerTrackBundle>,
     myPeerId: string
@@ -174,11 +224,13 @@ export class CloudflareRealtimeSfuTransport implements UnifiedSfuTransport {
   private pulledTrackKeys = new Set<string>();
   private midToPeerId = new Map<string, string>();
   private remoteStreams = new Map<string, MediaStream>();
+  private encodingProfile: SfuVideoEncodingProfile;
 
   constructor(options: {
     apiOrigin?: string;
     roomId: string;
     peerId: string;
+    initialEncodingProfile?: SfuVideoEncodingProfile;
     onRemoteStreamsChange: (streams: Record<string, MediaStream>) => void;
     onPublishedTracks: (
       sessionId: string,
@@ -189,6 +241,7 @@ export class CloudflareRealtimeSfuTransport implements UnifiedSfuTransport {
     this.apiBase = buildApiBase(options.apiOrigin);
     this.roomId = options.roomId;
     this.peerId = options.peerId;
+    this.encodingProfile = options.initialEncodingProfile || DEFAULT_DESKTOP_HD_PROFILE;
     this.onRemoteStreamsChange = options.onRemoteStreamsChange;
     this.onPublishedTracks = options.onPublishedTracks;
     this.onError = options.onError;
@@ -234,6 +287,20 @@ export class CloudflareRealtimeSfuTransport implements UnifiedSfuTransport {
     this.pc = pc;
 
     pc.ontrack = (event) => {
+      const receiver = event.receiver as RTCRtpReceiver & {
+        playoutDelayHint?: number;
+        jitterBufferTarget?: number;
+      };
+      try {
+        if ('playoutDelayHint' in receiver) {
+          receiver.playoutDelayHint = 0.03;
+        }
+        if ('jitterBufferTarget' in receiver) {
+          receiver.jitterBufferTarget = 30;
+        }
+      } catch {
+        // ignore unsupported receiver hints
+      }
       const mid = event.transceiver?.mid;
       if (!mid) return;
       const remotePeerId = this.midToPeerId.get(mid);
@@ -295,7 +362,29 @@ export class CloudflareRealtimeSfuTransport implements UnifiedSfuTransport {
 
     for (const track of tracks) {
       const kind = track.kind === 'audio' ? 'audio' : 'video';
-      const transceiver = pc.addTransceiver(track, { direction: 'sendonly' });
+      if (kind === 'video') {
+        try {
+          if ('contentHint' in track) {
+            (track as MediaStreamTrack & { contentHint: string }).contentHint =
+              this.encodingProfile.contentHint;
+          }
+        } catch {
+          // ignore
+        }
+      }
+      const transceiver = pc.addTransceiver(track, {
+        direction: 'sendonly',
+        sendEncodings:
+          kind === 'video'
+            ? [
+                {
+                  maxBitrate: this.encodingProfile.maxBitrate,
+                  maxFramerate: this.encodingProfile.maxFramerate,
+                  scaleResolutionDownBy: 1,
+                },
+              ]
+            : undefined,
+      });
       const trackName = `${this.peerId}_${kind}_${seq}`;
       created.push({ kind, trackName, transceiver });
     }
@@ -344,6 +433,12 @@ export class CloudflareRealtimeSfuTransport implements UnifiedSfuTransport {
     await pc.setRemoteDescription(new RTCSessionDescription(data.sessionDescription));
     this.localTransceivers = created;
 
+    for (const item of created) {
+      if (item.kind === 'video') {
+        await tuneVideoSenderEncoding(item.transceiver.sender, this.encodingProfile);
+      }
+    }
+
     this.onPublishedTracks(
       sessionId,
       created.map((item) => ({ trackName: item.trackName, kind: item.kind }))
@@ -378,6 +473,26 @@ export class CloudflareRealtimeSfuTransport implements UnifiedSfuTransport {
       const videoEntry = this.localTransceivers.find((item) => item.kind === 'video');
       if (videoEntry) {
         await videoEntry.transceiver.sender.replaceTrack(newTrack);
+        await tuneVideoSenderEncoding(videoEntry.transceiver.sender, this.encodingProfile);
+      }
+    });
+  }
+
+  async replaceAudioTrack(newTrack: MediaStreamTrack): Promise<void> {
+    return this.enqueue(async () => {
+      const audioEntry = this.localTransceivers.find((item) => item.kind === 'audio');
+      if (audioEntry) {
+        await audioEntry.transceiver.sender.replaceTrack(newTrack);
+      }
+    });
+  }
+
+  async applyVideoEncodingProfile(profile: SfuVideoEncodingProfile): Promise<void> {
+    this.encodingProfile = profile;
+    return this.enqueue(async () => {
+      const videoEntry = this.localTransceivers.find((item) => item.kind === 'video');
+      if (videoEntry) {
+        await tuneVideoSenderEncoding(videoEntry.transceiver.sender, profile);
       }
     });
   }
@@ -561,17 +676,20 @@ export class LiveKitSfuTransport implements UnifiedSfuTransport {
   private canPublish = false;
   private closed = false;
   private publishedTracks: LocalTrackPublication[] = [];
+  private encodingProfile: SfuVideoEncodingProfile;
 
   constructor(options: {
     apiOrigin?: string;
     roomId: string;
     peerId: string;
+    initialEncodingProfile?: SfuVideoEncodingProfile;
     onRemoteStreamsChange: (streams: Record<string, MediaStream>) => void;
     onError?: (msg: string) => void;
   }) {
     this.apiBase = buildApiBase(options.apiOrigin);
     this.roomId = options.roomId;
     this.peerId = options.peerId;
+    this.encodingProfile = options.initialEncodingProfile || DEFAULT_DESKTOP_HD_PROFILE;
     this.onRemoteStreamsChange = options.onRemoteStreamsChange;
     this.onError = options.onError;
   }
@@ -586,6 +704,13 @@ export class LiveKitSfuTransport implements UnifiedSfuTransport {
     room.remoteParticipants.forEach((participant: RemoteParticipant) => {
       const tracks: MediaStreamTrack[] = [];
       participant.trackPublications.forEach((pub) => {
+        if (pub.kind === Track.Kind.Video && typeof pub.setVideoQuality === 'function') {
+          try {
+            pub.setVideoQuality(VideoQuality.HIGH);
+          } catch {
+            // ignore
+          }
+        }
         if (pub.isSubscribed && pub.track?.mediaStreamTrack) {
           tracks.push(pub.track.mediaStreamTrack);
         }
@@ -632,9 +757,11 @@ export class LiveKitSfuTransport implements UnifiedSfuTransport {
     if (this.closed) return;
     this.canPublish = canPublish;
 
+    // IMPORTANT: adaptiveStream MUST be false when rendering remote tracks via custom <video srcObject>
+    // instead of track.attach(), otherwise LiveKit throttles remote video down to 180p/360p!
     const room = new Room({
-      adaptiveStream: true,
-      dynacast: true,
+      adaptiveStream: false,
+      dynacast: false,
     });
     this.room = room;
 
@@ -670,14 +797,34 @@ export class LiveKitSfuTransport implements UnifiedSfuTransport {
 
     const tracks = stream.getTracks().filter((t) => t.readyState === 'live');
     for (const track of tracks) {
-      const source =
-        track.kind === 'video' ? Track.Source.Camera : Track.Source.Microphone;
+      const isVideo = track.kind === 'video';
+      if (isVideo) {
+        try {
+          if ('contentHint' in track) {
+            (track as MediaStreamTrack & { contentHint: string }).contentHint =
+              this.encodingProfile.contentHint;
+          }
+        } catch {
+          // ignore
+        }
+      }
+      const source = isVideo ? Track.Source.Camera : Track.Source.Microphone;
       const pub = await room.localParticipant.publishTrack(track, {
         source,
-        simulcast: track.kind === 'video',
+        simulcast: false,
+        degradationPreference: isVideo ? this.encodingProfile.degradationPreference : undefined,
+        videoEncoding: isVideo
+          ? {
+              maxBitrate: this.encodingProfile.maxBitrate,
+              maxFramerate: this.encodingProfile.maxFramerate,
+            }
+          : undefined,
         stopMicTrackOnMute: false,
       });
       this.publishedTracks.push(pub);
+      if (isVideo && pub.track?.sender) {
+        await tuneVideoSenderEncoding(pub.track.sender, this.encodingProfile);
+      }
     }
   }
 
@@ -713,6 +860,9 @@ export class LiveKitSfuTransport implements UnifiedSfuTransport {
     if (videoPub?.track && typeof videoPub.track.replaceTrack === 'function') {
       try {
         await videoPub.track.replaceTrack(newTrack);
+        if (videoPub.track.sender) {
+          await tuneVideoSenderEncoding(videoPub.track.sender, this.encodingProfile);
+        }
         return;
       } catch {
         // fallback to republish
@@ -724,9 +874,47 @@ export class LiveKitSfuTransport implements UnifiedSfuTransport {
     }
     const pub = await room.localParticipant.publishTrack(newTrack, {
       source: Track.Source.Camera,
-      simulcast: true,
+      simulcast: false,
+      degradationPreference: this.encodingProfile.degradationPreference,
+      videoEncoding: {
+        maxBitrate: this.encodingProfile.maxBitrate,
+        maxFramerate: this.encodingProfile.maxFramerate,
+      },
     });
     this.publishedTracks.push(pub);
+    if (pub.track?.sender) {
+      await tuneVideoSenderEncoding(pub.track.sender, this.encodingProfile);
+    }
+  }
+
+  async replaceAudioTrack(newTrack: MediaStreamTrack): Promise<void> {
+    const room = this.room;
+    if (!room || this.closed) return;
+    const audioPub = this.publishedTracks.find((p) => p.kind === Track.Kind.Audio);
+    if (audioPub?.track && typeof audioPub.track.replaceTrack === 'function') {
+      try {
+        await audioPub.track.replaceTrack(newTrack);
+        return;
+      } catch {
+        // fallback to republish
+      }
+    }
+    if (audioPub?.track) {
+      await room.localParticipant.unpublishTrack(audioPub.track, false).catch(() => {});
+      this.publishedTracks = this.publishedTracks.filter((p) => p !== audioPub);
+    }
+    const pub = await room.localParticipant.publishTrack(newTrack, {
+      source: Track.Source.Microphone,
+    });
+    this.publishedTracks.push(pub);
+  }
+
+  async applyVideoEncodingProfile(profile: SfuVideoEncodingProfile): Promise<void> {
+    this.encodingProfile = profile;
+    const videoPub = this.publishedTracks.find((p) => p.kind === Track.Kind.Video);
+    if (videoPub?.track?.sender) {
+      await tuneVideoSenderEncoding(videoPub.track.sender, profile);
+    }
   }
 
   async getLiveStats(): Promise<SfuLiveStats> {

@@ -397,6 +397,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
     grading,
     gridOverlay,
     cinemaMode: interfaceMode === 'cinema',
+    rightDrawerOpen,
     cinemaAssists,
     rollDegrees,
     watermarkEnabled: settings.watermarkEnabled,
@@ -423,6 +424,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
       grading,
       gridOverlay,
       cinemaMode: interfaceMode === 'cinema',
+      rightDrawerOpen,
       cinemaAssists,
       rollDegrees,
       watermarkEnabled: settings.watermarkEnabled,
@@ -447,6 +449,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
     grading,
     gridOverlay,
     interfaceMode,
+    rightDrawerOpen,
     cinemaAssists,
     rollDegrees,
     settings.watermarkEnabled,
@@ -528,8 +531,9 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
         const stream = await navigator.mediaDevices.getUserMedia({
           video: {
             facingMode: { ideal: nextFacing },
-            width: { ideal: 1920 },
-            height: { ideal: 1080 },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            frameRate: { ideal: 30 },
           },
           audio: withAudio,
         });
@@ -557,9 +561,13 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
     [stopHardwareStream]
   );
 
-  // Attempt hardware camera once on mount; seamlessly fall back to virtual studio if unavailable
+  // Manage hardware camera lifecycle strictly when Studio tab is active (prevents competing with Live Room webcam!)
   useEffect(() => {
-    startHardwareCamera(facingMode, micEnabled, true);
+    if (activeTab === 'studio') {
+      void startHardwareCamera(facingMode, micEnabled, true);
+    } else {
+      stopHardwareStream();
+    }
     return () => {
       stopHardwareStream();
       if (timelapseTimerRef.current !== null) {
@@ -567,7 +575,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [activeTab]);
 
   // Update audio track mute state when mic toggle changes
   useEffect(() => {
@@ -626,8 +634,9 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
     []
   );
 
-  // Main 60fps Optical Render Loop (Viewfinder + Clean Recording Canvas + 10fps Histogram)
+  // Main Optical Render Loop (active only on Studio tab; crisp 1280px desktop preview)
   useEffect(() => {
+    if (activeTab !== 'studio') return;
     if (!virtualCanvasRef.current) {
       const vc = document.createElement('canvas');
       vc.width = 1280;
@@ -650,8 +659,9 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
       const previewCanvas = previewCanvasRef.current;
 
       if (previewCanvas) {
-        // Choose crisp preview canvas dimensions proportional to active aspect ratio
-        const targetLongEdge = 960;
+        // Use crisp 1280px long-edge on desktop (1:1 native 720p/HD pixels, no soft upscaling)
+        const targetLongEdge =
+          typeof window !== 'undefined' && window.innerWidth >= 1024 ? 1280 : 960;
         const previewW =
           spec.ratio >= 1 ? targetLongEdge : Math.round(targetLongEdge * spec.ratio);
         const previewH =
@@ -739,8 +749,14 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
           });
         }
 
-        // 3. Throttled 10fps RGB/Luma Histogram update
-        if (nowMs - lastHistTime >= 110 && histScratchRef.current) {
+        // 3. Lightweight 4Hz RGB/Luma Histogram update ONLY when Cinema Mode + Right Drawer are open
+        // (avoids unnecessary 10Hz GPU->CPU getImageData readback stalls & full-tree re-renders)
+        if (
+          p.cinemaMode &&
+          p.rightDrawerOpen &&
+          nowMs - lastHistTime >= 250 &&
+          histScratchRef.current
+        ) {
           lastHistTime = nowMs;
           setHistogram(analyzeCanvasHistogram(previewCanvas, histScratchRef.current));
         }
@@ -751,7 +767,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [buildWatermarkLines]);
+  }, [activeTab, buildWatermarkLines]);
 
   // Capture a clean full-resolution photo to IndexedDB
   const capturePhotoNow = useCallback(

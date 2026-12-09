@@ -14,7 +14,16 @@ export type LiveRoomScenario =
   | 'elder_care'
   | 'baby_watch'
   | 'personal_shop'
-  | 'meeting';
+  | 'meeting'
+  | 'event_theater';
+
+export type LiveBroadcastMode = 'webrtc' | 'youtube_theater';
+
+export interface LiveEventCheckIn {
+  peerId: string;
+  displayName: string;
+  checkedInAt: string;
+}
 
 export type LiveParticipantRole = 'host' | 'cohost' | 'viewer';
 
@@ -30,6 +39,12 @@ export interface LiveRoomParticipant {
   joinedAt: string;
   micMuted: boolean;
   camOff: boolean;
+  cameraLabel?: string;
+  featuredItemTitle?: string;
+  featuredItemPrice?: number;
+  featuredItemStock?: string;
+  referralCode?: string;
+  cardOrderCount?: number;
 }
 
 export interface LiveChatMessage {
@@ -64,6 +79,11 @@ export interface PublicLiveRoomSnapshot {
   roomId: string;
   title: string;
   scenario: LiveRoomScenario;
+  broadcastMode: LiveBroadcastMode;
+  youtubeVideoId: string | null;
+  eventTypeLabel: string;
+  disableCohost: boolean;
+  checkedInUsers: LiveEventCheckIn[];
   sfuEngine: LiveSfuEngine;
   hostPeerId: string;
   hostName: string;
@@ -86,6 +106,12 @@ interface ConnectedPeer {
   joinedAt: string;
   micMuted: boolean;
   camOff: boolean;
+  cameraLabel: string;
+  featuredItemTitle: string;
+  featuredItemPrice: number;
+  featuredItemStock: string;
+  referralCode: string;
+  cardOrderCount: number;
   chatWindowStart: number;
   chatWindowCount: number;
   likeWindowStart: number;
@@ -96,6 +122,11 @@ interface InternalLiveRoom {
   roomId: string;
   title: string;
   scenario: LiveRoomScenario;
+  broadcastMode: LiveBroadcastMode;
+  youtubeVideoId: string | null;
+  eventTypeLabel: string;
+  disableCohost: boolean;
+  checkedInUsers: Map<string, LiveEventCheckIn>;
   sfuEngine: LiveSfuEngine;
   isMallBooth: boolean;
   hostAccountKey?: string;
@@ -119,15 +150,49 @@ const ALLOWED_SCENARIOS = new Set<LiveRoomScenario>([
   'baby_watch',
   'personal_shop',
   'meeting',
+  'event_theater',
 ]);
 
 const MAX_ACTIVE_ROOMS = 100;
 const MAX_PEERS_PER_ROOM = 40;
+const MAX_THEATER_PEERS_PER_ROOM = 500;
 const MAX_COHOSTS_PER_ROOM = 4;
 const MAX_CHAT_HISTORY = 120;
 const MAX_SIGNAL_PAYLOAD_BYTES = 65_536;
 
 const rooms = new Map<string, InternalLiveRoom>();
+
+const YT_ID_REGEX = /^[A-Za-z0-9_-]{11}$/;
+
+export function extractYoutubeVideoId(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (YT_ID_REGEX.test(trimmed)) return trimmed;
+  try {
+    const withProto = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    const u = new URL(withProto);
+    const host = u.hostname.toLowerCase().replace(/^www\./, '');
+    if (host === 'youtu.be') {
+      const seg = u.pathname.split('/').filter(Boolean)[0] || '';
+      return YT_ID_REGEX.test(seg) ? seg : null;
+    }
+    if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtube-nocookie.com') {
+      const v = u.searchParams.get('v') || '';
+      if (YT_ID_REGEX.test(v)) return v;
+      const parts = u.pathname.split('/').filter(Boolean);
+      if (
+        parts.length >= 2 &&
+        (parts[0] === 'live' || parts[0] === 'embed' || parts[0] === 'shorts' || parts[0] === 'v')
+      ) {
+        return YT_ID_REGEX.test(parts[1]) ? parts[1] : null;
+      }
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 function sanitizeText(raw: unknown, maxLen: number): string {
   if (typeof raw !== 'string') return '';
@@ -189,6 +254,12 @@ function serializeRoom(room: InternalLiveRoom): PublicLiveRoomSnapshot {
       joinedAt: p.joinedAt,
       micMuted: p.micMuted,
       camOff: p.camOff,
+      cameraLabel: p.cameraLabel,
+      featuredItemTitle: p.featuredItemTitle,
+      featuredItemPrice: p.featuredItemPrice,
+      featuredItemStock: p.featuredItemStock,
+      referralCode: p.referralCode,
+      cardOrderCount: p.cardOrderCount,
     }));
 
   const cloudflareTracks: Record<string, CloudflarePeerTrackBundle> = {};
@@ -202,6 +273,11 @@ function serializeRoom(room: InternalLiveRoom): PublicLiveRoomSnapshot {
     roomId: room.roomId,
     title: room.title,
     scenario: room.scenario,
+    broadcastMode: room.broadcastMode,
+    youtubeVideoId: room.youtubeVideoId,
+    eventTypeLabel: room.eventTypeLabel,
+    disableCohost: room.disableCohost,
+    checkedInUsers: Array.from(room.checkedInUsers.values()),
     sfuEngine: room.sfuEngine,
     hostPeerId: room.hostPeerId,
     hostName: room.hostName,
@@ -259,9 +335,11 @@ export interface ActiveLiveRoomItem {
   roomId: string;
   title: string;
   scenario: LiveRoomScenario;
+  isMallBooth: boolean;
   hostName: string;
   participantCount: number;
   cohostCount: number;
+  likeCount: number;
   pinnedProduct: LivePinnedProduct | null;
   createdAt: string;
 }
@@ -275,9 +353,11 @@ export function listActiveLiveRooms(): ActiveLiveRoomItem[] {
       roomId: room.roomId,
       title: room.title,
       scenario: room.scenario,
+      isMallBooth: room.isMallBooth,
       hostName: room.hostName,
       participantCount: publicPeers.length,
       cohostCount: countActiveCohosts(room),
+      likeCount: room.likeCount,
       pinnedProduct: room.pinnedProduct,
       createdAt: room.createdAt,
     });
@@ -563,10 +643,31 @@ export function attachLiveRoomWebSocketServer(
         const scenario: LiveRoomScenario = ALLOWED_SCENARIOS.has(rawScenario)
           ? rawScenario
           : 'live_commerce';
-        const title = sanitizeText(msg.title, 48) || '光匣即時直播與視訊對話間';
-        const hostName = sanitizeText(msg.displayName, 24) || '主播';
+        const broadcastMode: LiveBroadcastMode =
+          msg.broadcastMode === 'youtube_theater' || scenario === 'event_theater'
+            ? 'youtube_theater'
+            : 'webrtc';
+        const youtubeVideoId =
+          broadcastMode === 'youtube_theater'
+            ? extractYoutubeVideoId(msg.youtubeVideoId || msg.youtubeUrl)
+            : null;
+        const eventTypeLabel =
+          sanitizeText(msg.eventTypeLabel, 24) ||
+          (broadcastMode === 'youtube_theater' ? '大型活動轉播' : '');
+        const disableCohost =
+          typeof msg.disableCohost === 'boolean'
+            ? msg.disableCohost
+            : broadcastMode === 'youtube_theater';
+        const title =
+          sanitizeText(msg.title, 48) ||
+          (broadcastMode === 'youtube_theater'
+            ? '大型活動・4K 劇院單向轉播廳'
+            : '光匣即時直播與視訊對話間');
+        const hostName = sanitizeText(msg.displayName, 24) || (broadcastMode === 'youtube_theater' ? '主辦單位' : '主播');
         const autoApproveCohost =
-          typeof msg.autoApproveCohost === 'boolean'
+          disableCohost
+            ? false
+            : typeof msg.autoApproveCohost === 'boolean'
             ? msg.autoApproveCohost
             : scenario === 'elder_care' || scenario === 'baby_watch' || scenario === 'personal_shop' || scenario === 'meeting';
 
@@ -580,8 +681,14 @@ export function attachLiveRoomWebSocketServer(
           displayName: hostName,
           role: 'host',
           joinedAt: nowIso,
-          micMuted: false,
-          camOff: false,
+          micMuted: broadcastMode === 'youtube_theater',
+          camOff: broadcastMode === 'youtube_theater',
+          cameraLabel: sanitizeText(msg.cameraLabel, 24) || (broadcastMode === 'youtube_theater' ? '4K 劇院主銀幕' : '主講舞台'),
+          featuredItemTitle: sanitizeText(msg.featuredItemTitle, 60),
+          featuredItemPrice: Math.max(0, Math.min(1_000_000, Number(msg.featuredItemPrice) || 0)),
+          featuredItemStock: sanitizeText(msg.featuredItemStock, 32) || '現貨搶購中',
+          referralCode: sanitizeText(msg.referralCode, 24).toUpperCase(),
+          cardOrderCount: 0,
           chatWindowStart: Date.now(),
           chatWindowCount: 0,
           likeWindowStart: Date.now(),
@@ -593,7 +700,10 @@ export function attachLiveRoomWebSocketServer(
         let hostAccountKey: string | undefined;
         let policyNotice: string | undefined;
 
-        if (isMallBooth) {
+        if (broadcastMode === 'youtube_theater') {
+          // One-way YouTube 4K theater uses zero WebRTC/SFU video bandwidth
+          sfuEngine = 'mesh';
+        } else if (isMallBooth) {
           // Cloud Starlight Department Store booth: enforce 3-gate contract + training + HQ approval
           if (hooks.checkMallBoothLivePermission) {
             const gate = hooks.checkMallBoothLivePermission(roomId);
@@ -635,6 +745,11 @@ export function attachLiveRoomWebSocketServer(
           roomId,
           title,
           scenario,
+          broadcastMode,
+          youtubeVideoId,
+          eventTypeLabel,
+          disableCohost,
+          checkedInUsers: new Map(),
           sfuEngine,
           isMallBooth,
           hostAccountKey,
@@ -654,9 +769,12 @@ export function attachLiveRoomWebSocketServer(
               senderId: 'system',
               senderName: '系統通知',
               role: 'system',
-              text: isMallBooth
-                ? `雲端星光百貨專櫃「${title}」已開播！本專櫃受總部督導認證保障，歡迎安心互動喊單。`
-                : `直播間「${title}」已開啟！分享 QR Code 或連結即可讓家人、長輩或客人加入觀看與視訊連麥。`,
+              text:
+                broadcastMode === 'youtube_theater'
+                  ? `【${eventTypeLabel || '劇院轉播'}】「${title}」已開啟 4K 單向劇院轉播廳！歡迎掃碼進場觀看高畫質轉播、一鍵簽到與文字互動。`
+                  : isMallBooth
+                  ? `雲端星光百貨專櫃「${title}」已開播！本專櫃受總部督導認證保障，歡迎安心互動喊單。`
+                  : `直播間「${title}」已開啟！分享 QR Code 或連結即可讓家人、長輩或客人加入觀看與視訊連麥。`,
               createdAt: nowIso,
             },
           ],
@@ -689,7 +807,11 @@ export function attachLiveRoomWebSocketServer(
           sendJson(ws, { type: 'error', message: `找不到直播間 ${roomId}，可能尚未開播或已結束` });
           return;
         }
-        if (room.peers.size >= MAX_PEERS_PER_ROOM) {
+        const maxPeers =
+          room.broadcastMode === 'youtube_theater'
+            ? MAX_THEATER_PEERS_PER_ROOM
+            : MAX_PEERS_PER_ROOM;
+        if (room.peers.size >= maxPeers) {
           sendJson(ws, { type: 'error', message: '此直播間目前人數已滿（上限 40 人）' });
           return;
         }
@@ -726,6 +848,12 @@ export function attachLiveRoomWebSocketServer(
           joinedAt: nowIso,
           micMuted: false,
           camOff: false,
+          cameraLabel: role === 'host' ? '主講舞台' : '',
+          featuredItemTitle: '',
+          featuredItemPrice: 0,
+          featuredItemStock: '',
+          referralCode: sanitizeText(msg.referralCode, 24).toUpperCase(),
+          cardOrderCount: 0,
           chatWindowStart: Date.now(),
           chatWindowCount: 0,
           likeWindowStart: Date.now(),
@@ -864,10 +992,18 @@ export function attachLiveRoomWebSocketServer(
       // 5. Viewer Requests Two-Way Video/Audio Co-Host (申請連麥視訊對話)
       if (type === 'cohost:request') {
         if (sender.role !== 'viewer') return;
+        if (room.disableCohost || room.broadcastMode === 'youtube_theater') {
+          sendJson(sender.socket, {
+            type: 'error',
+            message: '本場次為「單向高畫質劇院轉播模式」，已關閉連麥申請。',
+          });
+          return;
+        }
         const mediaKind = msg.mediaKind === 'audio' ? 'audio' : 'video';
 
         if (room.autoApproveCohost && countActiveCohosts(room) < MAX_COHOSTS_PER_ROOM) {
           sender.role = 'cohost';
+          if (!sender.cameraLabel) sender.cameraLabel = '連麥分銷／特寫機位';
           room.cohostRequests.delete(sender.peerId);
           sendJson(sender.socket, { type: 'cohost:approved', mediaKind });
           pushSystemChat(
@@ -918,6 +1054,24 @@ export function attachLiveRoomWebSocketServer(
         return;
       }
 
+      // 7b. Event Theater Attendee One-Click Check-In (會員大會／公司交接／活動簽到)
+      if (type === 'event:checkin') {
+        const displayNameClean = sanitizeText(msg.displayName, 24) || sender.displayName;
+        if (!room.checkedInUsers.has(sender.peerId)) {
+          room.checkedInUsers.set(sender.peerId, {
+            peerId: sender.peerId,
+            displayName: displayNameClean,
+            checkedInAt: new Date().toISOString(),
+          });
+          pushSystemChat(
+            room,
+            `✅ 「${displayNameClean}」已完成線上簽到（累計簽到 ${room.checkedInUsers.size} 人）`
+          );
+          broadcastRoom(room, { type: 'room:state', room: serializeRoom(room) });
+        }
+        return;
+      }
+
       // 8. Real-Time Floating Heart / Like Burst (rate-limited per peer)
       if (type === 'like:burst') {
         const now = Date.now();
@@ -940,6 +1094,106 @@ export function attachLiveRoomWebSocketServer(
         return;
       }
 
+      // 8B. Multi-Angle / Co-Host Showcase Card Metadata Update (host for any stage peer, or cohost for self)
+      if (type === 'stage:card_update') {
+        const isRoomHost = sender.role === 'host' && sender.peerId === room.hostPeerId;
+        const requestedTargetId =
+          typeof msg.targetPeerId === 'string' ? msg.targetPeerId.trim() : '';
+        const target =
+          requestedTargetId && isRoomHost ? room.peers.get(requestedTargetId) : sender;
+        if (!target || (target.role !== 'host' && target.role !== 'cohost')) return;
+        if (!isRoomHost && target.peerId !== sender.peerId) return;
+
+        if (typeof msg.cameraLabel === 'string') {
+          target.cameraLabel = sanitizeText(msg.cameraLabel, 24) || (target.role === 'host' ? '主講舞台' : '連麥機位');
+        }
+        if (typeof msg.featuredItemTitle === 'string') {
+          target.featuredItemTitle = sanitizeText(msg.featuredItemTitle, 60);
+        }
+        if (msg.featuredItemPrice !== undefined) {
+          const parsedPrice = Number(msg.featuredItemPrice);
+          target.featuredItemPrice = Number.isFinite(parsedPrice)
+            ? Math.max(0, Math.min(1_000_000, Math.round(parsedPrice)))
+            : 0;
+        }
+        if (typeof msg.featuredItemStock === 'string') {
+          target.featuredItemStock = sanitizeText(msg.featuredItemStock, 32);
+        }
+        if (typeof msg.referralCode === 'string') {
+          target.referralCode = sanitizeText(msg.referralCode, 24).toUpperCase();
+        }
+        broadcastRoom(room, { type: 'room:state', room: serializeRoom(room) });
+        return;
+      }
+
+      // 8C. One-Click Quick Order Placed Directly from a Showcase Camera / Co-Host Card
+      if (type === 'stage:card_order') {
+        const now = Date.now();
+        if (now - sender.chatWindowStart > 5_000) {
+          sender.chatWindowStart = now;
+          sender.chatWindowCount = 0;
+        }
+        sender.chatWindowCount += 1;
+        if (sender.chatWindowCount > 12) {
+          sendJson(ws, { type: 'error', message: '下單操作過於頻繁，請稍候再試' });
+          return;
+        }
+
+        const targetPeerId =
+          typeof msg.targetPeerId === 'string' ? msg.targetPeerId.trim() : room.hostPeerId;
+        const target = room.peers.get(targetPeerId) || room.peers.get(room.hostPeerId);
+        if (!target) return;
+
+        const rawQty = Number(msg.quantity);
+        const quantity = Number.isFinite(rawQty) ? Math.max(1, Math.min(99, Math.round(rawQty))) : 1;
+        const specNote = sanitizeText(msg.specNote, 80);
+        const buyerName = sanitizeText(msg.buyerName, 24) || sender.displayName;
+        const itemTitle =
+          target.featuredItemTitle ||
+          room.pinnedProduct?.title ||
+          `${target.displayName} 直播嚴選商品`;
+        const unitPrice =
+          target.featuredItemPrice > 0
+            ? target.featuredItemPrice
+            : room.pinnedProduct?.price || 0;
+
+        target.cardOrderCount = Math.min(9999, (target.cardOrderCount || 0) + quantity);
+
+        if (room.pinnedProduct && (target.peerId === room.hostPeerId || !target.featuredItemTitle)) {
+          room.pinnedProduct = {
+            ...room.pinnedProduct,
+            orderCount: room.pinnedProduct.orderCount + quantity,
+          };
+          broadcastRoom(room, { type: 'product:pinned', product: room.pinnedProduct });
+        }
+
+        const attribution = target.referralCode
+          ? `｜歸屬：${target.displayName} (${target.referralCode})`
+          : target.role === 'cohost'
+          ? `｜機位：${target.cameraLabel || target.displayName}`
+          : '';
+        const pricePart = unitPrice > 0 ? ` NT$ ${(unitPrice * quantity).toLocaleString()}` : '';
+        const specPart = specNote ? `（備註：${specNote}）` : '';
+
+        const chatMsg: LiveChatMessage = {
+          id: `ord_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+          senderId: sender.peerId,
+          senderName: buyerName,
+          role: sender.role,
+          text: `🔥 櫥窗點卡搶購 +${quantity}「${itemTitle}」${pricePart}${specPart}${attribution}`,
+          isOrderPlusOne: true,
+          productTitle: itemTitle,
+          createdAt: new Date().toISOString(),
+        };
+        room.chat.push(chatMsg);
+        if (room.chat.length > MAX_CHAT_HISTORY) {
+          room.chat = room.chat.slice(-MAX_CHAT_HISTORY);
+        }
+        broadcastRoom(room, { type: 'chat:message', message: chatMsg });
+        broadcastRoom(room, { type: 'room:state', room: serializeRoom(room) });
+        return;
+      }
+
       // === Host-Only Authoritative Controls ===
       const isHost = sender.role === 'host' && sender.peerId === room.hostPeerId;
       if (!isHost) return;
@@ -959,6 +1213,7 @@ export function attachLiveRoomWebSocketServer(
         const mediaKind = pending?.mediaKind === 'audio' ? 'audio' : 'video';
         room.cohostRequests.delete(targetPeerId);
         target.role = 'cohost';
+        if (!target.cameraLabel) target.cameraLabel = '連麥分銷／特寫機位';
         sendJson(target.socket, { type: 'cohost:approved', mediaKind });
         pushSystemChat(room, `主播已同意「${target.displayName}」上麥視訊對話！`);
         broadcastRoom(room, { type: 'room:state', room: serializeRoom(room) });
@@ -1045,9 +1300,28 @@ export function attachLiveRoomWebSocketServer(
         if (typeof msg.autoApproveCohost === 'boolean') {
           room.autoApproveCohost = msg.autoApproveCohost;
         }
+        if (typeof msg.disableCohost === 'boolean') {
+          room.disableCohost = msg.disableCohost;
+          if (room.disableCohost) {
+            room.autoApproveCohost = false;
+            room.cohostRequests.clear();
+          }
+        }
         if (typeof msg.title === 'string') {
           const cleanTitle = sanitizeText(msg.title, 48);
           if (cleanTitle) room.title = cleanTitle;
+        }
+        if (typeof msg.eventTypeLabel === 'string') {
+          const cleanEvent = sanitizeText(msg.eventTypeLabel, 24);
+          if (cleanEvent) room.eventTypeLabel = cleanEvent;
+        }
+        if (typeof msg.youtubeUrl === 'string' || typeof msg.youtubeVideoId === 'string') {
+          const parsedYt = extractYoutubeVideoId(msg.youtubeVideoId ?? msg.youtubeUrl);
+          if (parsedYt) {
+            room.youtubeVideoId = parsedYt;
+            room.broadcastMode = 'youtube_theater';
+            pushSystemChat(room, `🎬 主辦單位已更新 4K 劇院轉播訊號源（YouTube ID: ${parsedYt}）`);
+          }
         }
         if (typeof msg.scenario === 'string' && ALLOWED_SCENARIOS.has(msg.scenario as LiveRoomScenario)) {
           room.scenario = msg.scenario as LiveRoomScenario;

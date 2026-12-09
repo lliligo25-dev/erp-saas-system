@@ -426,7 +426,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     }
     setZipFeedback({
       ok: true,
-      message: `已下載最新版完整專案壓縮檔 (erp-saas-system-v3.9.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，含企業高管 AI 會議室月租專業版＋Gemini AI 紀要派工、早餐店 POS 獨立模組專業版、Cloudflare／LiveKit／P2P 三引擎、光匣 200／500 訂閱與流量防護、雲端星光百貨簽約培訓督導與最新 Code-v3.9.gs)。若使用 GitHub 網頁版拖拉上傳，請改用下方「GitHub 網頁上傳 Part 1 ＆ Part 2」（每包皆小於 100 檔，保證一次上傳成功）。`,
+      message: `已下載最新版完整專案壓縮檔 (erp-saas-system-v4.0.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，含 YouTube 4K 大型活動／比賽劇院單向轉播＋簽到名冊、桌機影像調校／電影大銀幕 GPU 銳化／6 吋清晰窗／即時降噪防回音 DSP、5 堂互動教學中心、高管 AI 會議室防 403 與 TODO_T 派工、早餐店 POS 專業版、光匣 200／500 訂閱防護、雲端星光百貨督導與最新 Code-v4.0.gs)。若使用 GitHub 網頁版拖拉上傳，請改用下方「GitHub 網頁上傳 Part 1 ＆ Part 2」（每包皆小於 100 檔，保證一次上傳成功）。`,
     });
   };
 
@@ -447,8 +447,8 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
       ok: true,
       message:
         part === 1
-          ? `已下載 GitHub Part 1 (${res.filename}，共 ${res.fileCount ?? 89} 個核心程式檔＋Code-v3.9.gs，低於 GitHub 網頁 100 檔限制)！請解壓後將資料夾內全部檔案拖入 GitHub 倉庫根目錄並 Commit，接著再上傳 Part 2。`
-          : `已下載 GitHub Part 2 (${res.filename}，共 ${res.fileCount ?? 49} 個檔案，含後端服務、圖片、企業高管 AI 會議室、光匣直播與百貨專櫃元件)！請解壓後直接把裡面的 server 與 src 資料夾拖入 GitHub 倉庫根目錄並 Commit，檔案會自動歸位不會覆蓋核心程式。`,
+          ? `已下載 GitHub Part 1 (${res.filename}，共 ${res.fileCount ?? 90} 個核心程式檔＋Code-v4.0.gs，低於 GitHub 網頁 100 檔限制)！請解壓後將資料夾內全部檔案拖入 GitHub 倉庫根目錄並 Commit，接著再上傳 Part 2。`
+          : `已下載 GitHub Part 2 (${res.filename}，共 ${res.fileCount ?? 59} 個檔案，含後端服務、圖片、影像調校／抗回音、YouTube 4K 劇院轉播、高管 AI 會議室、互動教學與光匣百貨元件)！請解壓後直接把裡面的 server 與 src 資料夾拖入 GitHub 倉庫根目錄並 Commit，檔案會自動歸位不會覆蓋核心程式。`,
     });
   };
 
@@ -480,14 +480,14 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     if (!res.ok) {
       setZipFeedback({
         ok: false,
-        message: res.error || '無法下載最新版 Code-v3.9.gs，請確認已登入總部帳號。',
+        message: res.error || '無法下載最新版 Code-v4.0.gs，請確認已登入總部帳號。',
       });
       return;
     }
     setZipFeedback({
       ok: true,
       message:
-        '已下載最新版 Code-v3.9.gs（含企業高管 AI 會議室 TODO_T 派工同步、早餐店 POS 獨立專業版、Cloudflare／LiveKit／P2P 三引擎直播、光匣 200／500 月租＋流量防護、雲端星光百貨簽約培訓督導 · 已通過全文語法檢驗）！請貼入 Google Apps Script 並建立新版本部署。',
+        '已下載最新版 Code-v4.0.gs（含 YouTube 4K 劇院單向轉播與簽到、桌機影像調校／電影大銀幕／6 吋清晰窗／降噪防回音、直播互動教學中心、高管 AI 會議室防 403 與 TODO_T 派工、早餐店 POS 專業版、光匣 200／500 防護、雲端星光百貨督導 · 已通過全文語法檢驗）！請貼入 Google Apps Script 並建立新版本部署。',
     });
   };
 
@@ -499,7 +499,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
       const res = await apiFetchHqGasCode();
       const text = res.code || '';
       if (!text) {
-        setZipFeedback({ ok: false, message: '無法讀取最新版 Code-v3.9.gs 內容。' });
+        setZipFeedback({ ok: false, message: '無法讀取最新版 Code-v4.0.gs 內容。' });
         setGsCopying(false);
         return;
       }
@@ -524,19 +524,19 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
         setTimeout(() => setGsCopied(false), 2400);
         setZipFeedback({
           ok: true,
-          message: `已一鍵複製最新版 Code-v3.9.gs（共 ${text.split('\n').length} 行）！可直接至 Google Apps Script 編輯器全選貼上並部署新版本。`,
+          message: `已一鍵複製最新版 Code-v4.0.gs（共 ${text.split('\n').length} 行）！可直接至 Google Apps Script 編輯器全選貼上並部署新版本。`,
         });
       } else {
         setZipFeedback({
           ok: false,
-          message: '瀏覽器限制剪貼簿存取，請改點擊「下載 Code-v3.9.gs」。',
+          message: '瀏覽器限制剪貼簿存取，請改點擊「下載 Code-v4.0.gs」。',
         });
       }
     } catch (err: any) {
       setGsCopying(false);
       setZipFeedback({
         ok: false,
-        message: err?.message || '無法取得最新版 Code-v3.9.gs，請確認已登入總部帳號。',
+        message: err?.message || '無法取得最新版 Code-v4.0.gs，請確認已登入總部帳號。',
       });
     }
   };
@@ -896,10 +896,10 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                   <div className="space-y-1">
                     <div className="font-bold text-sky-200 flex items-center gap-2 text-sm">
                       <Package className="w-4 h-4 text-sky-400" />
-                      <span>最新版下載：erp-saas-system-v3.9.zip ＆ Code-v3.9.gs</span>
+                      <span>最新版下載：erp-saas-system-v4.0.zip ＆ Code-v4.0.gs</span>
                     </div>
                     <p className="text-[11px] text-slate-300 leading-relaxed">
-                      <strong className="text-amber-300">GitHub 網頁拖拉專用提示：</strong>GitHub 網頁版單次最多只能上傳 <strong className="text-white">100 個檔案</strong>，請依序下載下方 <code className="text-cyan-300 font-mono">Part 1 (核心程式檔)</code> 與 <code className="text-cyan-300 font-mono">Part 2 (圖片・光匣與百貨元件)</code> 分兩次拖進倉庫根目錄即可 100% 成功（已自動排除 <code className="text-slate-400">debug.keystore</code> 與無關暫存檔）。若用 Git 指令或 GitHub Desktop，可直接下載整包 <code className="text-sky-300 font-mono">erp-saas-system-v3.9.zip</code>。
+                      <strong className="text-amber-300">GitHub 網頁拖拉專用提示：</strong>GitHub 網頁版單次最多只能上傳 <strong className="text-white">100 個檔案</strong>，請依序下載下方 <code className="text-cyan-300 font-mono">Part 1 (核心程式檔)</code> 與 <code className="text-cyan-300 font-mono">Part 2 (圖片・教學・高管會議・光匣與百貨元件)</code> 分兩次拖進倉庫根目錄即可 100% 成功（已自動排除 <code className="text-slate-400">debug.keystore</code> 與無關暫存檔）。若用 Git 指令或 GitHub Desktop，可直接下載整包 <code className="text-sky-300 font-mono">erp-saas-system-v4.0.zip</code>。
                     </p>
                   </div>
 
@@ -915,7 +915,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                         <span>
                           {githubPartDownloading === 1
                             ? '打包 Part 1...'
-                            : 'GitHub 網頁上傳 Part 1 (核心程式＋.gs・89檔)'}
+                            : 'GitHub 網頁上傳 Part 1 (核心程式＋.gs・90檔)'}
                         </span>
                       </button>
                       <button
@@ -928,7 +928,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                         <span>
                           {githubPartDownloading === 2
                             ? '打包 Part 2...'
-                            : 'GitHub 網頁上傳 Part 2 (服務圖片高管會議光匣百貨・49檔)'}
+                            : 'GitHub 網頁上傳 Part 2 (服務圖片影音劇院光匣百貨・59檔)'}
                         </span>
                       </button>
                       <button
@@ -939,7 +939,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                       >
                         <Download className={`w-4 h-4 ${zipDownloading ? 'animate-bounce' : ''}`} />
                         <span>
-                          {zipDownloading ? '正在打包壓縮...' : '下載完整 erp-saas-system-v3.9.zip'}
+                          {zipDownloading ? '正在打包壓縮...' : '下載完整 erp-saas-system-v4.0.zip'}
                         </span>
                       </button>
                       <button
@@ -949,7 +949,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                         className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer transition-colors shadow-lg shrink-0 disabled:opacity-60"
                       >
                         <Code2 className={`w-4 h-4 ${gsDownloading ? 'animate-bounce' : ''}`} />
-                        <span>{gsDownloading ? '正在下載 .gs...' : '下載 Code-v3.9.gs'}</span>
+                        <span>{gsDownloading ? '正在下載 .gs...' : '下載 Code-v4.0.gs'}</span>
                       </button>
                       <button
                         type="button"
@@ -966,8 +966,8 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                           {gsCopying
                             ? '正在載入 .gs...'
                             : gsCopied
-                              ? '已複製 Code-v3.9.gs'
-                              : '複製 Code-v3.9.gs'}
+                              ? '已複製 Code-v4.0.gs'
+                              : '複製 Code-v4.0.gs'}
                         </span>
                       </button>
                       <button

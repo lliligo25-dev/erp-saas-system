@@ -28,6 +28,8 @@ export interface BoardroomParticipantPublic {
   handRaised: boolean;
   handRaisedAt: string | null;
   breakoutRoomId: string | null;
+  agendaTopic: string;
+  assignedTaskCount: number;
 }
 
 export interface BoardroomWaitingEntry {
@@ -68,6 +70,7 @@ export interface PublicBoardroomSnapshot {
   roomLocked: boolean;
   waitingRoomEnabled: boolean;
   watermarkEnabled: boolean;
+  spotlightPeerId: string | null;
   participants: BoardroomParticipantPublic[];
   waitingList: BoardroomWaitingEntry[];
   breakoutActive: boolean;
@@ -95,6 +98,8 @@ interface InternalBoardroomPeer {
   handRaised: boolean;
   handRaisedAt: string | null;
   breakoutRoomId: string | null;
+  agendaTopic: string;
+  assignedTaskCount: number;
   inWaitingRoom: boolean;
 }
 
@@ -112,6 +117,7 @@ interface InternalBoardroom {
   roomLocked: boolean;
   waitingRoomEnabled: boolean;
   watermarkEnabled: boolean;
+  spotlightPeerId: string | null;
   peers: Map<string, InternalBoardroomPeer>;
   breakoutActive: boolean;
   breakoutEndsAt: string | null;
@@ -190,6 +196,8 @@ function serializeBoardroom(room: InternalBoardroom): PublicBoardroomSnapshot {
         handRaised: p.handRaised,
         handRaisedAt: p.handRaisedAt,
         breakoutRoomId: p.breakoutRoomId,
+        agendaTopic: p.agendaTopic,
+        assignedTaskCount: p.assignedTaskCount,
       });
     }
   }
@@ -212,6 +220,7 @@ function serializeBoardroom(room: InternalBoardroom): PublicBoardroomSnapshot {
     roomLocked: room.roomLocked,
     waitingRoomEnabled: room.waitingRoomEnabled,
     watermarkEnabled: room.watermarkEnabled,
+    spotlightPeerId: room.spotlightPeerId,
     participants,
     waitingList,
     breakoutActive: room.breakoutActive,
@@ -422,6 +431,10 @@ export function attachExecutiveBoardroomWebSocketServer(server: http.Server): We
         return;
       }
 
+      if (room.spotlightPeerId === leavingPeerId) {
+        room.spotlightPeerId = null;
+      }
+
       // If host disconnected temporarily, keep room alive 30s or transfer to cohost
       if (room.hostPeerId === leavingPeerId) {
         const nextCohost = Array.from(room.peers.values()).find(
@@ -452,11 +465,10 @@ export function attachExecutiveBoardroomWebSocketServer(server: http.Server): We
       if (type === 'boardroom:create') {
         cleanupPeer();
         const companyKey = sanitizeText(msg.companyKey, 48) || 'CORP-DEMO-01';
+        const rawPref = msg.sfuEngine ?? msg.sfuEnginePreference;
         const requestedPref: LiveSfuEnginePreference =
-          msg.sfuEngine === 'cloudflare' ||
-          msg.sfuEngine === 'livekit' ||
-          msg.sfuEngine === 'mesh'
-            ? msg.sfuEngine
+          rawPref === 'cloudflare' || rawPref === 'livekit' || rawPref === 'mesh'
+            ? rawPref
             : 'auto';
 
         const entitlement = executiveBoardroomStore.checkMeetingHostEntitlement(
@@ -484,10 +496,14 @@ export function attachExecutiveBoardroomWebSocketServer(server: http.Server): We
         const roomId = generateBoardroomId();
         const peerId = `exec-${crypto.randomBytes(4).toString('hex')}`;
         const hostToken = crypto.randomBytes(12).toString('hex');
-        const hostName = sanitizeText(msg.displayName, 28) || '會議主席';
-        const hostTitle = sanitizeText(msg.title, 28) || '執行長 / 主持人';
-        const hostDept = sanitizeText(msg.department, 28) || '總經理室';
-        const meetingTitle = sanitizeText(msg.meetingTitle, 64) || '高管策略週會暨營運檢討';
+        const hostName = sanitizeText(msg.hostName ?? msg.displayName, 28) || '會議主席';
+        const hostTitle =
+          sanitizeText(msg.hostTitle ?? (msg.meetingTitle ? msg.title : undefined), 28) ||
+          '執行長 / 主持人';
+        const hostDept = sanitizeText(msg.hostDepartment ?? msg.department, 28) || '總經理室';
+        const meetingTitle =
+          sanitizeText(msg.meetingTitle ?? msg.title, 64) || '高管策略週會暨營運檢討';
+        const hostAgendaTopic = sanitizeText(msg.agendaTopic, 60);
         const rawAgenda = Array.isArray(msg.agenda) ? msg.agenda : [];
         const agenda = rawAgenda
           .map((item) => sanitizeText(item, 80))
@@ -508,6 +524,8 @@ export function attachExecutiveBoardroomWebSocketServer(server: http.Server): We
           handRaised: false,
           handRaisedAt: null,
           breakoutRoomId: null,
+          agendaTopic: hostAgendaTopic || agenda[0] || '主持議程與重點決議統整',
+          assignedTaskCount: 0,
           inWaitingRoom: false,
         };
 
@@ -528,6 +546,7 @@ export function attachExecutiveBoardroomWebSocketServer(server: http.Server): We
           roomLocked: Boolean(msg.roomLocked),
           waitingRoomEnabled: Boolean(msg.waitingRoomEnabled),
           watermarkEnabled: msg.watermarkEnabled !== false,
+          spotlightPeerId: null,
           peers: new Map([[peerId, peer]]),
           breakoutActive: false,
           breakoutEndsAt: null,
@@ -590,6 +609,7 @@ export function attachExecutiveBoardroomWebSocketServer(server: http.Server): We
         const displayName = sanitizeText(msg.displayName, 28) || '與會主管';
         const title = sanitizeText(msg.title, 28) || '部門主管';
         const department = sanitizeText(msg.department, 28) || '營運部';
+        const agendaTopic = sanitizeText(msg.agendaTopic, 60);
         const shouldWait = !isHostReconnect && room.waitingRoomEnabled;
 
         const peer: InternalBoardroomPeer = {
@@ -606,6 +626,8 @@ export function attachExecutiveBoardroomWebSocketServer(server: http.Server): We
           handRaised: false,
           handRaisedAt: null,
           breakoutRoomId: null,
+          agendaTopic,
+          assignedTaskCount: 0,
           inWaitingRoom: shouldWait,
         };
 
@@ -652,6 +674,8 @@ export function attachExecutiveBoardroomWebSocketServer(server: http.Server): We
               handRaised: peer.handRaised,
               handRaisedAt: peer.handRaisedAt,
               breakoutRoomId: peer.breakoutRoomId,
+              agendaTopic: peer.agendaTopic,
+              assignedTaskCount: peer.assignedTaskCount,
             },
           },
           peerId
@@ -681,6 +705,27 @@ export function attachExecutiveBoardroomWebSocketServer(server: http.Server): We
         const next = typeof msg.raised === 'boolean' ? msg.raised : !peer.handRaised;
         peer.handRaised = next;
         peer.handRaisedAt = next ? new Date().toISOString() : null;
+        broadcastState(room);
+        return;
+      }
+
+      if (type === 'participant:topic') {
+        const requestedTargetId = sanitizeText(msg.targetPeerId, 48);
+        const target =
+          requestedTargetId && isModerator
+            ? room.peers.get(requestedTargetId)
+            : peer;
+        if (!target || target.inWaitingRoom) return;
+        target.agendaTopic = sanitizeText(msg.agendaTopic, 60);
+        broadcastState(room);
+        return;
+      }
+
+      if (type === 'participant:task_logged') {
+        const targetId = sanitizeText(msg.targetPeerId, 48);
+        const target = room.peers.get(targetId);
+        if (!target || target.inWaitingRoom) return;
+        target.assignedTaskCount = Math.min(999, (target.assignedTaskCount || 0) + 1);
         broadcastState(room);
         return;
       }
@@ -804,10 +849,49 @@ export function attachExecutiveBoardroomWebSocketServer(server: http.Server): We
               handRaised: waitingPeer.handRaised,
               handRaisedAt: waitingPeer.handRaisedAt,
               breakoutRoomId: waitingPeer.breakoutRoomId,
+              agendaTopic: waitingPeer.agendaTopic,
+              assignedTaskCount: waitingPeer.assignedTaskCount,
             },
           },
           waitingPeer.peerId
         );
+        broadcastState(room);
+        return;
+      }
+
+      if (type === 'media:mute_peer') {
+        const targetId = sanitizeText(msg.targetPeerId, 48);
+        const target = room.peers.get(targetId);
+        if (!target || target.inWaitingRoom || target.peerId === peer.peerId) return;
+        target.micMuted = true;
+        sendJson(target.socket, {
+          type: 'host:force_mute',
+          by: peer.displayName,
+          single: true,
+        });
+        broadcastState(room);
+        return;
+      }
+
+      if (type === 'room:spotlight') {
+        const targetId = msg.targetPeerId ? sanitizeText(msg.targetPeerId, 48) : null;
+        if (targetId) {
+          const target = room.peers.get(targetId);
+          if (!target || target.inWaitingRoom) return;
+          room.spotlightPeerId = targetId;
+        } else {
+          room.spotlightPeerId = null;
+        }
+        broadcastState(room);
+        return;
+      }
+
+      if (type === 'hand:lower_peer') {
+        const targetId = sanitizeText(msg.targetPeerId, 48);
+        const target = room.peers.get(targetId);
+        if (!target || target.inWaitingRoom) return;
+        target.handRaised = false;
+        target.handRaisedAt = null;
         broadcastState(room);
         return;
       }
