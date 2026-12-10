@@ -2285,7 +2285,7 @@ export const GasCodeAndApiView: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs text-slate-400">
               最新檔案：<code className="text-indigo-300 font-mono">Code-v4.0.gs</code>{' '}
-              （已清除舊版，含 YouTube 4K 大型活動／比賽劇院單向轉播＋簽到名冊、桌機影像調校／電影大銀幕 GPU 銳化／6 吋清晰窗／降噪防回音 DSP、5 堂互動教學中心、高管 AI 會議室防 403＋TODO_T 派工、早餐店 POS 專業版與雲端星光百貨督導台）
+              （已清除舊版，含桌機＆手機四邊 ☰ 收合選單＋6 吋清晰窗＋卡片目錄切換影像保留修復、高管 AI 會議室邀請修復／防 403＋TODO_T 派工、YouTube 4K 劇院單向轉播＋簽到、影像調校／電影大銀幕／降噪防回音 DSP、5 堂互動教學、早餐店 POS 與雲端星光百貨督導台）
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button

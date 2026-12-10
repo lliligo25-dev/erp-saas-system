@@ -426,7 +426,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     }
     setZipFeedback({
       ok: true,
-      message: `已下載最新版完整專案壓縮檔 (erp-saas-system-v4.0.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，含 YouTube 4K 大型活動／比賽劇院單向轉播＋簽到名冊、桌機影像調校／電影大銀幕 GPU 銳化／6 吋清晰窗／即時降噪防回音 DSP、5 堂互動教學中心、高管 AI 會議室防 403 與 TODO_T 派工、早餐店 POS 專業版、光匣 200／500 訂閱防護、雲端星光百貨督導與最新 Code-v4.0.gs)。若使用 GitHub 網頁版拖拉上傳，請改用下方「GitHub 網頁上傳 Part 1 ＆ Part 2」（每包皆小於 100 檔，保證一次上傳成功）。`,
+      message: `已下載最新版完整專案壓縮檔 (erp-saas-system-v4.0.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，含桌機＆手機四邊 ☰ 收合選單＋6 吋清晰窗＋卡片目錄切換影像保留修復、高管 AI 會議室邀請修復／防 403 與 TODO_T 派工、YouTube 4K 劇院單向轉播＋簽到、桌機影像調校／電影大銀幕 GPU 銳化／即時降噪防回音 DSP、5 堂互動教學、早餐店 POS、光匣 200／500 防護、雲端星光百貨督導與最新 Code-v4.0.gs)。若使用 GitHub 網頁版拖拉上傳，請改用下方「GitHub 網頁上傳 Part 1 ＆ Part 2」（每包皆小於 100 檔，保證一次上傳成功）。`,
     });
   };
 
@@ -487,7 +487,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     setZipFeedback({
       ok: true,
       message:
-        '已下載最新版 Code-v4.0.gs（含 YouTube 4K 劇院單向轉播與簽到、桌機影像調校／電影大銀幕／6 吋清晰窗／降噪防回音、直播互動教學中心、高管 AI 會議室防 403 與 TODO_T 派工、早餐店 POS 專業版、光匣 200／500 防護、雲端星光百貨督導 · 已通過全文語法檢驗）！請貼入 Google Apps Script 並建立新版本部署。',
+        '已下載最新版 Code-v4.0.gs（含桌機＆手機四邊 ☰ 收合選單＋6 吋清晰窗＋卡片目錄切換影像保留修復、高管 AI 會議室邀請修復／防 403 與 TODO_T 派工、YouTube 4K 劇院單向轉播與簽到、桌機影像調校／電影大銀幕／降噪防回音、互動教學中心、早餐店 POS、光匣 200／500 防護、雲端星光百貨督導 · 已通過全文語法檢驗）！請貼入 Google Apps Script 並建立新版本部署。',
     });
   };
 

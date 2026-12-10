@@ -233,7 +233,11 @@ export default function App() {
       .replace(/[^A-Z0-9-]/g, '')
       .slice(0, 24);
     return {
-      active: p === 'boardroom' || p === 'meeting' || p === 'exec',
+      active:
+        p === 'boardroom' ||
+        p === 'meeting' ||
+        p === 'exec' ||
+        (!p && r.startsWith('EXEC-')),
       roomId: r,
     };
   });
