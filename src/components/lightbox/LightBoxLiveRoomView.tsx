@@ -86,6 +86,14 @@ import {
 } from '../video/DesktopVideoTunerPanel';
 import { AudioAntiEchoPanel } from '../video/AudioAntiEchoPanel';
 import {
+  PosStyleDrawersAndModals,
+  PosStyleEditBanner,
+  PosStyleTopBar,
+  useStudioPosState,
+  type PosStyleExtraAction,
+  type PosStyleTabItem,
+} from '../video/PosStyleStudioChrome';
+import {
   buildCleanAudioConstraints,
   DEFAULT_VOICE_DSP_CONFIG,
   VoiceCleanDspSession,
@@ -705,7 +713,7 @@ const RemoteVideoTile: React.FC<RemoteVideoTileProps> = ({
   return (
     <div
       onClick={onClick}
-      className={`relative overflow-hidden bg-[#050608] flex items-center justify-center ${
+      className={`relative overflow-hidden bg-[#050608] ${
         fullBleed
           ? 'w-full h-full'
           : compact
@@ -721,7 +729,7 @@ const RemoteVideoTile: React.FC<RemoteVideoTileProps> = ({
         playsInline
         muted={isMutedAudio}
         style={videoFilter ? { filter: videoFilter } : undefined}
-        className={`w-full h-full object-cover ${showAudioFallback ? 'opacity-0' : 'opacity-100'}`}
+        className={`absolute inset-0 w-full h-full object-cover object-center transform-gpu ${showAudioFallback ? 'opacity-0' : 'opacity-100'}`}
       />
 
       {showAudioFallback && (
@@ -900,7 +908,7 @@ const LocalVideoSurface: React.FC<LocalVideoSurfaceProps> = ({
   return (
     <div
       onClick={onClick}
-      className={`relative overflow-hidden bg-[#050608] flex items-center justify-center ${
+      className={`relative overflow-hidden bg-[#050608] ${
         fullBleed
           ? 'w-full h-full'
           : compact
@@ -914,7 +922,7 @@ const LocalVideoSurface: React.FC<LocalVideoSurfaceProps> = ({
         playsInline
         muted
         style={videoFilter ? { filter: videoFilter } : undefined}
-        className={`w-full h-full object-cover ${mirrored ? '-scale-x-100' : ''} ${
+        className={`absolute inset-0 w-full h-full object-cover object-center transform-gpu ${mirrored ? '-scale-x-100' : ''} ${
           camOff ? 'opacity-20' : ''
         }`}
       />
@@ -1141,6 +1149,29 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
   const [copiedLink, setCopiedLink] = useState(false);
   const [sideTab, setSideTab] = useState<'chat' | 'people'>('chat');
   const [chatInput, setChatInput] = useState('');
+
+  // Breakfast POS-style UI state (24 themes, large text, passcode Page Edit Mode)
+  const livePos = useStudioPosState(
+    'lightbox_live_pos',
+    {
+      systemTitle: '光匣互動直播・雙向視訊對話間',
+      subtitle: '大字順手介面 · 24 色主題 · 6吋清晰舞台 · 掃 QR Code 免安裝即刻連線',
+      defaultRoomTitle: initialScenarioMeta.defaultTitle,
+      tabLabels: {
+        setup: '開播設定',
+        join: '房號進入',
+        theater: '4K劇院',
+        tutorial: '互動教學',
+        stage: '6吋舞台',
+        catalog: '櫥窗牆',
+        chat: '留言單',
+        qr: '分享QR',
+      },
+    },
+    'midnight'
+  );
+  const joinSectionRef = useRef<HTMLElement | null>(null);
+  const setupSectionRef = useRef<HTMLElement | null>(null);
 
   const effectiveLiveOrigin = useMemo(() => {
     if (typeof window === 'undefined') return '';
@@ -3205,52 +3236,162 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
     }
   };
 
+  const liveLobbyTabs: PosStyleTabItem[] = [
+    {
+      id: 'setup',
+      defaultLabel: '開播設定',
+      icon: <Radio className="w-4 h-4" />,
+      active: scenario !== 'event_theater',
+      onClick: () => {
+        if (scenario === 'event_theater') {
+          setScenario('live_commerce');
+        }
+        setupSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      },
+    },
+    {
+      id: 'join',
+      defaultLabel: '房號進入',
+      icon: <PhoneCall className="w-4 h-4" />,
+      active: Boolean(cleanInitialRoomId),
+      onClick: () => {
+        joinSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      },
+    },
+    {
+      id: 'theater',
+      defaultLabel: '4K劇院',
+      icon: <Tv className="w-4 h-4" />,
+      active: scenario === 'event_theater',
+      onClick: () => {
+        const theaterPreset = SCENARIO_PRESETS.find((s) => s.id === 'event_theater');
+        setScenario('event_theater');
+        if (theaterPreset) {
+          setRoomTitleInput(theaterPreset.defaultTitle);
+          setAutoApproveCohost(theaterPreset.autoApproveDefault);
+        }
+        setQualityPreset(getDefaultQualityForScenario('event_theater'));
+        setupSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      },
+    },
+    {
+      id: 'tutorial',
+      defaultLabel: '互動教學',
+      icon: <BookOpen className="w-4 h-4" />,
+      active: tutorialOpen,
+      onClick: () => {
+        setTutorialLesson('tri_engine');
+        setTutorialTab('interactive');
+        setTutorialOpen(true);
+      },
+    },
+  ];
+
+  const liveExtraActions: PosStyleExtraAction[] = [
+    {
+      id: 'tuner',
+      label: '影像畫質與大銀幕調校',
+      desc: '4K 銳化、美肌光線與鏡頭切換',
+      icon: <SlidersHorizontal className="w-5 h-5 text-amber-400" />,
+      tone: 'amber',
+      onClick: () => setVideoTunerOpen(true),
+    },
+    {
+      id: 'audio',
+      label: 'AI 降噪與防回音設定',
+      desc: '消除雙機同房通話回音',
+      icon: <AudioLines className="w-5 h-5 text-emerald-400" />,
+      tone: 'emerald',
+      onClick: () => setAudioPanelOpen(true),
+    },
+    {
+      id: 'prefs',
+      label: '美肌補光與互動設定',
+      desc: '螢幕補光環、字體與長輩簡易版',
+      icon: <Sun className="w-5 h-5 text-amber-300" />,
+      tone: 'default',
+      onClick: () => {
+        if (isDesktopStage) {
+          setDesktopPrefsOpen(true);
+        } else {
+          setPrefsInitialTab('light');
+          setMobileSheet('prefs');
+        }
+      },
+    },
+    {
+      id: 'tutorial',
+      label: '直播互動教學影片',
+      desc: '開播、帶貨櫥窗與 QR 邀請教學',
+      icon: <BookOpen className="w-5 h-5 text-indigo-400" />,
+      tone: 'indigo',
+      onClick: () => {
+        setTutorialLesson('tri_engine');
+        setTutorialTab('interactive');
+        setTutorialOpen(true);
+      },
+    },
+  ];
+
   // ===================== 1. LOBBY / SETUP SCREEN =====================
   if (phase !== 'live') {
     return (
       <div
         ref={rootRef}
-        className="lbx-live-root relative flex-1 min-h-0 flex flex-col bg-[#0B0C0E] text-[#F3F4F6] overflow-hidden"
+        data-pos-theme={livePos.themeId}
+        data-pos-mode={livePos.activeTheme.isLight ? 'light' : 'dark'}
+        className={`bf-pos-root studio-pos-shell ${
+          livePos.largeText ? 'studio-pos-large-text' : ''
+        } lbx-live-root relative flex-1 min-h-0 flex flex-col bg-slate-950 text-slate-100 overflow-hidden`}
       >
-        <div className="flex-1 min-h-0 overflow-y-auto px-4 pt-3.5 pb-28 sm:p-6">
+        {/* Breakfast POS-Style Compact Single-Row Top Bar */}
+        <PosStyleTopBar pos={livePos} tabs={liveLobbyTabs} />
+
+        {/* Page Edit Mode Inline CRUD Banner (Unlocked via Passcode 8888) */}
+        <PosStyleEditBanner
+          pos={livePos}
+          tabs={liveLobbyTabs}
+          onApplyDefaultRoomTitle={(nextTitle) => setRoomTitleInput(nextTitle)}
+        />
+
+        <div className="studio-pos-lobby flex-1 min-h-0 overflow-y-auto px-4 pt-4 pb-28 sm:p-6">
           <div className="max-w-4xl mx-auto space-y-4 sm:space-y-5">
-          {/* Compact Mobile-Friendly Header */}
-          <div className="flex items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2.5 min-w-0">
-              {onExit && (
-                <button
-                  type="button"
-                  onClick={onExit}
-                  className="min-h-[44px] px-3 rounded-xl bg-[#15181F] hover:bg-[#1E232D] border border-[#262B36] text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                  <span>{exitLabel}</span>
-                </button>
-              )}
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <Radio className="w-4 h-4 sm:w-5 sm:h-5 text-rose-500 shrink-0" />
-                  <h1 className={`${isSenior ? 'text-xl' : 'text-base sm:text-xl'} font-extrabold text-white truncate`}>
-                    光匣直播・雙向視訊對話間
-                  </h1>
-                </div>
-                <p className="lbx-live-lobby-desktop-only text-xs text-[#9CA3AF] mt-0.5">
-                  0～100 歲全齡適用：看嬰兒守護、長者日常關懷、直播帶貨喊單、1 對 1 視訊採買與線上開會，掃 QR Code 免安裝即刻通話！
-                </p>
+          {/* POS-Style Clean Hero Title & Theme/Edit Quick Buttons */}
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/95 p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <Radio className="w-5 h-5 text-rose-500 shrink-0" />
+                <h1 className={`${isSenior || livePos.largeText ? 'text-xl sm:text-2xl' : 'text-base sm:text-xl'} font-extrabold text-slate-100 truncate`}>
+                  {livePos.config.systemTitle}
+                </h1>
               </div>
+              <p className="text-xs sm:text-sm text-slate-400 mt-1">
+                {livePos.config.subtitle}
+              </p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setTutorialLesson('tri_engine');
-                setTutorialTab('interactive');
-                setTutorialOpen(true);
-              }}
-              className="min-h-[42px] px-3.5 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/50 text-amber-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
-            >
-              <BookOpen className="w-4 h-4 text-amber-300" />
-              <span>直播教學影片</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => livePos.setLeftDrawerOpen(true)}
+                className="min-h-[42px] px-3.5 rounded-xl border border-slate-700 bg-slate-950 hover:bg-slate-800 text-slate-100 text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <span
+                  aria-hidden="true"
+                  className="w-3.5 h-3.5 rounded-full border border-slate-400/70"
+                  style={{
+                    background: `linear-gradient(135deg, ${livePos.activeTheme.canvasHex} 50%, ${livePos.activeTheme.cardHex} 50%)`,
+                  }}
+                />
+                <span>24色：{livePos.activeTheme.label}</span>
+              </button>
+              <button
+                type="button"
+                onClick={livePos.openPasscodeOrEdit}
+                className="min-h-[42px] px-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow"
+              >
+                <span>{livePos.crudMode ? '結束頁面修改' : '頁面修改（8888）'}</span>
+              </button>
+            </div>
           </div>
 
           {errorNotice && (
@@ -3388,7 +3529,10 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
               )}
 
               {/* Host Create Room Section */}
-              <section className="rounded-2xl bg-[#15181F] border border-[#262B36] p-4 sm:p-5 space-y-4">
+              <section
+                ref={setupSectionRef}
+                className="studio-pos-surface rounded-2xl bg-slate-900 border border-slate-800 p-4 sm:p-5 space-y-4"
+              >
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-sm sm:text-base font-bold text-white">
                     ① 選擇直播情境
@@ -3796,7 +3940,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                       !subscription!.canBroadcast)
                   }
                   onClick={() => void connectAndEnterRoom('create')}
-                  className="lbx-live-lobby-desktop-inline w-full h-13 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-sm sm:text-base font-extrabold items-center justify-center gap-2 cursor-pointer shadow-lg"
+                  className="studio-pos-cta lbx-live-lobby-desktop-inline w-full min-h-[54px] rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-base font-extrabold items-center justify-center gap-2 cursor-pointer shadow-lg active:scale-[0.99] transition-transform"
                 >
                   {scenario === 'event_theater' ? (
                     <Tv className="w-5 h-5" />
@@ -3821,23 +3965,28 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
               </section>
 
               {/* Or Join Existing Room by Code */}
-              <section className="rounded-2xl bg-[#15181F] border border-[#262B36] p-4 sm:p-5 space-y-3">
-                <h2 className="text-sm font-bold text-white">② 或輸入房號加入別人的直播／視訊間</h2>
+              <section
+                ref={joinSectionRef}
+                className="studio-pos-surface rounded-2xl bg-slate-900 border border-slate-800 p-4 sm:p-5 space-y-3"
+              >
+                <h2 className="text-sm sm:text-base font-extrabold text-slate-100">
+                  ② 或輸入房號加入別人的直播／視訊間
+                </h2>
                 <div className="flex flex-col sm:flex-row gap-2.5">
                   <input
                     type="text"
                     value={joinRoomIdInput}
                     onChange={(e) => setJoinRoomIdInput(e.target.value.toUpperCase())}
                     placeholder="輸入房號，例如 LIVE-A1B2C3 或 MALL-B101"
-                    className="flex-1 h-12 sm:h-11 px-3.5 rounded-xl bg-[#0B0C0E] border border-[#262B36] focus:border-[#E5A93B] focus:outline-none text-base sm:text-sm font-mono text-white"
+                    className="studio-pos-input flex-1 h-12 px-3.5 rounded-xl bg-slate-950 border border-slate-700 focus:border-amber-400 focus:outline-none text-base font-mono text-slate-100"
                   />
                   <button
                     type="button"
                     disabled={phase === 'connecting' || !joinRoomIdInput.trim()}
                     onClick={() => void connectAndEnterRoom('join', joinRoomIdInput)}
-                    className="min-h-[48px] sm:min-h-[44px] px-5 rounded-xl bg-[#E5A93B] hover:bg-[#D4972C] disabled:opacity-40 text-[#0B0C0E] text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+                    className="min-h-[48px] px-5 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 text-base font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0 shadow"
                   >
-                    <PhoneCall className="w-4 h-4" />
+                    <PhoneCall className="w-5 h-5" />
                     <span>加入觀看與對話</span>
                   </button>
                 </div>
@@ -3894,6 +4043,46 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
             </button>
           )}
         </div>
+
+        <PosStyleDrawersAndModals
+          pos={livePos}
+          tabs={liveLobbyTabs}
+          extraActions={liveExtraActions}
+          onExitSystem={onExit}
+          exitSystemLabel={exitLabel}
+        />
+
+        <LiveTutorialAcademyModal
+          open={tutorialOpen}
+          onClose={() => setTutorialOpen(false)}
+          initialLessonId={tutorialLesson}
+          initialTab={tutorialTab}
+        />
+
+        <DesktopVideoTunerPanel
+          open={videoTunerOpen}
+          onClose={() => setVideoTunerOpen(false)}
+          tunerState={videoTunerState}
+          localStream={localStream}
+          accentTheme="gold"
+          cinemaStageActive={cinemaStageMode}
+          onToggleCinemaStage={handleToggleCinemaStage}
+          onApplyTuning={handleApplyDesktopVideoTuning}
+          onSwitchCameraDevice={showLocalTile ? handleSwitchCameraDevice : undefined}
+          onResetCameraStream={showLocalTile ? handleResetCameraStream : undefined}
+        />
+
+        <AudioAntiEchoPanel
+          open={audioPanelOpen}
+          onClose={() => setAudioPanelOpen(false)}
+          config={voiceDspConfig}
+          accentTheme="gold"
+          speakerMuted={speakerMuted}
+          onToggleSpeakerMuted={() => setSpeakerMuted((v) => !v)}
+          getTelemetry={() => voiceDspRef.current?.getTelemetry() || null}
+          onChangeConfig={handleUpdateVoiceDspConfig}
+          onSwitchMicrophone={showLocalTile ? handleSwitchMicrophone : undefined}
+        />
       </div>
     );
   }
@@ -4006,11 +4195,72 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
   const splitRatioBadgeLabel =
     splitRatio === '70_30' ? '70 / 30' : splitRatio === '30_70' ? '30 / 70' : '50 / 50';
 
-    return (
+  const liveActiveTabs: PosStyleTabItem[] = [
+    {
+      id: 'stage',
+      defaultLabel: '6吋舞台',
+      icon: <Smartphone className="w-4 h-4" />,
+      active: stageDisplayMode === 'stage',
+      onClick: () => setStageDisplayMode('stage'),
+    },
+    ...(!isTheaterRoom
+      ? [
+          {
+            id: 'catalog',
+            defaultLabel: '櫥窗牆',
+            icon: <LayoutGrid className="w-4 h-4" />,
+            badge: participantCount,
+            active: stageDisplayMode === 'catalog',
+            onClick: () => setStageDisplayMode('catalog'),
+          },
+        ]
+      : []),
+    {
+      id: 'chat',
+      defaultLabel: '留言單',
+      icon: <MessageSquare className="w-4 h-4" />,
+      badge: (roomState?.chat.length || 0) + pendingCount || undefined,
+      active: isDesktopStage ? stageSidebarOpen : mobileSheet === 'chat',
+      onClick: () => {
+        if (isDesktopStage) {
+          setStageSidebarOpen((v) => {
+            const next = !v;
+            setCinemaShowSidebar(next);
+            setTheaterSidebarHidden(!next);
+            return next;
+          });
+        } else {
+          setMobileSheet((prev) => (prev === 'chat' ? null : 'chat'));
+        }
+      },
+    },
+    {
+      id: 'qr',
+      defaultLabel: '分享QR',
+      icon: <QrCode className="w-4 h-4" />,
+      active: qrModalOpen,
+      onClick: () => setQrModalOpen(true),
+    },
+  ];
+
+  return (
     <div
       ref={rootRef}
-      className="lbx-live-root flex-1 min-h-0 flex flex-col bg-[#0B0C0E] text-[#F3F4F6] overflow-hidden relative"
+      data-pos-theme={livePos.themeId}
+      data-pos-mode={livePos.activeTheme.isLight ? 'light' : 'dark'}
+      className={`bf-pos-root studio-pos-shell ${
+        livePos.largeText ? 'studio-pos-large-text' : ''
+      } lbx-live-root flex-1 min-h-0 flex flex-col bg-slate-950 text-slate-100 overflow-hidden relative`}
     >
+      {/* Breakfast POS-Style Compact Single-Row Top Bar (Desktop & Mobile Live Stage) */}
+      <PosStyleTopBar
+        pos={livePos}
+        tabs={liveActiveTabs}
+        statusBadge={roomState ? `${roomState.roomId} · ${formatElapsed(elapsedSec)}` : undefined}
+      />
+
+      {/* Page Edit Mode Inline CRUD Banner (Unlocked via Passcode 8888) */}
+      <PosStyleEditBanner pos={livePos} tabs={liveActiveTabs} />
       {/* ==================== A. MOBILE FULL-BLEED LIVE STUDIO (< 1024px container) ==================== */}
       {!isDesktopStage && (
       <div
@@ -6887,6 +7137,14 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
         onClose={() => setTutorialOpen(false)}
         initialLessonId={tutorialLesson}
         initialTab={tutorialTab}
+      />
+
+      <PosStyleDrawersAndModals
+        pos={livePos}
+        tabs={liveActiveTabs}
+        extraActions={liveExtraActions}
+        onExitSystem={handleEndOrLeave}
+        exitSystemLabel={myRole === 'host' ? '結束直播並離開' : '離開直播間'}
       />
     </div>
   );

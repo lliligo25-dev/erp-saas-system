@@ -270,10 +270,29 @@ function recallAllBreakouts(room: InternalBoardroom, reasonText: string) {
   });
 }
 
+function normalizeBoardroomRoomId(raw: unknown): string {
+  const cleaned = sanitizeText(raw, 180)
+    .replace(/[－—–‐]/g, '-')
+    .trim();
+  if (!cleaned) return '';
+  const urlMatch = cleaned.match(/[?&]room=(EXEC-[A-Za-z0-9]{4,16})/i);
+  if (urlMatch?.[1]) return urlMatch[1].toUpperCase();
+  const execMatch = cleaned.match(/\b(EXEC-[A-Za-z0-9]{4,16})\b/i);
+  if (execMatch?.[1]) return execMatch[1].toUpperCase();
+  const compact = cleaned.toUpperCase().replace(/\s+/g, '');
+  if (/^[A-Z0-9]{4,12}$/.test(compact) && boardrooms.has(`EXEC-${compact}`)) {
+    return `EXEC-${compact}`;
+  }
+  if (/^EXEC[A-Z0-9]{4,12}$/.test(compact)) {
+    return `EXEC-${compact.slice(4)}`;
+  }
+  return compact.slice(0, 24);
+}
+
 export function getPublicBoardroomSummary(rawRoomId: string) {
-  const roomId = sanitizeText(rawRoomId, 24).toUpperCase();
+  const roomId = normalizeBoardroomRoomId(rawRoomId);
   const room = boardrooms.get(roomId);
-  if (!room) return { exists: false };
+  if (!room) return { exists: false, roomId };
   const activeCount = Array.from(room.peers.values()).filter((p) => !p.inWaitingRoom).length;
   return {
     exists: true,
@@ -322,7 +341,7 @@ export function getBoardroomParticipantAuth(
   sfuEngine: LiveSfuEngine;
   namespacePrefix: 'boardroom';
 } | null {
-  const roomId = sanitizeText(rawRoomId, 24).toUpperCase();
+  const roomId = normalizeBoardroomRoomId(rawRoomId);
   const peerId = sanitizeText(rawPeerId, 48);
   const room = boardrooms.get(roomId);
   if (!room) return null;
@@ -363,10 +382,14 @@ export function attachExecutiveBoardroomWebSocketServer(server: http.Server): We
   const heartbeat = setInterval(() => {
     wss.clients.forEach((client) => {
       if (client.readyState === WebSocket.OPEN) {
-        client.ping();
+        try {
+          client.ping();
+        } catch {
+          // ignore
+        }
       }
     });
-  }, 25_000);
+  }, 20_000);
 
   // 30-second enterprise cloud SFU metering (protects 150GB / 400GB monthly cap)
   const meteringTimer = setInterval(() => {
@@ -422,13 +445,13 @@ export function attachExecutiveBoardroomWebSocketServer(server: http.Server): We
       if (room.peers.size === 0) {
         if (room.breakoutTimer) clearTimeout(room.breakoutTimer);
         if (room.cleanupTimer) clearTimeout(room.cleanupTimer);
-        // Keep empty room alive for 3 minutes so a mobile host switching to LINE to paste an invite never loses the room
+        // Keep empty room alive for 5 minutes so a mobile host/guest switching to LINE never loses the room
         room.cleanupTimer = setTimeout(() => {
           const check = boardrooms.get(room.roomId);
           if (check && check.peers.size === 0) {
             boardrooms.delete(room.roomId);
           }
-        }, 180_000);
+        }, 300_000);
         return;
       }
 
@@ -462,6 +485,11 @@ export function attachExecutiveBoardroomWebSocketServer(server: http.Server): We
       }
 
       const type = String(msg.type || '');
+
+      if (type === 'ping') {
+        sendJson(ws, { type: 'pong', ts: Date.now() });
+        return;
+      }
 
       if (type === 'boardroom:create') {
         cleanupPeer();
@@ -519,8 +547,8 @@ export function attachExecutiveBoardroomWebSocketServer(server: http.Server): We
           department: hostDept,
           role: 'host',
           joinedAt: new Date().toISOString(),
-          micMuted: false,
-          camOff: false,
+          micMuted: Boolean(msg.micMuted),
+          camOff: Boolean(msg.camOff),
           screenSharing: false,
           handRaised: false,
           handRaisedAt: null,
@@ -579,10 +607,13 @@ export function attachExecutiveBoardroomWebSocketServer(server: http.Server): We
 
       if (type === 'boardroom:join') {
         cleanupPeer();
-        const roomId = sanitizeText(msg.roomId, 24).toUpperCase();
+        const roomId = normalizeBoardroomRoomId(msg.roomId);
         const room = boardrooms.get(roomId);
         if (!room) {
-          sendJson(ws, { type: 'error', message: `查無高管會議室「${roomId}」或會議已結束` });
+          sendJson(ws, {
+            type: 'error',
+            message: `查無高管會議室「${roomId || '未填寫'}」或會議已結束（請確認主席已開房且雙方使用同一個公開站網址）`,
+          });
           return;
         }
         if (room.cleanupTimer) {
@@ -621,8 +652,8 @@ export function attachExecutiveBoardroomWebSocketServer(server: http.Server): We
           department,
           role: isHostReconnect ? 'host' : 'executive',
           joinedAt: new Date().toISOString(),
-          micMuted: false,
-          camOff: false,
+          micMuted: Boolean(msg.micMuted),
+          camOff: Boolean(msg.camOff),
           screenSharing: false,
           handRaised: false,
           handRaisedAt: null,

@@ -285,6 +285,8 @@ const STANDALONE_BREAKFAST_DISK_FILES = [
   'src/components/lightbox/YoutubeTheaterStage.tsx',
   'src/components/video/DesktopVideoTunerPanel.tsx',
   'src/components/video/AudioAntiEchoPanel.tsx',
+  'src/components/video/PosStyleStudioChrome.tsx',
+  'src/components/video/MeetZoomLiveBridge.tsx',
   'src/components/tutorials/LiveTutorialAcademyModal.tsx',
   'src/components/tutorials/InteractiveTutorialStage.tsx',
   'src/components/tutorials/tutorialCurriculum.ts',
