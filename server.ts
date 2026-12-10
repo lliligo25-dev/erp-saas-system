@@ -862,8 +862,17 @@ async function startServer() {
     }
   );
 
+  app.options('/api/boardroom/rooms/:roomId', (_req, res) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.status(204).end();
+  });
+
   app.get('/api/boardroom/rooms/:roomId', (req, res) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ ok: true, ...getPublicBoardroomSummary(String(req.params.roomId || '')) });
   });
 
@@ -1702,7 +1711,7 @@ async function startServer() {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
-    res.setHeader('X-Export-Version', 'v3.9');
+    res.setHeader('X-Export-Version', 'v4.0');
     res.json({
       code: GOOGLE_APPS_SCRIPT_CODE,
       schemaDocs: GOOGLE_SHEETS_SCHEMA_DOCS,

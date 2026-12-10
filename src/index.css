@@ -1036,3 +1036,69 @@
     animation-duration: 0.45s;
   }
 }
+
+/* Studio POS-style adaptive Light Mode & Large-Text Mode for Boardroom & LightBox Live */
+.studio-pos-shell[data-pos-mode='light'] {
+  color-scheme: light;
+}
+
+.studio-pos-shell[data-pos-mode='light'] .studio-pos-surface {
+  background-color: var(--color-slate-900);
+  border-color: var(--color-slate-800);
+  color: var(--color-slate-100);
+}
+
+.studio-pos-shell[data-pos-mode='light'] .studio-pos-canvas {
+  background-color: var(--color-slate-950);
+  color: var(--color-slate-100);
+}
+
+.studio-pos-shell[data-pos-mode='light'] .studio-pos-input {
+  background-color: var(--color-slate-950);
+  border-color: var(--color-slate-700);
+  color: var(--color-slate-100);
+}
+
+.studio-pos-shell[data-pos-mode='light'] .studio-pos-muted {
+  color: var(--color-slate-400);
+}
+
+/* Effortless POS Large-Text Readability on Desktop & Mobile (scales all Tailwind v4 text tokens inside studio-pos-shell) */
+.studio-pos-shell.studio-pos-large-text {
+  --text-xs: 0.9375rem;
+  --text-xs--line-height: 1.45;
+  --text-sm: 1.0625rem;
+  --text-sm--line-height: 1.45;
+  --text-base: 1.1875rem;
+  --text-base--line-height: 1.5;
+  --text-lg: 1.3125rem;
+  --text-lg--line-height: 1.4;
+  --text-xl: 1.5rem;
+  --text-xl--line-height: 1.35;
+}
+
+.studio-pos-shell.studio-pos-large-text .text-\[11px\],
+.studio-pos-shell.studio-pos-large-text .text-\[10px\] {
+  font-size: 0.875rem;
+  line-height: 1.35;
+}
+
+.studio-pos-large-text .studio-pos-lobby label,
+.studio-pos-large-text .studio-pos-lobby p {
+  font-size: 1rem;
+  line-height: 1.55;
+}
+
+.studio-pos-large-text .studio-pos-lobby input[type='text'],
+.studio-pos-large-text .studio-pos-lobby input[type='url'],
+.studio-pos-large-text .studio-pos-lobby select,
+.studio-pos-large-text .studio-pos-lobby textarea {
+  font-size: 1.0625rem;
+  min-height: 46px;
+}
+
+.studio-pos-large-text .studio-pos-cta {
+  min-height: 54px;
+  font-size: 1.125rem;
+  font-weight: 800;
+}

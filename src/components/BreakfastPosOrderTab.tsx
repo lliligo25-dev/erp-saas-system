@@ -14,12 +14,14 @@ import {
   FileText,
   GripVertical,
   LayoutGrid,
+  Maximize2,
   Minus,
   PauseCircle,
   Pencil,
   Phone,
   Play,
   Plus,
+  Radio,
   Receipt,
   Save,
   Search,
@@ -28,6 +30,7 @@ import {
   Trash2,
   User,
   UtensilsCrossed,
+  Video,
   X,
 } from 'lucide-react';
 import {
@@ -59,6 +62,13 @@ import {
 import { EditableSelect } from './EditableSelect';
 import { FreeImageSearchPicker } from './FreeImageSearchPicker';
 import { InlineLightBoxVideoModal } from './lightbox/InlineLightBoxVideoModal';
+import {
+  LiveProductTheaterModal,
+  LiveStreamVideoBox,
+  PosLiveBroadcastBar,
+  useMeetZoomCapture,
+  type PosLiveCardMode,
+} from './video/MeetZoomLiveBridge';
 
 interface BreakfastPosOrderTabProps {
   shopName: string;
@@ -361,6 +371,7 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
   const [editDishIngId, setEditDishIngId] = useState<string>(ingredients[0]?.id || 'ING-01');
   const [editDishIngQty, setEditDishIngQty] = useState<string>('1');
   const [editDishImageUrl, setEditDishImageUrl] = useState<string>('');
+  const [editDishLiveVideoUrl, setEditDishLiveVideoUrl] = useState<string>('');
   const [newDishAllowedModifiers, setNewDishAllowedModifiers] = useState<string[] | null>(null);
   const [editDishAllowedModifiers, setEditDishAllowedModifiers] = useState<string[]>([]);
   const [quickSubProductLabel, setQuickSubProductLabel] = useState<string>('');
@@ -370,6 +381,23 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
   const [pendingDishForModifiers, setPendingDishForModifiers] =
     useState<BreakfastPosMenuItem | null>(null);
   const [playingVideo, setPlayingVideo] = useState<{ mediaId: string; title: string } | null>(null);
+
+  // Meet / Zoom & Camera Live Video Bridge -> Product Cards
+  const meetZoomCapture = useMeetZoomCapture();
+  const [liveCardMode, setLiveCardMode] = useState<PosLiveCardMode>('off');
+  const [liveTargetDishIds, setLiveTargetDishIds] = useState<string[]>([]);
+  const [showTopLiveStage, setShowTopLiveStage] = useState(false);
+  const [autoPlayDishVideos, setAutoPlayDishVideos] = useState(true);
+  const [theaterTarget, setTheaterTarget] = useState<{
+    dish: BreakfastPosMenuItem | null;
+    useCaptureStream: boolean;
+  } | null>(null);
+
+  const toggleDishLiveTarget = (dishId: string) => {
+    setLiveTargetDishIds((prev) =>
+      prev.includes(dishId) ? prev.filter((id) => id !== dishId) : [...prev, dishId]
+    );
+  };
   const [pendingDishQty, setPendingDishQty] = useState<number>(1);
   const [showCrudModifierManager, setShowCrudModifierManager] = useState<boolean>(false);
   const [editingDishModifiersInPopup, setEditingDishModifiersInPopup] = useState<boolean>(false);
@@ -937,6 +965,7 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
     setEditDishIngId(dish.bom[0]?.ingredientId || ingredients[0]?.id || 'ING-01');
     setEditDishIngQty(String(dish.bom[0]?.qty || 1));
     setEditDishImageUrl(dish.imageUrl || '');
+    setEditDishLiveVideoUrl(dish.liveVideoUrl || '');
     setQuickSubProductLabel('');
     setQuickSubProductExtra('15');
     setEditDishAllowedModifiers(getEffectiveDishSubProducts(dish));
@@ -974,6 +1003,7 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
       price: parsedPrice,
       station: editDishStation,
       imageUrl: editDishImageUrl || undefined,
+      liveVideoUrl: editDishLiveVideoUrl.trim() || undefined,
       allowedModifiers: editDishAllowedModifiers,
       bom: nextBom,
     });
@@ -1611,6 +1641,29 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
             </div>
           </div>
 
+          {/* Meet / Zoom & Camera Live Video Bridge Bar (Turns Product Photos into Live Video Cards) */}
+          <PosLiveBroadcastBar
+            capture={meetZoomCapture}
+            liveCardMode={liveCardMode}
+            onChangeLiveCardMode={(nextMode) => {
+              setLiveCardMode(nextMode);
+              if (nextMode === 'selected' && liveTargetDishIds.length === 0 && filteredMenu[0]) {
+                setLiveTargetDishIds([filteredMenu[0].id]);
+              }
+            }}
+            selectedDishCount={liveTargetDishIds.length}
+            showTopStage={showTopLiveStage}
+            onToggleTopStage={() => setShowTopLiveStage((v) => !v)}
+            autoPlayDishVideos={autoPlayDishVideos}
+            onToggleAutoPlayDishVideos={() => setAutoPlayDishVideos((v) => !v)}
+            onExpandStage={() =>
+              setTheaterTarget({
+                dish: null,
+                useCaptureStream: true,
+              })
+            }
+          />
+
           {/* Optional Shared Sub-Product Library Manager (CRUD mode only, collapsed by default to keep focus on each product card's 副產品 / 編輯 controls) */}
           {crudMode && (
             <div className="pt-2 border-t border-slate-800 space-y-2">
@@ -1793,6 +1846,14 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
                 const visibleSubCount = allModifiers.filter((m) =>
                   getEffectiveDishSubProducts(dish).includes(m.label)
                 ).length;
+                const isCaptureLiveOnCard =
+                  Boolean(meetZoomCapture.stream) &&
+                  (liveCardMode === 'all' ||
+                    (liveCardMode === 'selected' && liveTargetDishIds.includes(dish.id)));
+                const hasDishOwnVideo = Boolean(
+                  autoPlayDishVideos && (dish.liveVideoUrl?.trim() || dish.lightBoxVideoId)
+                );
+                const showLiveVideoInCard = isCaptureLiveOnCard || hasDishOwnVideo;
 
                 return (
                   <div
@@ -1874,30 +1935,80 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
                             setDragOverDishId(null);
                           }}
                           onClick={(e) => e.stopPropagation()}
-                          className="absolute top-2 left-2 z-10 inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md bg-slate-950/85 hover:bg-amber-600/90 border border-slate-700/90 hover:border-amber-400 text-slate-200 hover:text-white text-[10px] font-semibold cursor-grab active:cursor-grabbing touch-none shadow"
+                          className="absolute top-2 left-2 z-20 inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md bg-slate-950/85 hover:bg-amber-600/90 border border-slate-700/90 hover:border-amber-400 text-slate-200 hover:text-white text-[10px] font-semibold cursor-grab active:cursor-grabbing touch-none shadow"
                         >
                           <GripVertical className="w-3.5 h-3.5" />
                           <span>拖曳</span>
                         </button>
                       )}
 
-                      {dish.lightBoxVideoId && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setPlayingVideo({
-                              mediaId: dish.lightBoxVideoId!,
-                              title: dish.name,
-                            });
-                          }}
-                          title="播放餐點實拍影片"
-                          className="absolute top-2 right-2 z-20 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-rose-600/95 hover:bg-rose-500 text-white text-[11px] font-extrabold shadow-lg border border-white/25 cursor-pointer"
-                        >
-                          <Play className="w-3 h-3 fill-white" />
-                          <span>播放影片</span>
-                        </button>
+                      {showLiveVideoInCard && !crudMode && (
+                        <span className="absolute top-2 left-2 z-20 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-600/90 text-white text-[10px] font-extrabold tracking-wide shadow pointer-events-none">
+                          <Radio className="w-3 h-3" />
+                          <span>{isCaptureLiveOnCard ? 'LIVE 直播中' : '影片播放'}</span>
+                        </span>
                       )}
+
+                      <div className="absolute top-2 right-2 z-20 flex items-center gap-1">
+                        {meetZoomCapture.stream && liveCardMode === 'selected' && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleDishLiveTarget(dish.id);
+                            }}
+                            title={
+                              isCaptureLiveOnCard
+                                ? '取消此卡片直播並恢復相片'
+                                : '將 Meet／Zoom 或鏡頭直播套用到此卡片'
+                            }
+                            className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-extrabold shadow border cursor-pointer ${
+                              isCaptureLiveOnCard
+                                ? 'bg-amber-500 border-amber-300 text-slate-950'
+                                : 'bg-slate-950/85 hover:bg-emerald-600 border-slate-600 text-slate-100'
+                            }`}
+                          >
+                            <Video className="w-3 h-3" />
+                            <span>{isCaptureLiveOnCard ? '取消直播' : '套用直播'}</span>
+                          </button>
+                        )}
+
+                        {showLiveVideoInCard ? (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setTheaterTarget({
+                                dish,
+                                useCaptureStream: isCaptureLiveOnCard,
+                              });
+                            }}
+                            title="以 6 吋清晰視窗放大觀看直播並下單"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-black/75 hover:bg-black/95 text-white text-[10px] font-extrabold shadow border border-white/25 cursor-pointer"
+                          >
+                            <Maximize2 className="w-3 h-3" />
+                            <span>放大</span>
+                          </button>
+                        ) : (
+                          dish.lightBoxVideoId && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setPlayingVideo({
+                                  mediaId: dish.lightBoxVideoId!,
+                                  title: dish.name,
+                                });
+                              }}
+                              title="播放餐點實拍影片"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-rose-600/95 hover:bg-rose-500 text-white text-[11px] font-extrabold shadow-lg border border-white/25 cursor-pointer"
+                            >
+                              <Play className="w-3 h-3 fill-white" />
+                              <span>播放影片</span>
+                            </button>
+                          )
+                        )}
+                      </div>
 
                       <button
                         type="button"
@@ -1905,19 +2016,31 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
                         onClick={() => handleOpenDishModifiers(dish)}
                         className="group w-full items-stretch text-left flex-1 flex flex-col cursor-pointer disabled:cursor-not-allowed"
                       >
-                        {/* Full-bleed Appetizing 4:3 Salon Photo with Contrast Scrim */}
-                        <div className="bf-pos-dish-photo salon-photo-frame relative w-full min-h-[156px] shrink-0 aspect-[4/3]">
-                          <img
-                            src={photoUrl}
-                            alt={dish.name}
-                            referrerPolicy="no-referrer"
-                            onError={() => {
-                              if (!fallbackPhotoIds[dish.id]) {
-                                setFallbackPhotoIds((prev) => ({ ...prev, [dish.id]: true }));
-                              }
-                            }}
-                            className="salon-photo-img w-full h-full block object-cover group-hover:scale-[1.04]"
-                          />
+                        {/* Full-bleed 4:3 Live Video Tile OR Appetizing Salon Photo with Contrast Scrim */}
+                        <div className="bf-pos-dish-photo salon-photo-frame relative w-full min-h-[156px] shrink-0 aspect-[4/3] bg-black overflow-hidden">
+                          {showLiveVideoInCard ? (
+                            <LiveStreamVideoBox
+                              stream={isCaptureLiveOnCard ? meetZoomCapture.stream : null}
+                              videoUrl={!isCaptureLiveOnCard ? dish.liveVideoUrl : null}
+                              lightBoxVideoId={!isCaptureLiveOnCard ? dish.lightBoxVideoId : null}
+                              muted
+                              objectFit="cover"
+                              className="w-full h-full"
+                              title={dish.name}
+                            />
+                          ) : (
+                            <img
+                              src={photoUrl}
+                              alt={dish.name}
+                              referrerPolicy="no-referrer"
+                              onError={() => {
+                                if (!fallbackPhotoIds[dish.id]) {
+                                  setFallbackPhotoIds((prev) => ({ ...prev, [dish.id]: true }));
+                                }
+                              }}
+                              className="salon-photo-img w-full h-full block object-cover group-hover:scale-[1.04]"
+                            />
+                          )}
                           <div className="bf-photo-scrim absolute inset-x-0 bottom-0 h-16 pointer-events-none" />
                           <div className="bf-photo-overlay absolute inset-x-3 bottom-2 flex items-baseline justify-between gap-2">
                             <span className="text-base font-bold font-mono tabular-nums text-emerald-300 drop-shadow">
@@ -3098,6 +3221,19 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
                 defaultQuery={editDishName || editDishCategory}
                 onUploadFile={handleUploadEditDishPhoto}
               />
+
+              <div className="pt-2 border-t border-slate-800/80 space-y-1">
+                <label className="block text-[11px] font-bold text-emerald-300">
+                  產品直播／影片網址（選填 · 支援 YouTube Live / MP4，相片框直接播影片）
+                </label>
+                <input
+                  type="url"
+                  value={editDishLiveVideoUrl}
+                  onChange={(e) => setEditDishLiveVideoUrl(e.target.value)}
+                  placeholder="例：https://www.youtube.com/live/xxxx 或 .mp4 影片網址（留空顯示相片）"
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-xs font-mono text-slate-100 focus:outline-none focus:border-emerald-500"
+                />
+              </div>
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-800">
@@ -3519,6 +3655,40 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
         videoMediaId={playingVideo?.mediaId || null}
         title={playingVideo?.title}
         onClose={() => setPlayingVideo(null)}
+      />
+
+      <LiveProductTheaterModal
+        open={Boolean(theaterTarget)}
+        onClose={() => setTheaterTarget(null)}
+        title={
+          theaterTarget?.dish
+            ? theaterTarget.dish.name
+            : meetZoomCapture.sourceLabel || 'Meet／Zoom 即時轉播主畫面'
+        }
+        price={theaterTarget?.dish?.price}
+        subtitle={
+          theaterTarget?.useCaptureStream
+            ? `即時轉播來源：${meetZoomCapture.sourceLabel || 'Google Meet / Zoom'}`
+            : '商品專屬直播／實拍影片'
+        }
+        stream={theaterTarget?.useCaptureStream ? meetZoomCapture.stream : null}
+        videoUrl={
+          theaterTarget && !theaterTarget.useCaptureStream
+            ? theaterTarget.dish?.liveVideoUrl
+            : null
+        }
+        lightBoxVideoId={
+          theaterTarget && !theaterTarget.useCaptureStream
+            ? theaterTarget.dish?.lightBoxVideoId
+            : null
+        }
+        audioMuted={meetZoomCapture.audioMuted}
+        onToggleAudioMuted={() => meetZoomCapture.setAudioMuted((v) => !v)}
+        onOrderNow={
+          theaterTarget?.dish
+            ? () => handleOpenDishModifiers(theaterTarget.dish!)
+            : undefined
+        }
       />
     </div>
   );

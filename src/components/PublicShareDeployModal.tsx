@@ -426,7 +426,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     }
     setZipFeedback({
       ok: true,
-      message: `已下載最新版完整專案壓縮檔 (erp-saas-system-v4.0.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，含桌機＆手機四邊 ☰ 收合選單＋6 吋清晰窗＋卡片目錄切換影像保留修復、高管 AI 會議室邀請修復／防 403 與 TODO_T 派工、YouTube 4K 劇院單向轉播＋簽到、桌機影像調校／電影大銀幕 GPU 銳化／即時降噪防回音 DSP、5 堂互動教學、早餐店 POS、光匣 200／500 防護、雲端星光百貨督導與最新 Code-v4.0.gs)。若使用 GitHub 網頁版拖拉上傳，請改用下方「GitHub 網頁上傳 Part 1 ＆ Part 2」（每包皆小於 100 檔，保證一次上傳成功）。`,
+      message: `已下載最新版完整專案壓縮檔 (erp-saas-system-v4.0.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，含點餐風高管 AI 會議室＋獨立直播系統／Meet／Zoom 高清轉播、6 吋手機綠框全滿畫面＋手機滿版鋪滿＋純反白去框字、1080p 60fps 防動態殘影、24 色多色主題與清晰大字、手機連線修復／TODO_T 派工、YouTube 4K 劇院、電影大銀幕／防回音 DSP、早餐店 POS、光匣與雲端星光百貨，內含最新 Code-v4.0.gs)。若使用 GitHub 網頁版拖拉上傳，請改用下方「GitHub 網頁上傳 Part 1 ＆ Part 2」（每包皆小於 100 檔，保證一次上傳成功）。`,
     });
   };
 
@@ -448,7 +448,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
       message:
         part === 1
           ? `已下載 GitHub Part 1 (${res.filename}，共 ${res.fileCount ?? 90} 個核心程式檔＋Code-v4.0.gs，低於 GitHub 網頁 100 檔限制)！請解壓後將資料夾內全部檔案拖入 GitHub 倉庫根目錄並 Commit，接著再上傳 Part 2。`
-          : `已下載 GitHub Part 2 (${res.filename}，共 ${res.fileCount ?? 59} 個檔案，含後端服務、圖片、影像調校／抗回音、YouTube 4K 劇院轉播、高管 AI 會議室、互動教學與光匣百貨元件)！請解壓後直接把裡面的 server 與 src 資料夾拖入 GitHub 倉庫根目錄並 Commit，檔案會自動歸位不會覆蓋核心程式。`,
+          : `已下載 GitHub Part 2 (${res.filename}，共 ${res.fileCount ?? 62} 個檔案，含後端服務、圖片、獨立高管直播＆點餐面板、6 吋手機滿版舞台、24 色主題、YouTube 4K 劇院、互動教學與光匣百貨元件)！請解壓後直接把裡面的 server 與 src 資料夾拖入 GitHub 倉庫根目錄並 Commit，檔案會自動歸位不會覆蓋核心程式。`,
     });
   };
 
@@ -487,7 +487,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     setZipFeedback({
       ok: true,
       message:
-        '已下載最新版 Code-v4.0.gs（含桌機＆手機四邊 ☰ 收合選單＋6 吋清晰窗＋卡片目錄切換影像保留修復、高管 AI 會議室邀請修復／防 403 與 TODO_T 派工、YouTube 4K 劇院單向轉播與簽到、桌機影像調校／電影大銀幕／降噪防回音、互動教學中心、早餐店 POS、光匣 200／500 防護、雲端星光百貨督導 · 已通過全文語法檢驗）！請貼入 Google Apps Script 並建立新版本部署。',
+        '已下載最新版 Code-v4.0.gs（含點餐風高管 AI 會議室＋獨立直播系統／Meet／Zoom 連動、6 吋手機滿版綠框＆純反白去框字、1080p 60fps 防動態殘影、24 色多色主題與清晰大字、TODO_T 派工、YouTube 4K 劇院、早餐店 POS、光匣與雲端星光百貨督導 · 已通過全文語法檢驗）！請貼入 Google Apps Script 並建立新版本部署。',
     });
   };
 
@@ -928,7 +928,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                         <span>
                           {githubPartDownloading === 2
                             ? '打包 Part 2...'
-                            : 'GitHub 網頁上傳 Part 2 (服務圖片影音劇院光匣百貨・59檔)'}
+                            : 'GitHub 網頁上傳 Part 2 (服務圖片高管直播劇院光匣百貨・62檔)'}
                         </span>
                       </button>
                       <button
