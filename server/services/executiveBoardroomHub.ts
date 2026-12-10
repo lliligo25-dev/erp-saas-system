@@ -422,12 +422,13 @@ export function attachExecutiveBoardroomWebSocketServer(server: http.Server): We
       if (room.peers.size === 0) {
         if (room.breakoutTimer) clearTimeout(room.breakoutTimer);
         if (room.cleanupTimer) clearTimeout(room.cleanupTimer);
+        // Keep empty room alive for 3 minutes so a mobile host switching to LINE to paste an invite never loses the room
         room.cleanupTimer = setTimeout(() => {
           const check = boardrooms.get(room.roomId);
           if (check && check.peers.size === 0) {
             boardrooms.delete(room.roomId);
           }
-        }, 45_000);
+        }, 180_000);
         return;
       }
 
@@ -811,14 +812,14 @@ export function attachExecutiveBoardroomWebSocketServer(server: http.Server): We
 
       if (type === 'waiting:decide') {
         const targetId = sanitizeText(msg.targetPeerId, 48);
-        const approve = Boolean(msg.approve);
+        const approve = Boolean(msg.approve ?? msg.allow);
         const waitingPeer = room.peers.get(targetId);
         if (!waitingPeer || !waitingPeer.inWaitingRoom) return;
 
         if (!approve) {
           sendJson(waitingPeer.socket, {
-            type: 'error',
-            message: '會議主席未核准您進入本次機密高管會議',
+            type: 'boardroom:denied',
+            reason: '會議主席未核准您進入本次機密高管會議',
           });
           room.peers.delete(targetId);
           broadcastState(room);

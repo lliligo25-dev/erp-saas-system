@@ -208,8 +208,8 @@ export function buildProjectSourceZip(
 /**
  * GitHub Web UI ("Upload files") rejects > 100 files in a single drag-and-drop.
  * Splits the repository cleanly into two GitHub-web-safe archives:
- * - Part 1: Core frontend/root source code, server.ts, configs, and Code-v3.9.gs (~89 files, safely < 100 GitHub web limit)
- * - Part 2: Backend services (server/services/) + image assets + LightBox & Mall Live components (~44 files)
+ * - Part 1: Core frontend/root source code, server.ts, configs, and Code-v4.0.gs (< 100 GitHub web limit)
+ * - Part 2: Backend services (server/services/) + image assets + LightBox, Mall, Boardroom & Tutorial components
  */
 export function buildGitHubWebPartZip(
   part: 1 | 2,
@@ -225,7 +225,9 @@ export function buildGitHubWebPartZip(
     relPath.startsWith('src/assets/images/') ||
     relPath.startsWith('src/components/lightbox/') ||
     relPath.startsWith('src/components/mall/') ||
-    relPath.startsWith('src/components/boardroom/');
+    relPath.startsWith('src/components/boardroom/') ||
+    relPath.startsWith('src/components/tutorials/') ||
+    relPath.startsWith('src/components/video/');
   const selectedDiskFiles =
     part === 1
       ? diskFiles.filter((f) => !isPart2File(f.relPath))
@@ -279,10 +281,18 @@ const STANDALONE_BREAKFAST_DISK_FILES = [
   'src/components/lightbox/LiveStudioPreferencesSheet.tsx',
   'src/components/lightbox/InlineLightBoxVideoModal.tsx',
   'src/components/lightbox/SystemLightBoxShowcaseStrip.tsx',
+  'src/components/lightbox/LiveCommerceCardWall.tsx',
+  'src/components/lightbox/YoutubeTheaterStage.tsx',
+  'src/components/video/DesktopVideoTunerPanel.tsx',
+  'src/components/video/AudioAntiEchoPanel.tsx',
+  'src/components/tutorials/LiveTutorialAcademyModal.tsx',
+  'src/components/tutorials/InteractiveTutorialStage.tsx',
+  'src/components/tutorials/tutorialCurriculum.ts',
   'src/services/lightBoxMediaStore.ts',
   'src/services/lightBoxCanvasEngine.ts',
   'src/services/lightBoxErpRouter.ts',
   'src/services/liveSfuClient.ts',
+  'src/services/voiceAudioDsp.ts',
 ];
 
 function buildStandaloneBreakfastGeneratedFiles(): ZipExtraFile[] {

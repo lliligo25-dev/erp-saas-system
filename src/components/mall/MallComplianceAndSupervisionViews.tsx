@@ -15,9 +15,11 @@ import {
   Eye,
   FileSignature,
   Gavel,
+  Play,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  UploadCloud,
   X,
 } from 'lucide-react';
 import { buildAuthHeaders } from '../../services/confidentialApiClient';
@@ -134,12 +136,14 @@ interface BoothComplianceModalProps {
   };
   onClose: () => void;
   onUpdated: () => Promise<void> | void;
+  onOpenTutorialAcademy?: () => void;
 }
 
 export const BoothComplianceModal: React.FC<BoothComplianceModalProps> = ({
   booth,
   onClose,
   onUpdated,
+  onOpenTutorialAcademy,
 }) => {
   const [compliance, setCompliance] = useState<PublicMallBoothCompliance>(booth.compliance);
   const [signerName, setSignerName] = useState(booth.compliance.contractSignerName || booth.hostName);
@@ -473,6 +477,22 @@ export const BoothComplianceModal: React.FC<BoothComplianceModalProps> = ({
               )}
             </div>
 
+            {onOpenTutorialAcademy && (
+              <div className="rounded-lg bg-[#15181F] border border-sky-500/35 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11px] text-slate-300">
+                  測驗前建議先觀看<strong className="text-white">內建互動動畫＋語音導覽</strong>與總部自錄教學影片
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenTutorialAcademy}
+                  className="h-8 px-3 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/50 text-sky-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span>開啟直播教學影片</span>
+                </button>
+              </div>
+            )}
+
             {!compliance.contractSigned ? (
               <p className="text-xs text-[#9CA3AF]">請先完成第 1 關電子合約簽署後，即可解鎖教育培訓測驗。</p>
             ) : compliance.trainingCompleted ? (
@@ -587,11 +607,13 @@ export const BoothComplianceModal: React.FC<BoothComplianceModalProps> = ({
 interface MallHqSupervisionPanelProps {
   onSilentWatchBooth: (booth: GovernanceBoothItem) => void;
   onBoothsChanged: () => Promise<void> | void;
+  onOpenTutorialManager?: () => void;
 }
 
 export const MallHqSupervisionPanel: React.FC<MallHqSupervisionPanelProps> = ({
   onSilentWatchBooth,
   onBoothsChanged,
+  onOpenTutorialManager,
 }) => {
   const [loading, setLoading] = useState(true);
   const [authBlocked, setAuthBlocked] = useState(false);
@@ -853,14 +875,26 @@ export const MallHqSupervisionPanel: React.FC<MallHqSupervisionPanelProps> = ({
             左側把關「雲端星光百貨」簽約／培訓／即時督導下架；下方同步管理「光匣自主直播」200／500 元月租與 100GB 流量防爆帳。
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadGovernance()}
-          className="h-9 px-3.5 rounded-xl bg-[#15181F] hover:bg-[#1E232D] border border-[#262B36] text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          <span>立即重新整理</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenTutorialManager && (
+            <button
+              type="button"
+              onClick={onOpenTutorialManager}
+              className="h-9 px-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+            >
+              <UploadCloud className="w-3.5 h-3.5" />
+              <span>總部教學影片上稿管理</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => void loadGovernance()}
+            className="h-9 px-3.5 rounded-xl bg-[#15181F] hover:bg-[#1E232D] border border-[#262B36] text-xs font-bold text-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>立即重新整理</span>
+          </button>
+        </div>
       </div>
 
       {noticeText && (

@@ -4,31 +4,49 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import QRCode from 'qrcode';
 import {
+  AlertTriangle,
   ArrowLeft,
+  AudioLines,
   Bell,
+  BookOpen,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clapperboard,
   ClipboardCheck,
   Clock,
   Copy,
   CreditCard,
   Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
   FileText,
+  Globe,
   Hand,
   Layers,
+  LayoutGrid,
   Lock,
   LogOut,
   Megaphone,
+  Menu,
+  MessageSquare,
   Mic,
   MicOff,
   Monitor,
   MonitorOff,
   PhoneOff,
+  PinOff,
   Plus,
+  QrCode,
   Send,
   Shield,
   ShieldCheck,
+  SlidersHorizontal,
+  Smartphone,
   Sparkles,
   Unlock,
   UserCheck,
@@ -37,6 +55,7 @@ import {
   Video,
   VideoOff,
   VolumeX,
+  X,
 } from 'lucide-react';
 import {
   CloudflareRealtimeSfuTransport,
@@ -46,12 +65,107 @@ import {
   type LiveSfuEngine,
   type LiveSfuEnginePreference,
   type SfuProvidersStatus,
+  type SfuVideoEncodingProfile,
   type UnifiedSfuTransport,
 } from '../../services/liveSfuClient';
 import {
   BoardroomBillingPanel,
   type BoardroomSubscriptionSnapshot,
 } from './BoardroomBillingPanel';
+import {
+  ExecutiveCatalogGridView,
+  type CatalogExecutiveParticipant,
+  type DirectDispatchResult,
+  type DirectTaskPayload,
+  type DirectTaskReceipt,
+} from './ExecutiveCatalogGridView';
+import {
+  buildCinemaStageRemoteFilter,
+  buildTunerVideoFilter,
+  CINEMA_MASTER_PRESET_STATE,
+  CinemaGpuFilterDefs,
+  CinemaStageVisualOverlay,
+  DEFAULT_VIDEO_TUNER_STATE,
+  DesktopVideoTunerPanel,
+  type CinemaGradeMode,
+  type VideoTunerState,
+} from '../video/DesktopVideoTunerPanel';
+import { AudioAntiEchoPanel } from '../video/AudioAntiEchoPanel';
+import {
+  buildCleanAudioConstraints,
+  DEFAULT_VOICE_DSP_CONFIG,
+  VoiceCleanDspSession,
+  type VoiceDspConfig,
+} from '../../services/voiceAudioDsp';
+import { LiveTutorialAcademyModal } from '../tutorials/LiveTutorialAcademyModal';
+import { OFFICIAL_SHARED_APP_URL } from '../../services/rolePortalUrlService';
+
+const BOARDROOM_PUBLIC_ORIGIN_KEY = 'erp_boardroom_public_origin_v1';
+
+function isPrivateAiStudioDevHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  const host = window.location.hostname.toLowerCase();
+  return /^ais-dev-/.test(host) || host === 'localhost' || host === '127.0.0.1';
+}
+
+function deriveSharedPreviewOrigin(): string {
+  if (typeof window === 'undefined') return OFFICIAL_SHARED_APP_URL;
+  const origin = window.location.origin;
+  if (/^https?:\/\/ais-dev-/i.test(origin)) {
+    return origin.replace(/^(https?:\/\/)ais-dev-/i, '$1ais-pre-');
+  }
+  return OFFICIAL_SHARED_APP_URL;
+}
+
+function normalizeBoardroomOrigin(raw: string): string | null {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    if (parsed.hostname.toLowerCase().includes('script.google.com')) return null;
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+function loadSavedPublicBoardroomOrigin(): string {
+  try {
+    const saved = localStorage.getItem(BOARDROOM_PUBLIC_ORIGIN_KEY);
+    if (saved) {
+      const normalized = normalizeBoardroomOrigin(saved);
+      if (normalized && !/ais-dev-/i.test(normalized)) return normalized;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return OFFICIAL_SHARED_APP_URL;
+}
+
+function extractBoardroomCode(raw: string): string {
+  const text = (raw || '').trim();
+  if (!text) return '';
+  // Support pasting full invite URL or LINE invite message containing ?room=EXEC-XXXXXX or EXEC-XXXXXX
+  const roomParamMatch = text.match(/[?&]room=(EXEC-[A-Za-z0-9]{4,16})/i);
+  if (roomParamMatch?.[1]) return roomParamMatch[1].toUpperCase();
+  const execCodeMatch = text.match(/\b(EXEC-[A-Za-z0-9]{4,16})\b/i);
+  if (execCodeMatch?.[1]) return execCodeMatch[1].toUpperCase();
+  return text.toUpperCase().replace(/\s+/g, '');
+}
+
+interface BoardroomRoomPreview {
+  checked: boolean;
+  loading: boolean;
+  exists: boolean;
+  roomId?: string;
+  title?: string;
+  hostName?: string;
+  participantCount?: number;
+  maxParticipants?: number;
+  roomLocked?: boolean;
+  waitingRoomEnabled?: boolean;
+}
 
 interface BoardroomParticipant {
   peerId: string;
@@ -66,6 +180,8 @@ interface BoardroomParticipant {
   handRaised: boolean;
   handRaisedAt: string | null;
   breakoutRoomId: string | null;
+  agendaTopic?: string;
+  assignedTaskCount?: number;
 }
 
 interface BoardroomWaitingEntry {
@@ -106,6 +222,7 @@ interface BoardroomState {
   roomLocked: boolean;
   waitingRoomEnabled: boolean;
   watermarkEnabled: boolean;
+  spotlightPeerId?: string | null;
   participants: BoardroomParticipant[];
   waitingList: BoardroomWaitingEntry[];
   breakoutActive: boolean;
@@ -174,6 +291,164 @@ const SFU_LABELS: Record<LiveSfuEngine, string> = {
   mesh: '內建零成本 P2P',
 };
 
+type BoardroomQualityId = 'smooth_540p' | 'hd_720p' | 'fhd_1080p' | 'ultra_sharp_6m';
+
+interface BoardroomQualityConfig extends SfuVideoEncodingProfile {
+  id: BoardroomQualityId;
+  label: string;
+  specLabel: string;
+  width: number;
+  height: number;
+  frameRate: number;
+}
+
+const BOARDROOM_QUALITY_PRESETS: Record<BoardroomQualityId, BoardroomQualityConfig> = {
+  smooth_540p: {
+    id: 'smooth_540p',
+    label: '省流流暢 540p',
+    specLabel: '960×540 · 30fps · 1.4M',
+    width: 960,
+    height: 540,
+    frameRate: 30,
+    maxFramerate: 30,
+    maxBitrate: 1_400_000,
+    degradationPreference: 'maintain-framerate',
+    contentHint: 'motion',
+  },
+  hd_720p: {
+    id: 'hd_720p',
+    label: '高清流暢 720p（推薦）',
+    specLabel: '1280×720 · 30fps · 2.8M',
+    width: 1280,
+    height: 720,
+    frameRate: 30,
+    maxFramerate: 30,
+    maxBitrate: 2_800_000,
+    degradationPreference: 'balanced',
+    contentHint: 'motion',
+  },
+  fhd_1080p: {
+    id: 'fhd_1080p',
+    label: '超清 1080p',
+    specLabel: '1920×1080 · 30fps · 4.0M',
+    width: 1920,
+    height: 1080,
+    frameRate: 30,
+    maxFramerate: 30,
+    maxBitrate: 4_000_000,
+    degradationPreference: 'balanced',
+    contentHint: 'motion',
+  },
+  ultra_sharp_6m: {
+    id: 'ultra_sharp_6m',
+    label: '極銳簡報 1080p+',
+    specLabel: '1920×1080 · 30fps · 5.5M',
+    width: 1920,
+    height: 1080,
+    frameRate: 30,
+    maxFramerate: 30,
+    maxBitrate: 5_500_000,
+    degradationPreference: 'maintain-resolution',
+    contentHint: 'detail',
+  },
+};
+
+const BOARDROOM_QUALITY_ORDER: BoardroomQualityId[] = [
+  'smooth_540p',
+  'hd_720p',
+  'fhd_1080p',
+  'ultra_sharp_6m',
+];
+
+function preferBoardroomLowLatencyCodec(pc: RTCPeerConnection): void {
+  try {
+    if (
+      typeof RTCRtpSender === 'undefined' ||
+      typeof RTCRtpSender.getCapabilities !== 'function'
+    ) {
+      return;
+    }
+    const caps = RTCRtpSender.getCapabilities('video');
+    if (!caps?.codecs || caps.codecs.length === 0) return;
+    const h264 = caps.codecs.filter((c) => c.mimeType.toLowerCase() === 'video/h264');
+    const vp8 = caps.codecs.filter((c) => c.mimeType.toLowerCase() === 'video/vp8');
+    const rest = caps.codecs.filter(
+      (c) =>
+        c.mimeType.toLowerCase() !== 'video/h264' && c.mimeType.toLowerCase() !== 'video/vp8'
+    );
+    const prioritized = [...h264, ...vp8, ...rest];
+    pc.getTransceivers().forEach((transceiver) => {
+      const kind = transceiver.sender?.track?.kind || transceiver.receiver?.track?.kind;
+      if (kind === 'video' && typeof transceiver.setCodecPreferences === 'function') {
+        try {
+          transceiver.setCodecPreferences(prioritized);
+        } catch {
+          // ignore codec preference restrictions
+        }
+      }
+    });
+  } catch {
+    // ignore unsupported browsers
+  }
+}
+
+function applyBoardroomLowLatencyReceiver(receiver: RTCRtpReceiver | null | undefined): void {
+  if (!receiver) return;
+  const ext = receiver as RTCRtpReceiver & {
+    playoutDelayHint?: number;
+    jitterBufferTarget?: number;
+  };
+  try {
+    if ('playoutDelayHint' in ext) {
+      ext.playoutDelayHint = 0.03;
+    }
+  } catch {
+    // ignore
+  }
+  try {
+    if ('jitterBufferTarget' in ext) {
+      ext.jitterBufferTarget = 30;
+    }
+  } catch {
+    // ignore
+  }
+}
+
+async function applyP2pVideoSenderQuality(
+  pc: RTCPeerConnection,
+  profile: SfuVideoEncodingProfile
+): Promise<void> {
+  for (const sender of pc.getSenders()) {
+    if (!sender.track || sender.track.kind !== 'video') continue;
+    try {
+      if ('contentHint' in sender.track) {
+        (sender.track as MediaStreamTrack & { contentHint: string }).contentHint =
+          profile.contentHint;
+      }
+    } catch {
+      // ignore
+    }
+    try {
+      const params = sender.getParameters();
+      if (!params.encodings || params.encodings.length === 0) {
+        params.encodings = [{}];
+      }
+      params.degradationPreference = profile.degradationPreference;
+      params.encodings[0] = {
+        ...params.encodings[0],
+        maxBitrate: profile.maxBitrate,
+        maxFramerate: profile.maxFramerate,
+        scaleResolutionDownBy: 1,
+        priority: 'high',
+        networkPriority: 'high',
+      };
+      await sender.setParameters(params);
+    } catch {
+      // ignore transient negotiation errors
+    }
+  }
+}
+
 function formatClock(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds));
   const hrs = Math.floor(s / 3600);
@@ -236,6 +511,9 @@ interface VideoTileProps {
   handRaised: boolean;
   isLocal?: boolean;
   featured?: boolean;
+  videoFilter?: string;
+  speakerVolume?: number;
+  hideOverlayText?: boolean;
 }
 
 const BoardroomVideoTile: React.FC<VideoTileProps> = ({
@@ -251,88 +529,186 @@ const BoardroomVideoTile: React.FC<VideoTileProps> = ({
   handRaised,
   isLocal,
   featured,
+  videoFilter,
+  speakerVolume = 0.72,
+  hideOverlayText = false,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [hasLiveVideo, setHasLiveVideo] = useState<boolean>(() =>
+    Boolean(stream && stream.getVideoTracks().some((t) => t.readyState === 'live') && (!camOff || screenSharing))
+  );
+
+  useEffect(() => {
+    const checkTracks = () => {
+      const live = Boolean(
+        stream &&
+          stream.getVideoTracks().some((t) => t.readyState === 'live' && (t.enabled || screenSharing)) &&
+          (!camOff || screenSharing)
+      );
+      setHasLiveVideo(live);
+    };
+    checkTracks();
+    if (!stream) return;
+    const tracks = stream.getVideoTracks();
+    tracks.forEach((t) => {
+      t.addEventListener('unmute', checkTracks);
+      t.addEventListener('mute', checkTracks);
+      t.addEventListener('ended', checkTracks);
+    });
+    stream.addEventListener('addtrack', checkTracks);
+    stream.addEventListener('removetrack', checkTracks);
+    const pollId = window.setInterval(checkTracks, 800);
+    return () => {
+      window.clearInterval(pollId);
+      tracks.forEach((t) => {
+        t.removeEventListener('unmute', checkTracks);
+        t.removeEventListener('mute', checkTracks);
+        t.removeEventListener('ended', checkTracks);
+      });
+      stream.removeEventListener('addtrack', checkTracks);
+      stream.removeEventListener('removetrack', checkTracks);
+    };
+  }, [stream, camOff, screenSharing]);
 
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
-    if (stream) {
-      el.srcObject = stream;
-      el.play().catch(() => {});
-    } else {
-      el.srcObject = null;
-    }
-  }, [stream]);
+    let cancelled = false;
+    el.muted = Boolean(muted);
+    el.volume = Math.max(0, Math.min(1, speakerVolume));
 
-  const hasLiveVideo = Boolean(stream && stream.getVideoTracks().some((t) => t.readyState === 'live') && (!camOff || screenSharing));
+    if (!stream) {
+      el.srcObject = null;
+      return;
+    }
+
+    if (el.srcObject !== stream) {
+      el.srcObject = stream;
+    }
+
+    const tryPlay = () => {
+      if (cancelled) return;
+      el.muted = Boolean(muted);
+      el.volume = Math.max(0, Math.min(1, speakerVolume));
+      const p = el.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {
+          if (cancelled) return;
+          if (!el.muted) {
+            el.muted = true;
+            el.play().catch(() => {});
+          }
+        });
+      }
+    };
+
+    const onReady = () => {
+      if (el.videoWidth > 0 && (!camOff || screenSharing)) {
+        setHasLiveVideo(true);
+      }
+      tryPlay();
+    };
+
+    el.addEventListener('loadedmetadata', onReady);
+    el.addEventListener('canplay', onReady);
+    el.addEventListener('loadeddata', onReady);
+
+    tryPlay();
+    const rafId = window.requestAnimationFrame(tryPlay);
+    const retryId = window.setTimeout(tryPlay, 180);
+
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(retryId);
+      el.removeEventListener('loadedmetadata', onReady);
+      el.removeEventListener('canplay', onReady);
+      el.removeEventListener('loadeddata', onReady);
+      try {
+        el.pause();
+      } catch {
+        // ignore
+      }
+      el.srcObject = null;
+    };
+  }, [stream, muted, speakerVolume, camOff, screenSharing]);
 
   return (
     <div
       className={`relative rounded-xl overflow-hidden border bg-slate-950 flex items-center justify-center ${
-        featured ? 'h-full min-h-[280px] sm:min-h-[380px] border-indigo-500/70' : 'aspect-video border-slate-800'
+        featured ? 'h-full min-h-[280px] sm:min-h-[380px] border-indigo-500/70' : 'w-full h-full border-slate-800'
       }`}
     >
-      {hasLiveVideo ? (
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted={muted}
-          className={`w-full h-full ${screenSharing ? 'object-contain bg-black' : 'object-cover'}`}
-        />
-      ) : (
-        <div className="flex flex-col items-center justify-center gap-2 p-4 text-center">
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted={muted}
+        style={videoFilter && !screenSharing ? { filter: videoFilter } : undefined}
+        className={`w-full h-full ${screenSharing ? 'object-contain bg-black' : 'object-cover'} ${
+          hasLiveVideo ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
+      {!hasLiveVideo && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center bg-slate-950">
           <div className="w-12 h-12 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-base font-semibold text-slate-200">
             {displayName.slice(0, 1)}
           </div>
-          <div className="text-xs font-medium text-slate-200">{displayName}</div>
-          <div className="text-[11px] text-slate-400">
-            {title} · {department}
-          </div>
+          {!hideOverlayText && (
+            <>
+              <div className="text-xs font-medium text-slate-200">{displayName}</div>
+              <div className="text-[11px] text-slate-400">
+                {title} · {department}
+              </div>
+            </>
+          )}
         </div>
       )}
 
-      {/* Top badges */}
-      <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
-        {role === 'host' && (
-          <span className="px-2 py-0.5 rounded bg-indigo-600/90 text-[11px] font-medium text-white">
-            會議主席
-          </span>
-        )}
-        {screenSharing && (
-          <span className="px-2 py-0.5 rounded bg-emerald-600/90 text-[11px] font-medium text-white flex items-center gap-1">
-            <Monitor className="w-3 h-3" />
-            簡報共享中
-          </span>
-        )}
-      </div>
+      {/* Top badges (hidden when overlay text is collapsed) */}
+      {!hideOverlayText && (
+        <div className="absolute top-2.5 left-2.5 flex items-center gap-1.5">
+          {role === 'host' && (
+            <span className="px-2 py-0.5 rounded bg-indigo-600/90 text-[11px] font-medium text-white">
+              會議主席
+            </span>
+          )}
+          {screenSharing && (
+            <span className="px-2 py-0.5 rounded bg-emerald-600/90 text-[11px] font-medium text-white flex items-center gap-1">
+              <Monitor className="w-3 h-3" />
+              簡報共享中
+            </span>
+          )}
+        </div>
+      )}
 
-      {handRaised && (
+      {!hideOverlayText && handRaised && (
         <div className="absolute top-2.5 right-2.5 px-2 py-0.5 rounded bg-amber-500 text-slate-950 text-[11px] font-semibold flex items-center gap-1">
           <Hand className="w-3 h-3" />
           舉手發言
         </div>
       )}
 
-      {/* Bottom nameplate */}
-      <div className="absolute bottom-2 inset-x-2.5 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800/80 text-xs">
-        <div className="truncate">
-          <span className="font-medium text-slate-100">
-            {displayName}
-            {isLocal ? '（我）' : ''}
-          </span>
-          <span className="text-slate-400 ml-1.5 text-[11px]">{title}</span>
+      {/* Bottom nameplate (hidden when overlay text is collapsed) */}
+      {!hideOverlayText && (
+        <div className="absolute bottom-2 inset-x-2.5 flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-slate-950/80 border border-slate-800/80 text-xs">
+          <div className="truncate">
+            <span className="font-medium text-slate-100">
+              {displayName}
+              {isLocal ? '（我）' : ''}
+            </span>
+            <span className="text-slate-400 ml-1.5 text-[11px]">{title}</span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {micMuted ? (
+              <MicOff className="w-3.5 h-3.5 text-rose-400" />
+            ) : (
+              <Mic className="w-3.5 h-3.5 text-emerald-400" />
+            )}
+            {camOff && !screenSharing && <VideoOff className="w-3.5 h-3.5 text-slate-400" />}
+          </div>
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
-          {micMuted ? (
-            <MicOff className="w-3.5 h-3.5 text-rose-400" />
-          ) : (
-            <Mic className="w-3.5 h-3.5 text-emerald-400" />
-          )}
-          {camOff && !screenSharing && <VideoOff className="w-3.5 h-3.5 text-slate-400" />}
-        </div>
-      </div>
+      )}
     </div>
   );
 };
@@ -362,15 +738,18 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
   const [hostName, setHostName] = useState(defaultDisplayName || '林執行長');
   const [hostTitle, setHostTitle] = useState(defaultTitle || '執行長 / 總經理');
   const [hostDept, setHostDept] = useState('總經理室');
+  const [hostAgendaTopic, setHostAgendaTopic] = useState('本週集團業績毛利總覽與優先資源決議');
   const [sfuPref, setSfuPref] = useState<LiveSfuEnginePreference>('auto');
   const [optWatermark, setOptWatermark] = useState(true);
   const [optWaitingRoom, setOptWaitingRoom] = useState(false);
   const [optRoomLocked, setOptRoomLocked] = useState(false);
 
-  const [joinRoomCode, setJoinRoomCode] = useState((initialRoomId || '').toUpperCase());
+  const [joinRoomCode, setJoinRoomCode] = useState(() => extractBoardroomCode(initialRoomId || ''));
   const [joinName, setJoinName] = useState(defaultDisplayName || '王副總');
   const [joinTitle, setJoinTitle] = useState(defaultTitle || '營運副總');
   const [joinDept, setJoinDept] = useState('營運管理部');
+  const [joinAgendaTopic, setJoinAgendaTopic] = useState('');
+  const [showCreateForInvitee, setShowCreateForInvitee] = useState(false);
 
   // Live meeting state
   const [room, setRoom] = useState<BoardroomState | null>(null);
@@ -380,6 +759,13 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
   const [noticeBanner, setNoticeBanner] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedRoomIdOnly, setCopiedRoomIdOnly] = useState(false);
+  const [copiedFullInvite, setCopiedFullInvite] = useState(false);
+
+  // Executive Catalog View ("Product-Card Grid") vs Crisp 6-Inch Stage View (default crisp 6-inch stage)
+  const [stageViewMode, setStageViewMode] = useState<'catalog' | 'stage'>('stage');
+  const [pinnedPeerId, setPinnedPeerId] = useState<string | null>(null);
+  const [directTaskReceipts, setDirectTaskReceipts] = useState<DirectTaskReceipt[]>([]);
 
   // Media state
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
@@ -387,6 +773,205 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
   const [micMuted, setMicMuted] = useState(false);
   const [camOff, setCamOff] = useState(false);
   const [screenSharing, setScreenSharing] = useState(false);
+  const [videoQuality, setVideoQuality] = useState<BoardroomQualityId>('hd_720p');
+  const [switchingQuality, setSwitchingQuality] = useState(false);
+  const [liveResolutionLabel, setLiveResolutionLabel] = useState<string | null>(null);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+
+  // Mobile 403 Prevention & Public Host Switching + QR Invite Modal
+  const isPrivateDevHost = useMemo(() => isPrivateAiStudioDevHost(), []);
+  const sharedPreviewOrigin = useMemo(() => deriveSharedPreviewOrigin(), []);
+  const [serverHostMode, setServerHostMode] = useState<'current' | 'shared_preview' | 'public_custom'>('current');
+  const serverHostManuallyChosenRef = useRef(false);
+  const [activeRoomOrigin, setActiveRoomOrigin] = useState<string | null>(null);
+  const [roomPreview, setRoomPreview] = useState<BoardroomRoomPreview | null>(null);
+  const [roomPreviewTick, setRoomPreviewTick] = useState(0);
+  const [publicOriginInput, setPublicOriginInput] = useState<string>(() =>
+    loadSavedPublicBoardroomOrigin()
+  );
+  const [qrInviteOpen, setQrInviteOpen] = useState(false);
+  const [qrInviteDataUrl, setQrInviteDataUrl] = useState<string | null>(null);
+  const [lineExternalBrowser, setLineExternalBrowser] = useState(true);
+
+  const selectServerHostMode = useCallback((mode: 'current' | 'shared_preview' | 'public_custom') => {
+    serverHostManuallyChosenRef.current = true;
+    setServerHostMode(mode);
+  }, []);
+
+  // Auto-probe sharedPreviewOrigin (ais-pre-) when on private ais-dev- host so Host & Invitees share the EXACT same public server
+  useEffect(() => {
+    if (!isPrivateDevHost || typeof window === 'undefined') return;
+    if (sharedPreviewOrigin === window.location.origin) return;
+    let cancelled = false;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 2500);
+    fetch(`${sharedPreviewOrigin}/api/boardroom/rooms/_ping`, {
+      method: 'GET',
+      mode: 'cors',
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (!cancelled && res.ok && !serverHostManuallyChosenRef.current && !roomRef.current) {
+          setServerHostMode('shared_preview');
+        }
+      })
+      .catch(() => {
+        // Keep current host if shared preview is unreachable
+      })
+      .finally(() => {
+        window.clearTimeout(timer);
+      });
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isPrivateDevHost, sharedPreviewOrigin]);
+
+  const effectiveSocketOrigin = useMemo(() => {
+    if (typeof window === 'undefined') return OFFICIAL_SHARED_APP_URL;
+    if (!isPrivateDevHost || serverHostMode === 'current') {
+      return window.location.origin;
+    }
+    if (serverHostMode === 'shared_preview') {
+      return sharedPreviewOrigin;
+    }
+    return normalizeBoardroomOrigin(publicOriginInput) || OFFICIAL_SHARED_APP_URL;
+  }, [isPrivateDevHost, serverHostMode, sharedPreviewOrigin, publicOriginInput]);
+
+  // Shareable invite origin ALWAYS matches the exact server hosting the active room (preventing cross-server "查無會議室")
+  const shareableBaseOrigin = useMemo(() => {
+    if (typeof window === 'undefined') return OFFICIAL_SHARED_APP_URL;
+    if (room && activeRoomOrigin) {
+      return activeRoomOrigin;
+    }
+    if (effectiveSocketOrigin) {
+      return effectiveSocketOrigin;
+    }
+    return window.location.origin;
+  }, [room, activeRoomOrigin, effectiveSocketOrigin]);
+
+  const isActiveRoomOnPrivateDev = useMemo(() => {
+    if (!shareableBaseOrigin) return false;
+    return /:\/\/(ais-dev-|localhost\b|127\.0\.0\.1\b)/i.test(shareableBaseOrigin);
+  }, [shareableBaseOrigin]);
+
+  useEffect(() => {
+    const normalized = normalizeBoardroomOrigin(publicOriginInput);
+    if (normalized && !/ais-dev-/i.test(normalized)) {
+      try {
+        localStorage.setItem(BOARDROOM_PUBLIC_ORIGIN_KEY, normalized);
+      } catch {
+        // ignore storage errors
+      }
+    }
+  }, [publicOriginInput]);
+
+  // Live pre-join check for joinRoomCode so invitees immediately see room title, host & status before clicking Join
+  useEffect(() => {
+    if (room || waitingState) return;
+    const cleanCode = extractBoardroomCode(joinRoomCode);
+    if (!cleanCode || !/^EXEC-[A-Z0-9]{4,}$/i.test(cleanCode)) {
+      setRoomPreview(null);
+      return;
+    }
+    let cancelled = false;
+    const controller = new AbortController();
+    setRoomPreview((prev) => ({
+      checked: prev?.roomId === cleanCode ? prev.checked : false,
+      loading: true,
+      exists: prev?.roomId === cleanCode ? prev.exists : false,
+      roomId: cleanCode,
+      title: prev?.roomId === cleanCode ? prev.title : undefined,
+      hostName: prev?.roomId === cleanCode ? prev.hostName : undefined,
+      participantCount: prev?.roomId === cleanCode ? prev.participantCount : undefined,
+      maxParticipants: prev?.roomId === cleanCode ? prev.maxParticipants : undefined,
+      roomLocked: prev?.roomId === cleanCode ? prev.roomLocked : undefined,
+      waitingRoomEnabled: prev?.roomId === cleanCode ? prev.waitingRoomEnabled : undefined,
+    }));
+    const timer = window.setTimeout(() => {
+      fetch(`${effectiveSocketOrigin}/api/boardroom/rooms/${encodeURIComponent(cleanCode)}`, {
+        method: 'GET',
+        cache: 'no-store',
+        signal: controller.signal,
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data) => {
+          if (cancelled) return;
+          if (data && data.exists) {
+            setRoomPreview({
+              checked: true,
+              loading: false,
+              exists: true,
+              roomId: data.roomId || cleanCode,
+              title: data.title,
+              hostName: data.hostName,
+              participantCount: typeof data.participantCount === 'number' ? data.participantCount : 1,
+              maxParticipants: typeof data.maxParticipants === 'number' ? data.maxParticipants : 20,
+              roomLocked: Boolean(data.roomLocked),
+              waitingRoomEnabled: Boolean(data.waitingRoomEnabled),
+            });
+          } else {
+            setRoomPreview({
+              checked: true,
+              loading: false,
+              exists: false,
+              roomId: cleanCode,
+            });
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setRoomPreview({
+              checked: true,
+              loading: false,
+              exists: false,
+              roomId: cleanCode,
+            });
+          }
+        });
+    }, 220);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [joinRoomCode, effectiveSocketOrigin, room, waitingState, roomPreviewTick]);
+
+  const mobileShareUrl = useMemo(() => {
+    const params = new URLSearchParams();
+    params.set('portal', 'boardroom');
+    if (room?.roomId) {
+      params.set('room', room.roomId);
+    } else if (joinRoomCode.trim()) {
+      params.set('room', extractBoardroomCode(joinRoomCode));
+    }
+    if (lineExternalBrowser) {
+      params.set('openExternalBrowser', '1');
+    }
+    return `${shareableBaseOrigin}/?${params.toString()}`;
+  }, [shareableBaseOrigin, room?.roomId, joinRoomCode, lineExternalBrowser]);
+
+  useEffect(() => {
+    if (!qrInviteOpen) return;
+    let cancelled = false;
+    QRCode.toDataURL(mobileShareUrl, {
+      width: 260,
+      margin: 2,
+      color: { dark: '#0B0C0E', light: '#FFFFFF' },
+    })
+      .then((url) => {
+        if (!cancelled) setQrInviteDataUrl(url);
+      })
+      .catch(() => {
+        if (!cancelled) setQrInviteDataUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [qrInviteOpen, mobileShareUrl]);
 
   // Side rail tabs
   const [railTab, setRailTab] = useState<'ai' | 'breakout' | 'security'>('ai');
@@ -416,17 +1001,48 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
   const [archives, setArchives] = useState<BoardroomArchive[]>([]);
   const [loadingArchives, setLoadingArchives] = useState(false);
   const [expandedArchiveId, setExpandedArchiveId] = useState<string | null>(null);
+  const [videoTunerOpen, setVideoTunerOpen] = useState(false);
+  const [videoTunerState, setVideoTunerState] = useState<VideoTunerState>(() => ({
+    ...DEFAULT_VIDEO_TUNER_STATE,
+  }));
+  const [cinemaStageMode, setCinemaStageMode] = useState(false);
+  const [cinemaShowRail, setCinemaShowRail] = useState(false);
+  const [compactSixInchMode, setCompactSixInchMode] = useState(true);
+  const [compactOrientation, setCompactOrientation] = useState<'portrait' | 'landscape'>('portrait');
+  const [stageTextExpanded, setStageTextExpanded] = useState(false);
+  const [stageSideRailOpen, setStageSideRailOpen] = useState(false);
+  // Mobile (< lg) 4-edge three-line (☰) collapsible menus: Top / Bottom / Left / Right
+  const [mobileEdgeTop, setMobileEdgeTop] = useState(false);
+  const [mobileEdgeBottom, setMobileEdgeBottom] = useState(false);
+  const [mobileEdgeLeft, setMobileEdgeLeft] = useState(false);
+  const [mobileEdgeRight, setMobileEdgeRight] = useState(false);
+  const [audioPanelOpen, setAudioPanelOpen] = useState(false);
+  const [speakerMuted, setSpeakerMuted] = useState(false);
+  const [voiceDspConfig, setVoiceDspConfig] = useState<VoiceDspConfig>(() => ({
+    ...DEFAULT_VOICE_DSP_CONFIG,
+  }));
+  const localTunerVideoFilter = useMemo(
+    () => buildTunerVideoFilter(videoTunerState),
+    [videoTunerState]
+  );
+  const remoteCinemaVideoFilter = useMemo(
+    () => buildCinemaStageRemoteFilter(cinemaStageMode, videoTunerState),
+    [cinemaStageMode, videoTunerState]
+  );
 
   // Refs for WebSocket, P2P, SFU, Speech
   const wsRef = useRef<WebSocket | null>(null);
   const sfuRef = useRef<UnifiedSfuTransport | null>(null);
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const localStreamRef = useRef<MediaStream | null>(null);
+  const voiceDspRef = useRef<VoiceCleanDspSession | null>(null);
+  const voiceDspConfigRef = useRef<VoiceDspConfig>(voiceDspConfig);
   const cameraTrackRef = useRef<MediaStreamTrack | null>(null);
   const screenTrackRef = useRef<MediaStreamTrack | null>(null);
   const speechRecRef = useRef<any>(null);
   const myPeerIdRef = useRef<string | null>(null);
   const roomRef = useRef<BoardroomState | null>(null);
+  const videoQualityRef = useRef<BoardroomQualityId>(videoQuality);
 
   const companyKey = subscription?.companyKey || propCompanyKey || 'EXEC-DEMO-CORP';
   const companyName = subscription?.companyName || propCompanyName || '高管測試企業';
@@ -555,6 +1171,10 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
       cameraTrackRef.current.stop();
       cameraTrackRef.current = null;
     }
+    if (voiceDspRef.current) {
+      voiceDspRef.current.dispose(true);
+      voiceDspRef.current = null;
+    }
     if (localStreamRef.current) {
       localStreamRef.current.getTracks().forEach((t) => t.stop());
       localStreamRef.current = null;
@@ -564,6 +1184,9 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
     setScreenSharing(false);
     setMicMuted(false);
     setCamOff(false);
+    setPinnedPeerId(null);
+    setDirectTaskReceipts([]);
+    setActiveRoomOrigin(null);
     if (wsRef.current) {
       try {
         wsRef.current.close();
@@ -580,27 +1203,109 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
     };
   }, [cleanupMeetingResources]);
 
+  useEffect(() => {
+    videoQualityRef.current = videoQuality;
+  }, [videoQuality]);
+
+  // Poll live actual outbound/inbound resolution & RTT every 3 seconds while in meeting
+  useEffect(() => {
+    if (!room) {
+      setLiveResolutionLabel(null);
+      return;
+    }
+    const poll = async () => {
+      try {
+        if (sfuRef.current) {
+          const st = await sfuRef.current.getLiveStats();
+          if (st.resolution) {
+            setLiveResolutionLabel(st.rttMs !== null ? `${st.resolution} · ${st.rttMs}ms` : st.resolution);
+            return;
+          }
+        }
+        const vTrack = localStreamRef.current?.getVideoTracks()[0];
+        if (vTrack && typeof vTrack.getSettings === 'function') {
+          const s = vTrack.getSettings();
+          if (s.width && s.height) {
+            const fps = s.frameRate ? ` · ${Math.round(s.frameRate)}fps` : '';
+            setLiveResolutionLabel(`${s.width}×${s.height}${fps}`);
+          }
+        }
+      } catch {
+        // ignore transient stats error
+      }
+    };
+    void poll();
+    const id = window.setInterval(() => void poll(), 3000);
+    return () => window.clearInterval(id);
+  }, [room]);
+
   const acquireLocalMedia = useCallback(async (): Promise<MediaStream | null> => {
+    const cfg = BOARDROOM_QUALITY_PRESETS[videoQualityRef.current];
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
-        video: { width: { ideal: 960 }, height: { ideal: 540 }, frameRate: { ideal: 24 } },
+        audio: buildCleanAudioConstraints(
+          voiceDspConfigRef.current.mode,
+          voiceDspConfigRef.current.deviceId
+        ),
+        video: {
+          width: { ideal: cfg.width },
+          height: { ideal: cfg.height },
+          frameRate: { ideal: cfg.frameRate, max: cfg.frameRate },
+        },
       });
-      cameraTrackRef.current = stream.getVideoTracks()[0] || null;
-      localStreamRef.current = stream;
-      setLocalStream(stream);
+      const vTrack = stream.getVideoTracks()[0] || null;
+      if (vTrack) {
+        try {
+          if ('contentHint' in vTrack) {
+            (vTrack as MediaStreamTrack & { contentHint: string }).contentHint = cfg.contentHint;
+          }
+        } catch {
+          // ignore
+        }
+      }
+      let outboundStream = stream;
+      const rawAudio = stream.getAudioTracks()[0];
+      if (rawAudio) {
+        if (voiceDspRef.current) {
+          voiceDspRef.current.dispose(true);
+        }
+        const dsp = new VoiceCleanDspSession(rawAudio, voiceDspConfigRef.current);
+        voiceDspRef.current = dsp;
+        outboundStream = new MediaStream([
+          ...stream.getVideoTracks(),
+          dsp.outputTrack,
+        ]);
+      }
+      cameraTrackRef.current = vTrack;
+      localStreamRef.current = outboundStream;
+      setLocalStream(outboundStream);
       setMicMuted(false);
       setCamOff(false);
-      return stream;
+      return outboundStream;
     } catch {
-      // Fallback: try audio-only so executive can still join without a webcam
+      // Fallback: try audio-only with clean AEC + noise suppression
       try {
-        const audioOnly = await navigator.mediaDevices.getUserMedia({ audio: true });
-        localStreamRef.current = audioOnly;
-        setLocalStream(audioOnly);
+        const audioOnly = await navigator.mediaDevices.getUserMedia({
+          audio: buildCleanAudioConstraints(
+            voiceDspConfigRef.current.mode,
+            voiceDspConfigRef.current.deviceId
+          ),
+        });
+        let outboundAudio = audioOnly;
+        const rawAudio = audioOnly.getAudioTracks()[0];
+        if (rawAudio) {
+          if (voiceDspRef.current) {
+            voiceDspRef.current.dispose(true);
+          }
+          const dsp = new VoiceCleanDspSession(rawAudio, voiceDspConfigRef.current);
+          voiceDspRef.current = dsp;
+          outboundAudio = new MediaStream([dsp.outputTrack]);
+        }
+        localStreamRef.current = outboundAudio;
+        setLocalStream(outboundAudio);
         setMicMuted(false);
         setCamOff(true);
-        return audioOnly;
+        return outboundAudio;
       } catch {
         setNoticeBanner('未偵測到麥克風或攝影機權限，您已進入純聆聽與簡報文字模式。');
         setCamOff(true);
@@ -610,9 +1315,9 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
     }
   }, []);
 
-  // Mesh P2P helper
+  // Mesh P2P helper (supports listen-only guests without cam/mic & Safari empty evt.streams)
   const ensurePeerConnection = useCallback(
-    (remotePeerId: string): RTCPeerConnection => {
+    (remotePeerId: string, addRecvTransceivers = false): RTCPeerConnection => {
       const existing = peerConnectionsRef.current.get(remotePeerId);
       if (existing) return existing;
 
@@ -622,6 +1327,24 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
         stream.getTracks().forEach((track) => {
           pc.addTrack(track, stream);
         });
+        preferBoardroomLowLatencyCodec(pc);
+        void applyP2pVideoSenderQuality(pc, BOARDROOM_QUALITY_PRESETS[videoQualityRef.current]);
+      }
+      if (addRecvTransceivers) {
+        if (!stream || stream.getAudioTracks().length === 0) {
+          try {
+            pc.addTransceiver('audio', { direction: 'recvonly' });
+          } catch {
+            // ignore
+          }
+        }
+        if (!stream || stream.getVideoTracks().length === 0) {
+          try {
+            pc.addTransceiver('video', { direction: 'recvonly' });
+          } catch {
+            // ignore
+          }
+        }
       }
       pc.onicecandidate = (evt) => {
         if (evt.candidate) {
@@ -633,12 +1356,28 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
         }
       };
       pc.ontrack = (evt) => {
-        const remoteStream = evt.streams[0];
-        if (remoteStream) {
-          setRemoteStreams((prev) => ({ ...prev, [remotePeerId]: remoteStream }));
+        applyBoardroomLowLatencyReceiver(evt.receiver);
+        const incomingStream = evt.streams[0];
+        if (incomingStream) {
+          setRemoteStreams((prev) => ({ ...prev, [remotePeerId]: incomingStream }));
+        } else if (evt.track) {
+          setRemoteStreams((prev) => {
+            const existingStream = prev[remotePeerId];
+            const nextStream = existingStream
+              ? new MediaStream([
+                  ...existingStream.getTracks().filter((t) => t.id !== evt.track.id),
+                  evt.track,
+                ])
+              : new MediaStream([evt.track]);
+            return { ...prev, [remotePeerId]: nextStream };
+          });
         }
       };
       pc.onconnectionstatechange = () => {
+        if (pc.connectionState === 'connected') {
+          preferBoardroomLowLatencyCodec(pc);
+          void applyP2pVideoSenderQuality(pc, BOARDROOM_QUALITY_PRESETS[videoQualityRef.current]);
+        }
         if (pc.connectionState === 'closed' || pc.connectionState === 'failed') {
           peerConnectionsRef.current.delete(remotePeerId);
         }
@@ -650,15 +1389,23 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
   );
 
   const attachMediaTransport = useCallback(
-    async (nextRoom: BoardroomState, peerId: string, stream: MediaStream | null) => {
+    async (
+      nextRoom: BoardroomState,
+      peerId: string,
+      stream: MediaStream | null,
+      roomApiOrigin?: string
+    ) => {
+      const resolvedApiOrigin = roomApiOrigin || effectiveSocketOrigin;
+      const activeProfile = BOARDROOM_QUALITY_PRESETS[videoQualityRef.current];
       if (nextRoom.sfuEngine === 'mesh') {
-        // Mesh P2P: initiate offers to existing active participants
+        // Mesh P2P: initiate offers to existing active participants (with recvonly transceivers for camless guests)
         for (const p of nextRoom.participants) {
           if (p.peerId === peerId) continue;
-          const pc = ensurePeerConnection(p.peerId);
+          const pc = ensurePeerConnection(p.peerId, true);
           try {
             const offer = await pc.createOffer();
             await pc.setLocalDescription(offer);
+            void applyP2pVideoSenderQuality(pc, activeProfile);
             sendWs({
               type: 'webrtc:signal',
               targetPeerId: p.peerId,
@@ -678,8 +1425,10 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
 
       if (nextRoom.sfuEngine === 'livekit') {
         const lk = new LiveKitSfuTransport({
+          apiOrigin: resolvedApiOrigin,
           roomId: nextRoom.roomId,
           peerId,
+          initialEncodingProfile: activeProfile,
           onRemoteStreamsChange: (streams) => setRemoteStreams(streams),
           onError: (msg) => setNoticeBanner(`LiveKit SFU 提示：${msg}`),
         });
@@ -689,8 +1438,10 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
         }
       } else if (nextRoom.sfuEngine === 'cloudflare') {
         const cf = new CloudflareRealtimeSfuTransport({
+          apiOrigin: resolvedApiOrigin,
           roomId: nextRoom.roomId,
           peerId,
+          initialEncodingProfile: activeProfile,
           onRemoteStreamsChange: (streams) => setRemoteStreams(streams),
           onPublishedTracks: (sessionId, tracks) => {
             sendWs({ type: 'sfu:cf_tracks', sessionId, tracks });
@@ -717,19 +1468,33 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
         cf.syncCloudflareTracks(bundles, peerId);
       }
     },
-    [ensurePeerConnection, sendWs]
+    [effectiveSocketOrigin, ensurePeerConnection, sendWs]
   );
 
   const openBoardroomSocket = useCallback(
-    async (mode: 'create' | 'join') => {
+    async (mode: 'create' | 'join', overrideOrigin?: string) => {
       setErrorBanner(null);
       setNoticeBanner(null);
+      const cleanedJoinCode = extractBoardroomCode(joinRoomCode);
+      if (mode === 'join' && !cleanedJoinCode) {
+        setErrorBanner('請先輸入或貼上會議室代碼（例：EXEC-8A3F2B）或完整邀請連結。');
+        return;
+      }
+      if (mode === 'join' && cleanedJoinCode !== joinRoomCode) {
+        setJoinRoomCode(cleanedJoinCode);
+      }
       setConnecting(true);
       await cleanupMeetingResources();
       const stream = await acquireLocalMedia();
 
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws/boardroom`);
+      const rawOrigin = overrideOrigin || effectiveSocketOrigin;
+      const targetOrigin =
+        rawOrigin && normalizeBoardroomOrigin(rawOrigin)
+          ? normalizeBoardroomOrigin(rawOrigin)!
+          : window.location.origin;
+      const parsedTarget = new URL(targetOrigin);
+      const protocol = parsedTarget.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${protocol}//${parsedTarget.host}/ws/boardroom`);
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -743,11 +1508,14 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
               type: 'boardroom:create',
               companyKey,
               companyName,
+              meetingTitle: meetingTitle.trim() || '企業高管策略例會',
               title: meetingTitle.trim() || '企業高管策略例會',
               agenda: agendaList,
               hostName: hostName.trim() || '會議主席',
               hostTitle: hostTitle.trim() || '執行長',
               hostDepartment: hostDept.trim() || '總經理室',
+              agendaTopic: hostAgendaTopic.trim(),
+              sfuEngine: sfuPref,
               sfuEnginePreference: sfuPref,
               watermarkEnabled: optWatermark,
               waitingRoomEnabled: optWaitingRoom,
@@ -758,10 +1526,11 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
           ws.send(
             JSON.stringify({
               type: 'boardroom:join',
-              roomId: joinRoomCode.trim().toUpperCase(),
+              roomId: cleanedJoinCode,
               displayName: joinName.trim() || '與會主管',
               title: joinTitle.trim() || '部門主管',
               department: joinDept.trim() || '營運部',
+              agendaTopic: joinAgendaTopic.trim(),
             })
           );
         }
@@ -785,6 +1554,7 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
         if (type === 'boardroom:waiting') {
           setConnecting(false);
           setMyPeerId(msg.peerId);
+          setActiveRoomOrigin(targetOrigin);
           setWaitingState({
             roomId: msg.roomId,
             title: msg.title,
@@ -804,6 +1574,7 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
         if (type === 'boardroom:created' || type === 'boardroom:joined' || type === 'boardroom:admitted') {
           setConnecting(false);
           setWaitingState(null);
+          setActiveRoomOrigin(targetOrigin);
           const nextRoom = msg.room as BoardroomState;
           const pid = String(msg.peerId || myPeerIdRef.current || '');
           setMyPeerId(pid);
@@ -812,7 +1583,7 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
           if (msg.policyNotice) {
             setNoticeBanner(msg.policyNotice);
           }
-          await attachMediaTransport(nextRoom, pid, stream);
+          await attachMediaTransport(nextRoom, pid, stream, targetOrigin);
           return;
         }
 
@@ -837,7 +1608,27 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
           return;
         }
 
-        if (type === 'transcript:added' && msg.entry) {
+        if (type === 'peer:left' && msg.peerId) {
+          const leftId = String(msg.peerId);
+          const pc = peerConnectionsRef.current.get(leftId);
+          if (pc) {
+            try {
+              pc.close();
+            } catch {
+              // ignore
+            }
+            peerConnectionsRef.current.delete(leftId);
+          }
+          setRemoteStreams((prev) => {
+            if (!(leftId in prev)) return prev;
+            const next = { ...prev };
+            delete next[leftId];
+            return next;
+          });
+          return;
+        }
+
+        if ((type === 'transcript:added' || type === 'transcript:entry') && msg.entry) {
           setRoom((prev) => {
             if (!prev) return prev;
             if (prev.transcript.some((t) => t.id === msg.entry.id)) return prev;
@@ -854,7 +1645,11 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
             });
           }
           setMicMuted(true);
-          setNoticeBanner(`主席「${msg.by || '主持人'}」已執行全體靜音`);
+          setNoticeBanner(
+            msg.single
+              ? `主席「${msg.by || '主持人'}」已將您的麥克風單獨靜音`
+              : `主席「${msg.by || '主持人'}」已執行全體靜音`
+          );
           return;
         }
 
@@ -903,7 +1698,12 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
 
       ws.onerror = () => {
         setConnecting(false);
-        setErrorBanner('會議室即時連線中斷，請重新連線。');
+        const isRemote = targetOrigin !== window.location.origin;
+        setErrorBanner(
+          isRemote
+            ? `無法跨網域連線至公開主機 (${targetOrigin})：請點選上方「直接開啟公開站（不 403）」於公開站開啟會議室，即可讓手機／電腦同步入座！`
+            : '會議室即時連線中斷，請重新連線。'
+        );
       };
     },
     [
@@ -913,10 +1713,13 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
       cleanupMeetingResources,
       companyKey,
       companyName,
+      effectiveSocketOrigin,
       ensurePeerConnection,
+      hostAgendaTopic,
       hostDept,
       hostName,
       hostTitle,
+      joinAgendaTopic,
       joinDept,
       joinName,
       joinRoomCode,
@@ -934,6 +1737,9 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
   // Media controls
   const toggleMic = () => {
     const nextMuted = !micMuted;
+    if (voiceDspRef.current) {
+      voiceDspRef.current.setEnabled(!nextMuted);
+    }
     localStreamRef.current?.getAudioTracks().forEach((t) => {
       t.enabled = !nextMuted;
     });
@@ -950,31 +1756,328 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
     sendWs({ type: 'media:state', camOff: nextOff });
   };
 
-  const replaceOutboundVideoTrack = useCallback(async (newTrack: MediaStreamTrack) => {
-    // Update local stream preview
-    const curStream = localStreamRef.current;
-    if (curStream) {
-      curStream.getVideoTracks().forEach((old) => curStream.removeTrack(old));
-      curStream.addTrack(newTrack);
-      setLocalStream(new MediaStream(curStream.getTracks()));
-    } else {
-      const next = new MediaStream([newTrack]);
-      localStreamRef.current = next;
-      setLocalStream(next);
-    }
-
-    // Push into SFU or P2P connections
+  const applyActiveQualityToTransport = useCallback(async (profile: SfuVideoEncodingProfile) => {
+    const jobs: Promise<void>[] = [];
+    peerConnectionsRef.current.forEach((pc) => {
+      jobs.push(applyP2pVideoSenderQuality(pc, profile));
+    });
     if (sfuRef.current) {
-      await sfuRef.current.replaceVideoTrack(newTrack).catch(() => {});
-    } else {
-      for (const pc of peerConnectionsRef.current.values()) {
-        const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
-        if (sender) {
-          await sender.replaceTrack(newTrack).catch(() => {});
+      jobs.push(sfuRef.current.applyVideoEncodingProfile(profile).catch(() => {}));
+    }
+    await Promise.all(jobs);
+  }, []);
+
+  const handleChangeQuality = async (nextId: BoardroomQualityId) => {
+    setVideoQuality(nextId);
+    videoQualityRef.current = nextId;
+    const cfg = BOARDROOM_QUALITY_PRESETS[nextId];
+    if (!room) return;
+
+    setSwitchingQuality(true);
+    try {
+      const activeTrack = screenSharing
+        ? screenTrackRef.current
+        : cameraTrackRef.current || localStreamRef.current?.getVideoTracks()[0];
+      if (activeTrack) {
+        try {
+          if ('contentHint' in activeTrack) {
+            (activeTrack as MediaStreamTrack & { contentHint: string }).contentHint =
+              screenSharing ? 'detail' : cfg.contentHint;
+          }
+        } catch {
+          // ignore
+        }
+        if (!screenSharing && typeof activeTrack.applyConstraints === 'function') {
+          try {
+            await activeTrack.applyConstraints({
+              width: { ideal: cfg.width },
+              height: { ideal: cfg.height },
+              frameRate: { ideal: cfg.frameRate, max: cfg.frameRate },
+            });
+          } catch {
+            // Camera may keep closest supported resolution; still boost bitrate & lock resolution
+          }
+        }
+      }
+      await applyActiveQualityToTransport(cfg);
+      setNoticeBanner(`已即時調整視訊畫質為「${cfg.label}」（${cfg.specLabel} · 不斷線）`);
+    } finally {
+      setSwitchingQuality(false);
+    }
+  };
+
+  const handleApplyBoardroomVideoTuning = async (
+    next: VideoTunerState,
+    notice?: string
+  ) => {
+    setVideoTunerState(next);
+    if (!room) return;
+
+    const activeTrack = screenSharing
+      ? screenTrackRef.current
+      : cameraTrackRef.current || localStreamRef.current?.getVideoTracks()[0];
+    if (activeTrack) {
+      try {
+        if ('contentHint' in activeTrack) {
+          (activeTrack as MediaStreamTrack & { contentHint: string }).contentHint =
+            screenSharing ? 'detail' : next.contentHint;
+        }
+      } catch {
+        // ignore
+      }
+      if (!screenSharing && typeof activeTrack.applyConstraints === 'function') {
+        try {
+          await activeTrack.applyConstraints({
+            width: { ideal: next.width },
+            height: { ideal: next.height },
+            frameRate: { ideal: next.frameRate, max: next.frameRate },
+          });
+        } catch {
+          // camera keeps closest supported mode
         }
       }
     }
-  }, []);
+
+    await applyActiveQualityToTransport({
+      maxBitrate: next.maxBitrate,
+      maxFramerate: next.frameRate,
+      degradationPreference: next.degradationPreference,
+      contentHint: screenSharing ? 'detail' : next.contentHint,
+    });
+
+    peerConnectionsRef.current.forEach((pc) => {
+      pc.getReceivers().forEach((receiver) => {
+        const r = receiver as RTCRtpReceiver & {
+          playoutDelayHint?: number;
+          jitterBufferTarget?: number;
+        };
+        try {
+          if ('playoutDelayHint' in r) r.playoutDelayHint = next.playoutDelaySec;
+          if ('jitterBufferTarget' in r) r.jitterBufferTarget = next.jitterBufferMs;
+        } catch {
+          // ignore
+        }
+      });
+    });
+
+    if (notice) setNoticeBanner(notice);
+  };
+
+  const switchBoardroomCameraWithConstraints = async (
+    videoConstraints: MediaTrackConstraints,
+    state: VideoTunerState,
+    notice: string
+  ) => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return;
+    try {
+      const nextStream = await navigator.mediaDevices.getUserMedia({
+        video: videoConstraints,
+        audio: false,
+      });
+      const newTrack = nextStream.getVideoTracks()[0];
+      if (!newTrack) return;
+      newTrack.enabled = !camOff;
+      const oldCamTrack = cameraTrackRef.current;
+      cameraTrackRef.current = newTrack;
+      if (!screenSharing) {
+        await replaceOutboundVideoTrack(newTrack, {
+          maxBitrate: state.maxBitrate,
+          maxFramerate: state.frameRate,
+          degradationPreference: state.degradationPreference,
+          contentHint: state.contentHint,
+        });
+      }
+      if (oldCamTrack && oldCamTrack !== newTrack) {
+        oldCamTrack.stop();
+      }
+      await handleApplyBoardroomVideoTuning(state, notice);
+    } catch {
+      setNoticeBanner('無法切換攝影機，請確認鏡頭未被其他程式佔用');
+    }
+  };
+
+  const handleSwitchBoardroomCameraDevice = async (
+    deviceId: string,
+    state: VideoTunerState
+  ) => {
+    await switchBoardroomCameraWithConstraints(
+      {
+        deviceId: { exact: deviceId },
+        width: { ideal: state.width },
+        height: { ideal: state.height },
+        frameRate: { ideal: state.frameRate, max: state.frameRate },
+      },
+      state,
+      '已無縫切換攝影機鏡頭（不斷線）'
+    );
+  };
+
+  const handleResetBoardroomCameraStream = async (state: VideoTunerState) => {
+    const activeCam = cameraTrackRef.current || localStreamRef.current?.getVideoTracks()?.[0];
+    const currentDeviceId =
+      activeCam && typeof activeCam.getSettings === 'function'
+        ? activeCam.getSettings().deviceId
+        : undefined;
+    await switchBoardroomCameraWithConstraints(
+      {
+        ...(currentDeviceId ? { deviceId: { ideal: currentDeviceId } } : {}),
+        width: { ideal: state.width },
+        height: { ideal: state.height },
+        frameRate: { ideal: state.frameRate, max: state.frameRate },
+      },
+      state,
+      '已重新對焦並重整攝影機影像流'
+    );
+  };
+
+  const handleToggleBoardroomCinemaStage = async (enable: boolean) => {
+    setCinemaStageMode(enable);
+    setCinemaShowRail(false);
+    if (enable) {
+      setCompactSixInchMode(false);
+      setStageViewMode('stage');
+      await handleApplyBoardroomVideoTuning(
+        { ...CINEMA_MASTER_PRESET_STATE },
+        '已開啟「電影大銀幕」：2K/4K 電影高碼率＋GPU 光學銳化已生效'
+      );
+    } else {
+      await handleApplyBoardroomVideoTuning(
+        { ...DEFAULT_VIDEO_TUNER_STATE },
+        '已返回標準高管會議視圖'
+      );
+    }
+  };
+
+  const handleToggleBoardroomCompactSixInch = async (enable: boolean) => {
+    setCompactSixInchMode(enable);
+    if (enable) {
+      setCinemaStageMode(false);
+      setStageViewMode('stage');
+      setStageTextExpanded(false);
+      setStageSideRailOpen(false);
+      await handleApplyBoardroomVideoTuning(
+        {
+          ...videoTunerState,
+          gpuSharpen: Math.max(1, videoTunerState.gpuSharpen) as 1 | 2,
+        },
+        '已開啟「6 吋手機清晰大舞台」：畫面如手機大小高密清晰，文字與側欄已收合，點按鈕可隨時展開！'
+      );
+    } else {
+      setNoticeBanner('已還原全寬大舞台尺寸');
+    }
+  };
+
+  const handleUpdateBoardroomVoiceDsp = async (next: VoiceDspConfig, notice?: string) => {
+    voiceDspConfigRef.current = next;
+    setVoiceDspConfig(next);
+    if (voiceDspRef.current) {
+      voiceDspRef.current.updateConfig(next);
+    }
+    if (notice) setNoticeBanner(notice);
+  };
+
+  const handleSwitchBoardroomMicrophone = async (deviceId: string, label: string) => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return;
+    try {
+      const nextCfg: VoiceDspConfig = { ...voiceDspConfigRef.current, deviceId };
+      const micStream = await navigator.mediaDevices.getUserMedia({
+        audio: buildCleanAudioConstraints(nextCfg.mode, deviceId),
+        video: false,
+      });
+      const rawTrack = micStream.getAudioTracks()[0];
+      if (!rawTrack) return;
+      rawTrack.enabled = !micMuted;
+
+      if (voiceDspRef.current) {
+        voiceDspRef.current.dispose(true);
+      }
+      const nextDsp = new VoiceCleanDspSession(rawTrack, nextCfg);
+      nextDsp.setEnabled(!micMuted);
+      voiceDspRef.current = nextDsp;
+      voiceDspConfigRef.current = nextCfg;
+      setVoiceDspConfig(nextCfg);
+
+      const newOutTrack = nextDsp.outputTrack;
+      const existingVideos = localStreamRef.current ? localStreamRef.current.getVideoTracks() : [];
+      const combined = new MediaStream([...existingVideos, newOutTrack]);
+      localStreamRef.current = combined;
+      setLocalStream(combined);
+
+      const jobs: Promise<void>[] = [];
+      peerConnectionsRef.current.forEach((pc) => {
+        const audioSender = pc.getSenders().find((s) => s.track && s.track.kind === 'audio');
+        if (audioSender) {
+          jobs.push(audioSender.replaceTrack(newOutTrack).catch(() => {}));
+        }
+      });
+      if (sfuRef.current?.replaceAudioTrack) {
+        jobs.push(sfuRef.current.replaceAudioTrack(newOutTrack).catch(() => {}));
+      }
+      await Promise.all(jobs);
+      setNoticeBanner(`已切換收音麥克風：${label}（不斷線）`);
+    } catch {
+      setNoticeBanner('無法開啟指定麥克風，請確認裝置權限');
+    }
+  };
+
+  const handleQuickBoardroomCinemaGrade = async (grade: CinemaGradeMode) => {
+    const labelMap: Record<CinemaGradeMode, string> = {
+      off: '劇院原色',
+      master_4k: '4K 銳利母帶',
+      hollywood_film: '好萊塢膠片',
+      imax_scope: '2.39:1 寬銀幕',
+    };
+    await handleApplyBoardroomVideoTuning(
+      {
+        ...videoTunerState,
+        cinemaGrade: grade,
+        gpuSharpen: grade === 'off' ? 1 : 2,
+      },
+      `電影大銀幕風格：${labelMap[grade]}`
+    );
+  };
+
+  const replaceOutboundVideoTrack = useCallback(
+    async (newTrack: MediaStreamTrack, overrideProfile?: SfuVideoEncodingProfile) => {
+      const profile = overrideProfile || BOARDROOM_QUALITY_PRESETS[videoQualityRef.current];
+      try {
+        if ('contentHint' in newTrack) {
+          (newTrack as MediaStreamTrack & { contentHint: string }).contentHint = profile.contentHint;
+        }
+      } catch {
+        // ignore
+      }
+
+      // Update local stream preview
+      const curStream = localStreamRef.current;
+      if (curStream) {
+        curStream.getVideoTracks().forEach((old) => curStream.removeTrack(old));
+        curStream.addTrack(newTrack);
+        const refreshed = new MediaStream(curStream.getTracks());
+        localStreamRef.current = refreshed;
+        setLocalStream(refreshed);
+      } else {
+        const next = new MediaStream([newTrack]);
+        localStreamRef.current = next;
+        setLocalStream(next);
+      }
+
+      // Push into SFU or P2P connections with sharp encoding parameters
+      if (sfuRef.current) {
+        await sfuRef.current.replaceVideoTrack(newTrack).catch(() => {});
+        await sfuRef.current.applyVideoEncodingProfile(profile).catch(() => {});
+      } else {
+        for (const pc of peerConnectionsRef.current.values()) {
+          const sender = pc.getSenders().find((s) => s.track?.kind === 'video');
+          if (sender) {
+            await sender.replaceTrack(newTrack).catch(() => {});
+          }
+          await applyP2pVideoSenderQuality(pc, profile);
+        }
+      }
+    },
+    []
+  );
 
   const stopScreenShare = useCallback(async () => {
     if (screenTrackRef.current) {
@@ -983,7 +2086,10 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
       screenTrackRef.current = null;
     }
     if (cameraTrackRef.current && cameraTrackRef.current.readyState === 'live') {
-      await replaceOutboundVideoTrack(cameraTrackRef.current);
+      await replaceOutboundVideoTrack(
+        cameraTrackRef.current,
+        BOARDROOM_QUALITY_PRESETS[videoQualityRef.current]
+      );
     }
     setScreenSharing(false);
     sendWs({ type: 'media:state', screenSharing: false });
@@ -996,7 +2102,11 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
     }
     try {
       const displayStream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { ideal: 15 } },
+        video: {
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+          frameRate: { ideal: 24, max: 30 },
+        },
         audio: false,
       });
       const screenTrack = displayStream.getVideoTracks()[0];
@@ -1005,7 +2115,13 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
       screenTrack.onended = () => {
         void stopScreenShare();
       };
-      await replaceOutboundVideoTrack(screenTrack);
+      // Automatically boost screen-share encoding to crisp 1080p detail mode so slide/Excel text never blurs
+      await replaceOutboundVideoTrack(screenTrack, {
+        maxBitrate: Math.max(5_500_000, BOARDROOM_QUALITY_PRESETS[videoQualityRef.current].maxBitrate),
+        maxFramerate: 24,
+        degradationPreference: 'maintain-resolution',
+        contentHint: 'detail',
+      });
       setScreenSharing(true);
       sendWs({ type: 'media:state', screenSharing: true });
     } catch {
@@ -1195,12 +2311,174 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
   };
 
   const copyShareInvite = () => {
-    if (!room) return;
-    const shareUrl = `${window.location.origin}/?portal=boardroom&room=${room.roomId}`;
-    navigator.clipboard?.writeText(shareUrl).catch(() => {});
+    navigator.clipboard?.writeText(mobileShareUrl).catch(() => {});
     setCopiedCode(true);
+    setQrInviteOpen(true);
     window.setTimeout(() => setCopiedCode(false), 2000);
   };
+
+  const copyRoomCodeOnly = () => {
+    const code = room?.roomId || extractBoardroomCode(joinRoomCode);
+    if (!code) return;
+    navigator.clipboard?.writeText(code).catch(() => {});
+    setCopiedRoomIdOnly(true);
+    window.setTimeout(() => setCopiedRoomIdOnly(false), 2000);
+  };
+
+  const copyFullLineInvite = () => {
+    const code = room?.roomId || extractBoardroomCode(joinRoomCode);
+    const titleLine = room?.title || meetingTitle.trim() || '企業高管 AI 會議室';
+    const hostLine = room?.hostName || hostName.trim() || '會議主席';
+    const text = [
+      `【企業高管 AI 會議室邀請】`,
+      `會議主題：${titleLine}`,
+      `會議主席：${hostLine}`,
+      code ? `會議代碼：${code}` : '',
+      `一鍵入座連結：${mobileShareUrl}`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+    navigator.clipboard?.writeText(text).catch(() => {});
+    setCopiedFullInvite(true);
+    window.setTimeout(() => setCopiedFullInvite(false), 2000);
+  };
+
+  const handleDecideWaitingPeer = useCallback(
+    (targetPeerId: string, approve: boolean) => {
+      sendWs({ type: 'waiting:decide', targetPeerId, approve, allow: approve });
+    },
+    [sendWs]
+  );
+
+  const handleAdmitAllWaiting = useCallback(() => {
+    if (!room) return;
+    room.waitingList.forEach((w) => {
+      sendWs({ type: 'waiting:decide', targetPeerId: w.peerId, approve: true, allow: true });
+    });
+  }, [room, sendWs]);
+
+  const handlePinToStage = useCallback((peerId: string | null, switchToStage = false) => {
+    setPinnedPeerId(peerId);
+    if (switchToStage && peerId) {
+      setStageViewMode('stage');
+      setCinemaStageMode(false);
+      setCompactSixInchMode(true);
+      setStageTextExpanded(false);
+      setStageSideRailOpen(false);
+    }
+  }, []);
+
+  const handleSpotlightPeer = useCallback(
+    (peerId: string | null) => {
+      sendWs({ type: 'room:spotlight', targetPeerId: peerId });
+    },
+    [sendWs]
+  );
+
+  const handleUpdateExecutiveTopic = useCallback(
+    (targetPeerId: string, agendaTopic: string) => {
+      sendWs({ type: 'participant:topic', targetPeerId, agendaTopic });
+    },
+    [sendWs]
+  );
+
+  const handleMuteSinglePeer = useCallback(
+    (targetPeerId: string) => {
+      sendWs({ type: 'media:mute_peer', targetPeerId });
+    },
+    [sendWs]
+  );
+
+  const handleLowerSingleHand = useCallback(
+    (targetPeerId: string) => {
+      sendWs({ type: 'hand:lower_peer', targetPeerId });
+    },
+    [sendWs]
+  );
+
+  const handleAssignBreakoutPeer = useCallback(
+    (targetPeerId: string, breakoutRoomId: string | null) => {
+      sendWs({ type: 'breakout:assign', targetPeerId, breakoutRoomId });
+    },
+    [sendWs]
+  );
+
+  const handleDirectDispatchTodo = useCallback(
+    async (
+      participant: CatalogExecutiveParticipant,
+      payload: DirectTaskPayload
+    ): Promise<DirectDispatchResult> => {
+      if (!room) {
+        return { ok: false, syncedToErp: false, message: '目前尚未連線至高管會議室' };
+      }
+
+      const taskId = `dir-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      let syncedToErp = false;
+      let message = `已將交辦事項紀錄至本次會議決議，並指派給 ${participant.displayName}。`;
+
+      if (canDispatchErpTodo) {
+        try {
+          const resp = await fetch('/api/boardroom/dispatch-todos', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({
+              meetingTitle: room.title,
+              targetMid: erpTargetMid || undefined,
+              items: [
+                {
+                  id: taskId,
+                  title: payload.title,
+                  ownerName: participant.displayName,
+                  department: participant.department,
+                  priority: payload.priority,
+                  dueDate: payload.dueDate,
+                  detail: payload.detail,
+                },
+              ],
+            }),
+          });
+          const data = await resp.json();
+          if (resp.ok && data.ok) {
+            syncedToErp = true;
+            message = `已直接寫入 ERP 代辦系統（TODO_T / ${data.targetMid}）給 ${participant.displayName}${
+              data.gasSyncedCount > 0 ? '，並已同步 Google 試算表' : ''
+            }。`;
+          } else {
+            message = `已紀錄至本次會議決議（ERP 寫入提示：${data.error || '請確認登入狀態'}）。`;
+          }
+        } catch {
+          message = '已紀錄至本次會議決議（ERP 連線異常，可於會後 AI 紀要再次補派）。';
+        }
+      }
+
+      // Broadcast task count increment & decision record to the live room
+      sendWs({ type: 'participant:task_logged', targetPeerId: participant.peerId });
+      sendWs({
+        type: 'transcript:append',
+        id: `task-${taskId}`,
+        text: `【決議交辦 → ${participant.displayName}（${participant.department}）】${payload.title}｜優先：${payload.priority}｜截止：${payload.dueDate}${
+          payload.detail ? `｜說明：${payload.detail}` : ''
+        }`,
+      });
+
+      const receipt: DirectTaskReceipt = {
+        id: taskId,
+        targetPeerId: participant.peerId,
+        ownerName: participant.displayName,
+        department: participant.department,
+        title: payload.title,
+        priority: payload.priority,
+        dueDate: payload.dueDate,
+        syncedToErp,
+        createdAt: new Date().toISOString(),
+      };
+      setDirectTaskReceipts((prev) => [receipt, ...prev].slice(0, 60));
+
+      return { ok: true, syncedToErp, message, receipt };
+    },
+    [room, canDispatchErpTodo, erpTargetMid, sendWs]
+  );
 
   // Derived active room state
   const me = useMemo(
@@ -1220,6 +2498,19 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
     () => visibleParticipants.find((p) => p.screenSharing) || null,
     [visibleParticipants]
   );
+
+  const stageFeaturedPeer = useMemo(() => {
+    if (activePresenter) return activePresenter;
+    if (pinnedPeerId) {
+      const pinned = visibleParticipants.find((p) => p.peerId === pinnedPeerId);
+      if (pinned) return pinned;
+    }
+    if (room?.spotlightPeerId) {
+      const spotlight = visibleParticipants.find((p) => p.peerId === room.spotlightPeerId);
+      if (spotlight) return spotlight;
+    }
+    return null;
+  }, [activePresenter, pinnedPeerId, room?.spotlightPeerId, visibleParticipants]);
 
   const currentRoomLabel = useMemo(() => {
     if (!room || !myBreakoutId) return '主會議室';
@@ -1301,26 +2592,44 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
 
         {/* Right: Primary Action */}
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setTutorialOpen(true)}
+            className="h-9 px-3 rounded-lg border border-slate-700 bg-slate-900 hover:border-amber-400/60 text-amber-200 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-amber-400" />
+            <span>教學影片</span>
+          </button>
           {room ? (
             <button
               type="button"
               onClick={copyShareInvite}
-              className="h-9 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+              className="h-9 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
-              {copiedCode ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedCode ? '已複製邀請連結' : '邀請高管入座'}</span>
+              {copiedCode ? <Check className="w-3.5 h-3.5" /> : <QrCode className="w-3.5 h-3.5" />}
+              <span>{copiedCode ? '已複製防 403 連結' : '邀請高管 / QR'}</span>
             </button>
           ) : (
-            onOpenBreakfastSystem && (
+            <>
               <button
                 type="button"
-                onClick={onOpenBreakfastSystem}
-                className="h-9 px-3 rounded-lg border border-amber-500/40 bg-amber-950/30 hover:bg-amber-900/40 text-amber-200 text-xs font-medium hidden sm:flex items-center gap-1.5 cursor-pointer"
+                onClick={() => setQrInviteOpen(true)}
+                className="h-9 px-3 rounded-lg border border-emerald-500/45 bg-emerald-950/35 hover:bg-emerald-900/40 text-emerald-200 text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
-                <UtensilsCrossed className="w-3.5 h-3.5 text-amber-400" />
-                <span>切換早餐店 POS 專業版</span>
+                <QrCode className="w-3.5 h-3.5 text-emerald-400" />
+                <span>手機掃碼（防 403）</span>
               </button>
-            )
+              {onOpenBreakfastSystem && (
+                <button
+                  type="button"
+                  onClick={onOpenBreakfastSystem}
+                  className="h-9 px-3 rounded-lg border border-amber-500/40 bg-amber-950/30 hover:bg-amber-900/40 text-amber-200 text-xs font-medium hidden sm:flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <UtensilsCrossed className="w-3.5 h-3.5 text-amber-400" />
+                  <span>切換早餐店 POS 專業版</span>
+                </button>
+              )}
+            </>
           )}
         </div>
       </header>
@@ -1386,7 +2695,13 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
       {room && me && (
         <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-[calc(100vh-3.5rem)]">
           {/* Left Stage: Video + Presentation + Bottom Controls */}
-          <div className="lg:col-span-8 xl:col-span-9 flex flex-col justify-between p-4 gap-3 relative overflow-hidden">
+          <div
+            className={`${
+              mobileEdgeRight || stageSideRailOpen
+                ? 'lg:col-span-8 xl:col-span-9'
+                : 'lg:col-span-12'
+            } flex flex-col justify-between p-4 gap-3 relative overflow-hidden`}
+          >
             {/* Dynamic Anti-Leak Watermark Overlay */}
             {room.watermarkEnabled && (
               <div
@@ -1401,15 +2716,195 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
               </div>
             )}
 
-            {/* Room Info + Breakout Banner */}
-            <div className="relative z-20 flex flex-wrap items-center justify-between gap-2 text-xs">
+            {/* Desktop & Mobile 4-Edge Three-Line (☰) Toggle Buttons for Clean Unobstructed Stage */}
+            <button
+              type="button"
+              onClick={() => setMobileEdgeTop((v) => !v)}
+              aria-label={mobileEdgeTop ? '收合上方選單' : '展開上方選單'}
+              title={mobileEdgeTop ? '收合上方選單' : '展開上方選單'}
+              className={`absolute top-2 left-1/2 -translate-x-1/2 z-40 h-8 px-3.5 rounded-full backdrop-blur-md border inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-lg active:scale-95 transition-all ${
+                mobileEdgeTop
+                  ? 'bg-emerald-500 border-emerald-400 text-slate-950'
+                  : 'bg-slate-950/75 border-slate-600/70 text-white hover:border-emerald-400/80'
+              }`}
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMobileEdgeLeft((v) => {
+                  const next = !v;
+                  setStageTextExpanded(next);
+                  return next;
+                });
+              }}
+              aria-label={mobileEdgeLeft || stageTextExpanded ? '收合左側文字資訊' : '展開左側文字資訊'}
+              title={mobileEdgeLeft || stageTextExpanded ? '收合左側文字資訊' : '展開左側文字資訊'}
+              className={`absolute left-2 top-1/2 -translate-y-1/2 z-40 w-9 h-10 rounded-full backdrop-blur-md border flex items-center justify-center cursor-pointer shadow-lg active:scale-95 transition-all ${
+                mobileEdgeLeft || stageTextExpanded
+                  ? 'bg-indigo-500 border-indigo-400 text-white'
+                  : 'bg-slate-950/75 border-slate-600/70 text-white hover:border-indigo-400/80'
+              }`}
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+
+            {(mobileEdgeLeft || stageTextExpanded) && (
+              <div className="absolute left-13 top-1/2 -translate-y-1/2 z-30 w-56 rounded-2xl bg-slate-950/90 backdrop-blur-md border border-slate-700/80 p-3 shadow-2xl space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-white truncate">{currentRoomLabel}</span>
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-mono shrink-0">
+                    {visibleParticipants.length} 人
+                  </span>
+                </div>
+                <div className="text-[11px] text-slate-300 space-y-0.5">
+                  <div>房號：{room.roomId}</div>
+                  <div>引擎：{SFU_LABELS[room.sfuEngine]}</div>
+                  {liveResolutionLabel && <div className="text-emerald-300">畫質：{liveResolutionLabel}</div>}
+                </div>
+                <div className="flex flex-wrap gap-1 pt-1 border-t border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleToggleBoardroomCompactSixInch(true);
+                      setCompactOrientation('portrait');
+                    }}
+                    className={`h-6 px-2 rounded text-[10px] font-bold cursor-pointer ${
+                      compactSixInchMode && compactOrientation === 'portrait'
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'bg-slate-800 text-slate-200 hover:text-white'
+                    }`}
+                  >
+                    直式 6 吋
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleToggleBoardroomCompactSixInch(true);
+                      setCompactOrientation('landscape');
+                    }}
+                    className={`h-6 px-2 rounded text-[10px] font-bold cursor-pointer ${
+                      compactSixInchMode && compactOrientation === 'landscape'
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'bg-slate-800 text-slate-200 hover:text-white'
+                    }`}
+                  >
+                    橫式 6 吋
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleBoardroomCompactSixInch(false)}
+                    className={`h-6 px-2 rounded text-[10px] font-bold cursor-pointer ${
+                      !compactSixInchMode
+                        ? 'bg-indigo-500 text-white'
+                        : 'bg-slate-800 text-slate-200 hover:text-white'
+                    }`}
+                  >
+                    全寬
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setStageViewMode((m) => (m === 'catalog' ? 'stage' : 'catalog'))
+                    }
+                    className="h-6 px-2 rounded text-[10px] font-bold cursor-pointer bg-slate-800 text-emerald-300 border border-emerald-500/45 hover:bg-emerald-500 hover:text-slate-950"
+                  >
+                    {stageViewMode === 'catalog' ? '回 6 吋舞台' : '卡片目錄'}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                const next = !(mobileEdgeRight || stageSideRailOpen);
+                setMobileEdgeRight(next);
+                setStageSideRailOpen(next);
+                setCinemaShowRail(next);
+              }}
+              aria-label={mobileEdgeRight || stageSideRailOpen ? '收合右側 AI 文字欄' : '展開右側 AI 文字欄'}
+              title={mobileEdgeRight || stageSideRailOpen ? '收合右側 AI 文字欄' : '展開右側 AI 文字欄'}
+              className={`absolute right-2 top-1/2 -translate-y-1/2 z-40 w-9 h-10 rounded-full backdrop-blur-md border flex items-center justify-center cursor-pointer shadow-lg active:scale-95 transition-all ${
+                mobileEdgeRight || stageSideRailOpen
+                  ? 'bg-emerald-500 border-emerald-400 text-slate-950'
+                  : 'bg-slate-950/75 border-slate-600/70 text-white hover:border-emerald-400/80'
+              }`}
+            >
+              <Menu className="w-4 h-4" />
+              {!(mobileEdgeRight || stageSideRailOpen) &&
+                ((room.waitingList.length > 0 && isHost) || room.transcript.length > 0) && (
+                <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-amber-400 border border-slate-950 animate-pulse" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setMobileEdgeBottom((v) => !v)}
+              aria-label={mobileEdgeBottom ? '收合下方工具列' : '展開下方工具列'}
+              title={mobileEdgeBottom ? '收合下方工具列' : '展開下方工具列'}
+              className={`absolute bottom-2.5 left-1/2 -translate-x-1/2 z-40 h-9 px-4 rounded-full backdrop-blur-md border inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-lg active:scale-95 transition-all ${
+                mobileEdgeBottom
+                  ? 'bg-emerald-500 border-emerald-400 text-slate-950'
+                  : 'bg-slate-950/75 border-slate-600/70 text-white hover:border-emerald-400/80'
+              }`}
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+
+            {/* Room Info + View Switcher + Collapsible Text/Rail Controls (toggled by Top ☰ on both desktop & mobile) */}
+            <div
+              className={`relative z-20 ${
+                mobileEdgeTop ? 'flex' : 'hidden'
+              } flex-wrap items-center justify-between gap-2 text-xs pt-10`}
+            >
               <div className="flex flex-wrap items-center gap-2">
-                <span className="px-2.5 py-1 rounded-md bg-slate-900 border border-slate-800 text-slate-200 font-medium">
-                  {currentRoomLabel}（{visibleParticipants.length} 人在席）
-                </span>
-                <span className="px-2.5 py-1 rounded-md bg-slate-900 border border-slate-800 text-slate-400">
-                  傳輸引擎：{SFU_LABELS[room.sfuEngine]}
-                </span>
+                {/* 1-Click Executive Catalog Grid vs Phone-Crisp Stage Switcher */}
+                <div className="inline-flex items-center rounded-lg border border-slate-800 bg-slate-950 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setStageViewMode('catalog')}
+                    className={`h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                      stageViewMode === 'catalog'
+                        ? 'bg-indigo-600 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                    <span>高管卡片目錄</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setStageViewMode('stage')}
+                    className={`h-7 px-2.5 rounded-md text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                      stageViewMode === 'stage'
+                        ? 'bg-indigo-600 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Monitor className="w-3.5 h-3.5" />
+                    <span>聚焦大舞台</span>
+                  </button>
+                </div>
+
+                {/* In focused stage mode, status text chips are collapsible via button */}
+                {(stageViewMode !== 'stage' || stageTextExpanded) && (
+                  <>
+                    <span className="px-2.5 py-1 rounded-md bg-slate-900 border border-slate-800 text-slate-200 font-medium tabular-nums">
+                      {currentRoomLabel}（{visibleParticipants.length} 人在席）
+                    </span>
+                    <span className="px-2.5 py-1 rounded-md bg-slate-900 border border-slate-800 text-slate-400 hidden sm:inline">
+                      傳輸引擎：{SFU_LABELS[room.sfuEngine]}
+                    </span>
+                    <span className="px-2.5 py-1 rounded-md bg-slate-900 border border-slate-800 text-emerald-300 tabular-nums">
+                      {liveResolutionLabel
+                        ? `畫質：${liveResolutionLabel}`
+                        : `目標：${BOARDROOM_QUALITY_PRESETS[videoQuality].specLabel}`}
+                    </span>
+                  </>
+                )}
                 {room.roomLocked && (
                   <span className="px-2 py-1 rounded-md bg-amber-950/60 border border-amber-700/60 text-amber-300 flex items-center gap-1">
                     <Lock className="w-3 h-3" /> 已鎖門
@@ -1417,12 +2912,46 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
                 )}
               </div>
 
-              {room.breakoutActive && breakoutRemainSec !== null && (
-                <div className="px-3 py-1 rounded-md bg-indigo-950/70 border border-indigo-600/60 text-indigo-200 font-medium tabular-nums flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5 text-indigo-400" />
-                  <span>分組討論倒數：{formatClock(breakoutRemainSec)}</span>
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                {stageViewMode === 'stage' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setStageTextExpanded((v) => !v)}
+                      className={`h-7 px-2.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                        stageTextExpanded
+                          ? 'bg-indigo-600 border-indigo-500 text-white'
+                          : 'bg-slate-900 border-slate-700 text-slate-200 hover:border-indigo-400'
+                      }`}
+                    >
+                      {stageTextExpanded ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      <span>{stageTextExpanded ? '收合畫面文字' : '展開畫面文字'}</span>
+                      {stageTextExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                    </button>
+                    {!cinemaStageMode && (
+                      <button
+                        type="button"
+                        onClick={() => setStageSideRailOpen((v) => !v)}
+                        className={`h-7 px-2.5 rounded-md border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                          stageSideRailOpen
+                            ? 'bg-emerald-600 border-emerald-500 text-white'
+                            : 'bg-slate-900 border-slate-700 text-slate-200 hover:border-emerald-400'
+                        }`}
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        <span>{stageSideRailOpen ? '收合文字側欄' : '展開 AI 文字欄'}</span>
+                      </button>
+                    )}
+                  </>
+                )}
+
+                {room.breakoutActive && breakoutRemainSec !== null && (
+                  <div className="px-3 py-1 rounded-md bg-indigo-950/70 border border-indigo-600/60 text-indigo-200 font-medium tabular-nums flex items-center gap-1.5">
+                    <Clock className="w-3.5 h-3.5 text-indigo-400" />
+                    <span>分組討論倒數：{formatClock(breakoutRemainSec)}</span>
+                  </div>
+                )}
+              </div>
             </div>
 
             {room.lastBroadcastBanner && (
@@ -1435,39 +2964,286 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
               </div>
             )}
 
-            {/* Presentation Spotlight OR Multi-Speaker Gallery */}
-            <div className="relative z-20 flex-1 flex flex-col gap-3">
-              {activePresenter ? (
+            {/* High-visibility Host Waiting Room Admission Banner right above the stage */}
+            {isHost && room.waitingList.length > 0 && (
+              <div className="relative z-20 rounded-xl bg-amber-950/55 border border-amber-500/70 px-3.5 py-2.5 text-xs space-y-2 shadow-lg">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-semibold text-amber-200 flex items-center gap-2">
+                    <Bell className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span>
+                      等候室有 {room.waitingList.length} 位高管申請進入會議，請放行入座：
+                    </span>
+                  </div>
+                  {room.waitingList.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={handleAdmitAllWaiting}
+                      className="px-2.5 py-1 rounded-md bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer whitespace-nowrap"
+                    >
+                      全部放行（{room.waitingList.length}）
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {room.waitingList.map((w) => (
+                    <div
+                      key={w.peerId}
+                      className="flex items-center gap-2.5 rounded-lg bg-slate-950/85 border border-amber-500/35 px-2.5 py-1.5"
+                    >
+                      <div>
+                        <span className="font-semibold text-white">{w.displayName}</span>
+                        <span className="text-[11px] text-slate-400 ml-1.5">
+                          {w.title} · {w.department}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDecideWaitingPeer(w.peerId, true)}
+                        className="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-semibold cursor-pointer"
+                      >
+                        立即放行
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDecideWaitingPeer(w.peerId, false)}
+                        className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-rose-300 cursor-pointer"
+                      >
+                        婉拒
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Main Viewport: Executive Product-Card Catalog Grid OR Classic Stage Spotlight */}
+            <div className="relative z-20 flex-1 flex flex-col gap-3 min-h-0">
+              {stageViewMode === 'catalog' ? (
+                <ExecutiveCatalogGridView
+                  participants={visibleParticipants}
+                  allParticipants={room.participants}
+                  myPeerId={myPeerId || me.peerId}
+                  isHost={isHost}
+                  localStream={localStream}
+                  remoteStreams={remoteStreams}
+                  transcript={room.transcript}
+                  breakoutActive={room.breakoutActive}
+                  breakoutRooms={room.breakoutRooms}
+                  pinnedPeerId={pinnedPeerId}
+                  spotlightPeerId={room.spotlightPeerId || null}
+                  canDispatchErpTodo={canDispatchErpTodo}
+                  directTaskReceipts={directTaskReceipts}
+                  onPinToStage={handlePinToStage}
+                  onSpotlightPeer={handleSpotlightPeer}
+                  onUpdateTopic={handleUpdateExecutiveTopic}
+                  onMutePeer={handleMuteSinglePeer}
+                  onLowerHandPeer={handleLowerSingleHand}
+                  onAssignBreakout={handleAssignBreakoutPeer}
+                  onDirectDispatchTodo={handleDirectDispatchTodo}
+                />
+              ) : stageFeaturedPeer ? (
                 <>
-                  <div className="flex-1">
+                  {!stageFeaturedPeer.screenSharing && stageTextExpanded && (
+                    <div className="px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-slate-300">
+                        目前舞台焦點：
+                        <strong className="text-white ml-1">
+                          {stageFeaturedPeer.displayName}（{stageFeaturedPeer.title} · {stageFeaturedPeer.department}）
+                        </strong>
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {pinnedPeerId === stageFeaturedPeer.peerId && (
+                          <button
+                            type="button"
+                            onClick={() => setPinnedPeerId(null)}
+                            className="h-7 px-2.5 rounded-md bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <PinOff className="w-3 h-3" />
+                            <span>取消釘選</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setStageViewMode('catalog')}
+                          className="h-7 px-2.5 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <LayoutGrid className="w-3 h-3" />
+                          <span>返回高管卡片目錄</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {cinemaStageMode && (
+                    <div className="px-3 py-1.5 rounded-lg bg-slate-950/95 border border-amber-400/50 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-400 text-slate-950 text-[11px] font-extrabold">
+                          <Clapperboard className="w-3 h-3" />
+                          CINEMA 電影大銀幕
+                        </span>
+                        {stageTextExpanded && (
+                          <span className="text-[11px] text-slate-300 font-mono">
+                            GPU 光學銳化 · {liveResolutionLabel || '最高電影解析度'}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { id: 'master_4k', label: '4K 銳利母帶' },
+                            { id: 'hollywood_film', label: '好萊塢膠片' },
+                            { id: 'imax_scope', label: '2.39:1 寬銀幕' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => void handleQuickBoardroomCinemaGrade(opt.id)}
+                            className={`h-7 px-2.5 rounded-md text-[11px] font-bold cursor-pointer transition-colors ${
+                              videoTunerState.cinemaGrade === opt.id
+                                ? 'bg-amber-400 text-slate-950'
+                                : 'bg-slate-900 border border-slate-700 text-slate-200 hover:border-amber-400/60'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = !(mobileEdgeRight || stageSideRailOpen);
+                            setMobileEdgeRight(next);
+                            setStageSideRailOpen(next);
+                            setCinemaShowRail(next);
+                          }}
+                          className="h-7 px-2.5 rounded-md bg-slate-900 border border-slate-700 text-[11px] font-semibold text-slate-200 hover:text-white cursor-pointer"
+                        >
+                          {mobileEdgeRight || stageSideRailOpen ? '收合 AI 側欄' : '開啟 AI 側欄'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleBoardroomCinemaStage(false)}
+                          className="h-7 px-2.5 rounded-md bg-rose-600/80 hover:bg-rose-500 text-[11px] font-bold text-white cursor-pointer"
+                        >
+                          退出劇院
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {compactSixInchMode && !cinemaStageMode && (
+                    <div
+                      className={`px-3 py-1.5 rounded-lg bg-slate-950/95 border border-emerald-500/45 text-xs ${
+                        mobileEdgeTop ? 'flex' : 'hidden'
+                      } flex-wrap items-center justify-between gap-2`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500 text-slate-950 text-[11px] font-extrabold">
+                          <Smartphone className="w-3 h-3" />
+                          6 吋手機清晰窗
+                        </span>
+                        {stageTextExpanded && (
+                          <span className="text-[11px] text-slate-300">
+                            像素高密濃縮如手機畫面清晰 · 720p/1080p 銳利不失真
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setCompactOrientation('portrait')}
+                          className={`h-7 px-2.5 rounded-md text-[11px] font-bold cursor-pointer ${
+                            compactOrientation === 'portrait'
+                              ? 'bg-emerald-500 text-slate-950'
+                              : 'bg-slate-900 border border-slate-700 text-slate-200 hover:text-white'
+                          }`}
+                        >
+                          直式 6 吋
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCompactOrientation('landscape')}
+                          className={`h-7 px-2.5 rounded-md text-[11px] font-bold cursor-pointer ${
+                            compactOrientation === 'landscape'
+                              ? 'bg-emerald-500 text-slate-950'
+                              : 'bg-slate-900 border border-slate-700 text-slate-200 hover:text-white'
+                          }`}
+                        >
+                          橫式 6 吋
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleBoardroomCompactSixInch(false)}
+                          className="h-7 px-2.5 rounded-md bg-slate-900 border border-slate-700 text-[11px] font-semibold text-slate-200 hover:text-white cursor-pointer"
+                        >
+                          全寬大畫面
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStageViewMode('catalog')}
+                          className="h-7 px-2.5 rounded-md bg-indigo-600/90 hover:bg-indigo-500 text-[11px] font-semibold text-white inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <LayoutGrid className="w-3 h-3" />
+                          <span>回卡片目錄</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  <div
+                    className={`flex-1 relative min-h-[320px] ${
+                      compactSixInchMode && !cinemaStageMode
+                        ? 'flex items-center justify-center bg-slate-950/90 rounded-xl border border-slate-800 p-3 sm:p-4'
+                        : ''
+                    }`}
+                  >
+                    <CinemaStageVisualOverlay
+                      active={cinemaStageMode}
+                      grade={videoTunerState.cinemaGrade}
+                    />
+                    <div
+                      className={
+                        compactSixInchMode && !cinemaStageMode
+                          ? compactOrientation === 'portrait'
+                            ? 'w-[340px] sm:w-[360px] max-w-full h-[580px] max-h-[68vh] aspect-[9/16] rounded-[26px] border-2 border-emerald-400/70 shadow-[0_20px_60px_rgba(0,0,0,0.75)] overflow-hidden bg-black'
+                            : 'w-[580px] max-w-full aspect-video rounded-2xl border-2 border-emerald-400/70 shadow-[0_20px_60px_rgba(0,0,0,0.75)] overflow-hidden bg-black'
+                          : 'w-full h-full'
+                      }
+                    >
                     <BoardroomVideoTile
                       stream={
-                        activePresenter.peerId === myPeerId
+                        stageFeaturedPeer.peerId === myPeerId
                           ? localStream
-                          : remoteStreams[activePresenter.peerId] || null
+                          : remoteStreams[stageFeaturedPeer.peerId] || null
                       }
-                      muted={activePresenter.peerId === myPeerId}
-                      displayName={activePresenter.displayName}
-                      title={activePresenter.title}
-                      department={activePresenter.department}
-                      role={activePresenter.role}
-                      micMuted={activePresenter.micMuted}
-                      camOff={activePresenter.camOff}
-                      screenSharing={activePresenter.screenSharing}
-                      handRaised={activePresenter.handRaised}
-                      isLocal={activePresenter.peerId === myPeerId}
-                      featured
+                      muted={stageFeaturedPeer.peerId === myPeerId || speakerMuted}
+                      speakerVolume={voiceDspConfig.speakerVolume}
+                      displayName={stageFeaturedPeer.displayName}
+                      title={stageFeaturedPeer.title}
+                      department={stageFeaturedPeer.department}
+                      role={stageFeaturedPeer.role}
+                      micMuted={stageFeaturedPeer.micMuted}
+                      camOff={stageFeaturedPeer.camOff}
+                      screenSharing={stageFeaturedPeer.screenSharing}
+                      handRaised={stageFeaturedPeer.handRaised}
+                      isLocal={stageFeaturedPeer.peerId === myPeerId}
+                      featured={!compactSixInchMode}
+                      hideOverlayText={!stageTextExpanded}
+                      videoFilter={
+                        stageFeaturedPeer.peerId === myPeerId
+                          ? localTunerVideoFilter
+                          : remoteCinemaVideoFilter
+                      }
                     />
+                    </div>
                   </div>
-                  {visibleParticipants.length > 1 && (
+                  {visibleParticipants.length > 1 && stageTextExpanded && (
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                       {visibleParticipants
-                        .filter((p) => p.peerId !== activePresenter.peerId)
+                        .filter((p) => p.peerId !== stageFeaturedPeer.peerId)
                         .map((p) => (
+                          <div key={p.peerId} className="aspect-video">
                           <BoardroomVideoTile
-                            key={p.peerId}
                             stream={p.peerId === myPeerId ? localStream : remoteStreams[p.peerId] || null}
-                            muted={p.peerId === myPeerId}
+                            muted={p.peerId === myPeerId || speakerMuted}
+                            speakerVolume={voiceDspConfig.speakerVolume}
                             displayName={p.displayName}
                             title={p.title}
                             department={p.department}
@@ -1477,43 +3253,188 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
                             screenSharing={p.screenSharing}
                             handRaised={p.handRaised}
                             isLocal={p.peerId === myPeerId}
+                            videoFilter={
+                              p.peerId === myPeerId
+                                ? localTunerVideoFilter
+                                : remoteCinemaVideoFilter
+                            }
                           />
+                          </div>
                         ))}
                     </div>
                   )}
                 </>
               ) : (
-                <div
-                  className={`grid gap-3 flex-1 content-center ${
-                    visibleParticipants.length <= 1
-                      ? 'grid-cols-1 max-w-3xl mx-auto w-full'
-                      : visibleParticipants.length <= 4
-                      ? 'grid-cols-1 sm:grid-cols-2'
-                      : 'grid-cols-2 lg:grid-cols-3'
-                  }`}
-                >
-                  {visibleParticipants.map((p) => (
-                    <BoardroomVideoTile
-                      key={p.peerId}
-                      stream={p.peerId === myPeerId ? localStream : remoteStreams[p.peerId] || null}
-                      muted={p.peerId === myPeerId}
-                      displayName={p.displayName}
-                      title={p.title}
-                      department={p.department}
-                      role={p.role}
-                      micMuted={p.micMuted}
-                      camOff={p.camOff}
-                      screenSharing={p.screenSharing}
-                      handRaised={p.handRaised}
-                      isLocal={p.peerId === myPeerId}
+                <div className="flex-1 flex flex-col gap-2.5">
+                  {cinemaStageMode && (
+                    <div className="px-3 py-1.5 rounded-lg bg-slate-950/95 border border-amber-400/50 text-xs flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-400 text-slate-950 text-[11px] font-extrabold">
+                          <Clapperboard className="w-3 h-3" />
+                          CINEMA 電影大銀幕
+                        </span>
+                        <span className="text-[11px] text-slate-300 font-mono">
+                          GPU 光學銳化 · {liveResolutionLabel || '最高電影解析度'}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { id: 'master_4k', label: '4K 銳利母帶' },
+                            { id: 'hollywood_film', label: '好萊塢膠片' },
+                            { id: 'imax_scope', label: '2.39:1 寬銀幕' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => void handleQuickBoardroomCinemaGrade(opt.id)}
+                            className={`h-7 px-2.5 rounded-md text-[11px] font-bold cursor-pointer transition-colors ${
+                              videoTunerState.cinemaGrade === opt.id
+                                ? 'bg-amber-400 text-slate-950'
+                                : 'bg-slate-900 border border-slate-700 text-slate-200 hover:border-amber-400/60'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = !(mobileEdgeRight || stageSideRailOpen);
+                            setMobileEdgeRight(next);
+                            setStageSideRailOpen(next);
+                            setCinemaShowRail(next);
+                          }}
+                          className="h-7 px-2.5 rounded-md bg-slate-900 border border-slate-700 text-[11px] font-semibold text-slate-200 hover:text-white cursor-pointer"
+                        >
+                          {mobileEdgeRight || stageSideRailOpen ? '收合 AI 側欄' : '開啟 AI 側欄'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleBoardroomCinemaStage(false)}
+                          className="h-7 px-2.5 rounded-md bg-rose-600/80 hover:bg-rose-500 text-[11px] font-bold text-white cursor-pointer"
+                        >
+                          退出劇院
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {compactSixInchMode && !cinemaStageMode && (
+                    <div
+                      className={`px-3 py-1.5 rounded-lg bg-slate-950/95 border border-emerald-500/45 text-xs ${
+                        mobileEdgeTop ? 'flex' : 'hidden'
+                      } flex-wrap items-center justify-between gap-2`}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500 text-slate-950 text-[11px] font-extrabold">
+                          <Smartphone className="w-3 h-3" />
+                          6 吋手機清晰窗
+                        </span>
+                        {stageTextExpanded && (
+                          <span className="text-[11px] text-slate-300">
+                            像素高密濃縮如手機畫面清晰 · 720p/1080p 不過度放大更銳利
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setCompactOrientation('portrait')}
+                          className={`h-7 px-2.5 rounded-md text-[11px] font-bold cursor-pointer ${
+                            compactOrientation === 'portrait'
+                              ? 'bg-emerald-500 text-slate-950'
+                              : 'bg-slate-900 border border-slate-700 text-slate-200 hover:text-white'
+                          }`}
+                        >
+                          直式 6 吋
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCompactOrientation('landscape')}
+                          className={`h-7 px-2.5 rounded-md text-[11px] font-bold cursor-pointer ${
+                            compactOrientation === 'landscape'
+                              ? 'bg-emerald-500 text-slate-950'
+                              : 'bg-slate-900 border border-slate-700 text-slate-200 hover:text-white'
+                          }`}
+                        >
+                          橫式 6 吋
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleBoardroomCompactSixInch(false)}
+                          className="h-7 px-2.5 rounded-md bg-slate-900 border border-slate-700 text-[11px] font-semibold text-slate-200 hover:text-white cursor-pointer"
+                        >
+                          全寬大畫面
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  <div
+                    className={`relative flex-1 ${
+                      compactSixInchMode && !cinemaStageMode
+                        ? 'flex items-center justify-center bg-slate-950/90 rounded-xl border border-slate-800 p-3 sm:p-4'
+                        : `grid gap-3 content-center ${
+                            visibleParticipants.length <= 1
+                              ? cinemaStageMode
+                                ? 'grid-cols-1 w-full h-full'
+                                : 'grid-cols-1 max-w-5xl mx-auto w-full'
+                              : visibleParticipants.length <= 4
+                              ? 'grid-cols-1 sm:grid-cols-2'
+                              : 'grid-cols-2 lg:grid-cols-3'
+                          }`
+                    }`}
+                  >
+                    <CinemaStageVisualOverlay
+                      active={cinemaStageMode}
+                      grade={videoTunerState.cinemaGrade}
                     />
-                  ))}
+                    <div
+                      className={
+                        compactSixInchMode && !cinemaStageMode
+                          ? compactOrientation === 'portrait'
+                            ? 'w-[340px] sm:w-[360px] max-w-full h-[580px] max-h-[68vh] aspect-[9/16] rounded-[26px] border-2 border-emerald-400/70 shadow-[0_20px_60px_rgba(0,0,0,0.75)] overflow-hidden grid grid-cols-1 bg-black'
+                            : 'w-[580px] max-w-full aspect-video rounded-2xl border-2 border-emerald-400/70 shadow-[0_20px_60px_rgba(0,0,0,0.75)] overflow-hidden grid grid-cols-1 bg-black'
+                          : 'contents'
+                      }
+                    >
+                    {visibleParticipants.map((p) => (
+                      <div key={p.peerId} className={compactSixInchMode && !cinemaStageMode ? 'w-full h-full' : 'aspect-video'}>
+                      <BoardroomVideoTile
+                        stream={p.peerId === myPeerId ? localStream : remoteStreams[p.peerId] || null}
+                        muted={p.peerId === myPeerId || speakerMuted}
+                        speakerVolume={voiceDspConfig.speakerVolume}
+                        displayName={p.displayName}
+                        title={p.title}
+                        department={p.department}
+                        role={p.role}
+                        micMuted={p.micMuted}
+                        camOff={p.camOff}
+                        screenSharing={p.screenSharing}
+                        handRaised={p.handRaised}
+                        isLocal={p.peerId === myPeerId}
+                        featured={cinemaStageMode && visibleParticipants.length <= 1}
+                        hideOverlayText={!stageTextExpanded}
+                        videoFilter={
+                          p.peerId === myPeerId
+                            ? localTunerVideoFilter
+                            : remoteCinemaVideoFilter
+                        }
+                      />
+                      </div>
+                    ))}
+                    </div>
+                  </div>
                 </div>
               )}
             </div>
 
-            {/* Bottom Control Dock */}
-            <div className="relative z-20 rounded-xl border border-slate-800 bg-slate-900/95 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+            {/* Bottom Control Dock (toggled by Bottom ☰ on both desktop & mobile) */}
+            <div
+              className={`relative z-20 rounded-xl border border-slate-800 bg-slate-900/95 px-3 py-2.5 ${
+                mobileEdgeBottom ? 'flex mb-12' : 'hidden'
+              } flex-wrap items-center justify-between gap-2`}
+            >
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
@@ -1579,6 +3500,73 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
                   <Hand className="w-4 h-4" />
                   <span>{me.handRaised ? '放下舉手' : '舉手'}</span>
                 </button>
+
+                <select
+                  aria-label="即時切換會議視訊畫質"
+                  value={videoQuality}
+                  disabled={switchingQuality}
+                  onChange={(e) => void handleChangeQuality(e.target.value as BoardroomQualityId)}
+                  className="h-9 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-emerald-200 cursor-pointer focus:outline-none focus:border-indigo-500"
+                >
+                  {BOARDROOM_QUALITY_ORDER.map((qid) => {
+                    const q = BOARDROOM_QUALITY_PRESETS[qid];
+                    return (
+                      <option key={qid} value={qid}>
+                        畫質：{q.label} ({q.specLabel})
+                      </option>
+                    );
+                  })}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => setVideoTunerOpen(true)}
+                  className="h-9 px-3 rounded-lg bg-indigo-600/20 hover:bg-indigo-600 border border-indigo-400/70 text-xs font-semibold text-indigo-200 hover:text-white flex items-center gap-1.5 cursor-pointer transition-colors"
+                >
+                  <SlidersHorizontal className="w-4 h-4" />
+                  <span>影像調校</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleToggleBoardroomCompactSixInch(!compactSixInchMode)}
+                  className={`h-9 px-3 rounded-lg border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    compactSixInchMode
+                      ? 'bg-emerald-500 border-emerald-400 text-slate-950 font-bold'
+                      : 'bg-emerald-500/15 hover:bg-emerald-500 border-emerald-400/60 text-emerald-200 hover:text-slate-950'
+                  }`}
+                >
+                  <Smartphone className="w-4 h-4" />
+                  <span>{compactSixInchMode ? '6 吋清晰窗：開' : '6 吋清晰窗'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleToggleBoardroomCinemaStage(!cinemaStageMode)}
+                  className={`h-9 px-3 rounded-lg border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    cinemaStageMode
+                      ? 'bg-amber-400 border-amber-300 text-slate-950 font-bold'
+                      : 'bg-amber-500/15 hover:bg-amber-400 border-amber-400/60 text-amber-200 hover:text-slate-950'
+                  }`}
+                >
+                  <Clapperboard className="w-4 h-4" />
+                  <span>{cinemaStageMode ? '電影大銀幕：開' : '電影大銀幕'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setAudioPanelOpen(true)}
+                  className={`h-9 px-3 rounded-lg border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    voiceDspConfig.mode === 'anti_echo'
+                      ? 'bg-sky-500 border-sky-400 text-slate-950 font-bold'
+                      : 'bg-sky-500/15 hover:bg-sky-500 border-sky-400/60 text-sky-200 hover:text-slate-950'
+                  }`}
+                >
+                  <AudioLines className="w-4 h-4" />
+                  <span>
+                    {voiceDspConfig.mode === 'anti_echo' ? '抗回叩：強' : '降噪防回音'}
+                  </span>
+                </button>
               </div>
 
               <div className="flex items-center gap-2">
@@ -1608,8 +3596,9 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
             </div>
           </div>
 
-          {/* Right Executive Rail: AI Transcript & Minutes / Breakout Rooms / Security & Roster */}
-          <aside className="lg:col-span-4 xl:col-span-3 border-t lg:border-t-0 lg:border-l border-slate-800 bg-[#0F172A] flex flex-col max-h-[calc(100vh-3.5rem)]">
+          {/* Right Executive Rail: AI Transcript & Minutes / Breakout Rooms / Security & Roster (toggled by Right ☰ on desktop & mobile) */}
+          {mobileEdgeRight || stageSideRailOpen ? (
+          <aside className="fixed inset-y-14 right-0 w-[86vw] max-w-sm z-35 shadow-2xl lg:static lg:w-auto lg:max-w-none lg:col-span-4 xl:col-span-3 border-t lg:border-t-0 lg:border-l border-slate-800 bg-[#0F172A] flex flex-col max-h-[calc(100vh-3.5rem)]">
             <div className="grid grid-cols-3 border-b border-slate-800 text-xs">
               <button
                 type="button"
@@ -2052,19 +4041,15 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
                         <div className="flex gap-1">
                           <button
                             type="button"
-                            onClick={() =>
-                              sendWs({ type: 'waiting:decide', targetPeerId: w.peerId, allow: true })
-                            }
-                            className="px-2 py-1 rounded bg-emerald-600 text-white cursor-pointer"
+                            onClick={() => handleDecideWaitingPeer(w.peerId, true)}
+                            className="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer"
                           >
                             放行
                           </button>
                           <button
                             type="button"
-                            onClick={() =>
-                              sendWs({ type: 'waiting:decide', targetPeerId: w.peerId, allow: false })
-                            }
-                            className="px-2 py-1 rounded bg-slate-800 text-rose-300 cursor-pointer"
+                            onClick={() => handleDecideWaitingPeer(w.peerId, false)}
+                            className="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-rose-300 cursor-pointer"
                           >
                             婉拒
                           </button>
@@ -2123,12 +4108,101 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
               </div>
             )}
           </aside>
+          ) : null}
         </div>
       )}
 
       {/* NON-LIVE VIEWS: Lobby / Archives / Billing */}
       {!room && !waitingState && activeTab === 'lobby' && (
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
+          {/* Private AI Studio Dev Preview 403 Prevention Card */}
+          {isPrivateDevHost && (
+            <div className="rounded-xl border border-amber-500/50 bg-amber-950/30 p-4 space-y-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1 min-w-0">
+                    <div className="text-xs sm:text-sm font-bold text-amber-200">
+                      手機版出現 403？因目前為開發預覽網域（ais-dev-），請使用公開分享站開會與掃碼
+                    </div>
+                    <p className="text-xs text-amber-100/85 leading-relaxed">
+                      <code className="font-mono text-amber-300">ais-dev-</code> 僅限開發者本機登入存取，他人手機開啟會直接顯示 403 Forbidden。請改用公開分享站（<code className="font-mono text-emerald-300">{sharedPreviewOrigin}</code>）或正式主機（<code className="font-mono text-emerald-300">{OFFICIAL_SHARED_APP_URL}</code>）。
+                    </p>
+                  </div>
+                </div>
+                <a
+                  href={`${shareableBaseOrigin}/?portal=boardroom`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="h-9 px-3.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>直接開啟公開站（不 403）</span>
+                </a>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => selectServerHostMode('shared_preview')}
+                  className={`h-9 px-3 rounded-lg text-xs font-semibold border cursor-pointer inline-flex items-center gap-1.5 whitespace-nowrap ${
+                    serverHostMode === 'shared_preview'
+                      ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                      : 'bg-slate-950 text-emerald-300 border-emerald-500/40 hover:border-emerald-400'
+                  }`}
+                >
+                  <Globe className="w-3.5 h-3.5" />
+                  <span>公開分享站（ais-pre- · 不 403）</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectServerHostMode('public_custom')}
+                  className={`h-9 px-3 rounded-lg text-xs font-semibold border cursor-pointer whitespace-nowrap ${
+                    serverHostMode === 'public_custom'
+                      ? 'bg-indigo-500 text-white border-indigo-400'
+                      : 'bg-slate-950 text-slate-300 border-slate-700 hover:border-slate-500'
+                  }`}
+                >
+                  正式主機（Render / 自訂網域）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectServerHostMode('current')}
+                  className={`h-9 px-3 rounded-lg text-xs font-semibold border cursor-pointer whitespace-nowrap ${
+                    serverHostMode === 'current'
+                      ? 'bg-amber-400 text-slate-950 border-amber-300'
+                      : 'bg-slate-950 text-slate-300 border-slate-700 hover:border-slate-500'
+                  }`}
+                >
+                  本機開發站（僅同電腦測試）
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setQrInviteOpen(true)}
+                  className="h-9 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <QrCode className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>顯示手機掃碼 QR Code</span>
+                </button>
+              </div>
+
+              {serverHostMode === 'public_custom' && (
+                <div className="pt-1 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <input
+                    type="url"
+                    value={publicOriginInput}
+                    onChange={(e) => setPublicOriginInput(e.target.value)}
+                    placeholder={OFFICIAL_SHARED_APP_URL}
+                    className="flex-1 h-9 px-3 rounded-lg bg-slate-950 border border-slate-700 focus:border-indigo-400 focus:outline-none text-xs font-mono text-emerald-200"
+                  />
+                  <span className="text-[11px] text-slate-400 shrink-0">
+                    不可填 script.google.com 或 ais-dev-
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Subscription Status Bar */}
           {subscription && (
             <div className="rounded-xl border border-slate-800 bg-slate-900/90 p-4 flex flex-wrap items-center justify-between gap-4">
@@ -2164,7 +4238,120 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
             </div>
           )}
 
+          {/* Dedicated Invited Guest Hero Card when arriving via invite link / QR code */}
+          {Boolean(initialRoomId) && !showCreateForInvitee && (
+            <div className="rounded-2xl border-2 border-emerald-500/60 bg-slate-900/95 p-5 sm:p-6 space-y-4 shadow-xl">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-800 pb-4">
+                <div>
+                  <div className="inline-flex items-center gap-2 text-emerald-300 text-xs font-semibold mb-1">
+                    <UserCheck className="w-4 h-4" />
+                    <span>您已受邀進入企業高管 AI 會議室</span>
+                  </div>
+                  <h2 className="text-lg sm:text-xl font-bold text-white">
+                    {roomPreview?.exists && roomPreview.title
+                      ? roomPreview.title
+                      : `會議室代碼：${extractBoardroomCode(joinRoomCode || initialRoomId || '')}`}
+                  </h2>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">
+                    {roomPreview?.loading && (
+                      <span className="text-slate-400">正在確認會議室即時狀態...</span>
+                    )}
+                    {roomPreview?.checked && roomPreview.exists && (
+                      <>
+                        <span className="px-2 py-0.5 rounded bg-emerald-950/70 border border-emerald-500/50 text-emerald-300 font-medium">
+                          會議進行中 · 主席：{roomPreview.hostName || '主持人'} · {roomPreview.participantCount ?? 1} 人在席
+                        </span>
+                        {roomPreview.waitingRoomEnabled && (
+                          <span className="px-2 py-0.5 rounded bg-indigo-950/70 border border-indigo-500/50 text-indigo-200">
+                            本場次開啟等候室，入座後主席將立即放行
+                          </span>
+                        )}
+                        {roomPreview.roomLocked && (
+                          <span className="px-2 py-0.5 rounded bg-amber-950/70 border border-amber-500/50 text-amber-200">
+                            目前鎖門中，請通知主席解鎖
+                          </span>
+                        )}
+                      </>
+                    )}
+                    {roomPreview?.checked && !roomPreview.exists && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-2 py-0.5 rounded bg-amber-950/70 border border-amber-500/50 text-amber-200">
+                          此主機暫查無會議室「{roomPreview.roomId}」（可能尚未開房或已結束）
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setRoomPreviewTick((t) => t + 1)}
+                          className="px-2.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 cursor-pointer"
+                        >
+                          重新查詢
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCreateForInvitee(true)}
+                  className="text-xs text-slate-400 hover:text-slate-200 underline cursor-pointer shrink-0"
+                >
+                  改為發起新會議室
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+                <div>
+                  <label className="block text-slate-300 mb-1">會議室代碼</label>
+                  <input
+                    type="text"
+                    value={joinRoomCode}
+                    onChange={(e) => setJoinRoomCode(extractBoardroomCode(e.target.value))}
+                    placeholder="例：EXEC-8A3F2B"
+                    className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm font-mono text-emerald-300 uppercase focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 mb-1">您的姓名</label>
+                  <input
+                    type="text"
+                    value={joinName}
+                    onChange={(e) => setJoinName(e.target.value)}
+                    className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 mb-1">職稱</label>
+                  <input
+                    type="text"
+                    value={joinTitle}
+                    onChange={(e) => setJoinTitle(e.target.value)}
+                    className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-300 mb-1">部門</label>
+                  <input
+                    type="text"
+                    value={joinDept}
+                    onChange={(e) => setJoinDept(e.target.value)}
+                    className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="button"
+                disabled={connecting || !extractBoardroomCode(joinRoomCode)}
+                onClick={() => void openBoardroomSocket('join')}
+                className="w-full py-3.5 px-5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-base font-bold flex items-center justify-center gap-2 cursor-pointer shadow-lg"
+              >
+                <Users className="w-5 h-5" />
+                <span>{connecting ? '正在驗證並進入會議室...' : '立即入座高管會議室'}</span>
+              </button>
+            </div>
+          )}
+
           {/* Create vs Join 2-Column Workspace */}
+          {(!initialRoomId || showCreateForInvitee) && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Create New Executive Boardroom */}
             <div className="lg:col-span-7 rounded-xl border border-slate-800 bg-slate-900/90 p-5 space-y-4">
@@ -2220,6 +4407,18 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
                 </div>
 
                 <div>
+                  <label className="block text-slate-300 mb-1">主席今日簡報主題（顯示於高管卡片目錄）</label>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    value={hostAgendaTopic}
+                    onChange={(e) => setHostAgendaTopic(e.target.value)}
+                    placeholder="例：本週集團業績毛利總覽與優先資源決議"
+                    className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+
+                <div>
                   <label className="block text-slate-300 mb-1">會議議程（每行一項，供 Gemini AI 對照產出決議）</label>
                   <textarea
                     rows={3}
@@ -2229,25 +4428,44 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
                   />
                 </div>
 
-                <div>
-                  <label className="block text-slate-300 mb-1">視訊傳輸引擎（三引擎 SFU 自動保護）</label>
-                  <select
-                    value={sfuPref}
-                    onChange={(e) => setSfuPref(e.target.value as LiveSfuEnginePreference)}
-                    className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-indigo-500"
-                  >
-                    <option value="auto">
-                      自動最佳化（建議：{sfuProviders ? SFU_LABELS[sfuProviders.recommendedEngine] : '自動偵測'}）
-                    </option>
-                    <option value="livekit">
-                      LiveKit Cloud SFU {sfuProviders?.livekit.configured ? '（已就緒）' : '（未設定金鑰將自動切換）'}
-                    </option>
-                    <option value="cloudflare">
-                      Cloudflare Realtime SFU{' '}
-                      {sfuProviders?.cloudflare.configured ? '（已就緒）' : '（未設定金鑰將自動切換）'}
-                    </option>
-                    <option value="mesh">內建零成本 P2P 直連（不消耗雲端流量）</option>
-                  </select>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-slate-300 mb-1">視訊傳輸引擎（三引擎 SFU 自動保護）</label>
+                    <select
+                      value={sfuPref}
+                      onChange={(e) => setSfuPref(e.target.value as LiveSfuEnginePreference)}
+                      className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-indigo-500"
+                    >
+                      <option value="auto">
+                        自動最佳化（建議：{sfuProviders ? SFU_LABELS[sfuProviders.recommendedEngine] : '自動偵測'}）
+                      </option>
+                      <option value="livekit">
+                        LiveKit Cloud SFU {sfuProviders?.livekit.configured ? '（已就緒）' : '（未設定金鑰將自動切換）'}
+                      </option>
+                      <option value="cloudflare">
+                        Cloudflare Realtime SFU{' '}
+                        {sfuProviders?.cloudflare.configured ? '（已就緒）' : '（未設定金鑰將自動切換）'}
+                      </option>
+                      <option value="mesh">內建零成本 P2P 直連（不消耗雲端流量）</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-300 mb-1">桌機視訊與簡報畫質（會議中可隨時熱切換）</label>
+                    <select
+                      value={videoQuality}
+                      onChange={(e) => setVideoQuality(e.target.value as BoardroomQualityId)}
+                      className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-emerald-200 focus:outline-none focus:border-indigo-500"
+                    >
+                      {BOARDROOM_QUALITY_ORDER.map((qid) => {
+                        const q = BOARDROOM_QUALITY_PRESETS[qid];
+                        return (
+                          <option key={qid} value={qid}>
+                            {q.label}（{q.specLabel}）
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-4 pt-1">
@@ -2295,19 +4513,39 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
                 <div className="border-b border-slate-800 pb-3">
                   <h2 className="text-base font-semibold text-white">輸入會議代碼快速入座</h2>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    貼上主席分享的 `EXEC-XXXXXX` 會議代碼或點擊邀請連結直接加入
+                    貼上 `EXEC-XXXXXX` 會議代碼或整段 LINE 邀請網址皆可自動擷取加入
                   </p>
                 </div>
 
                 <div>
-                  <label className="block text-slate-300 mb-1">會議室代碼</label>
+                  <label className="block text-slate-300 mb-1">會議室代碼或邀請連結</label>
                   <input
                     type="text"
                     value={joinRoomCode}
-                    onChange={(e) => setJoinRoomCode(e.target.value.toUpperCase())}
-                    placeholder="例：EXEC-8A3F2B"
+                    onChange={(e) => setJoinRoomCode(extractBoardroomCode(e.target.value))}
+                    placeholder="貼上 EXEC-8A3F2B 或整段邀請網址"
                     className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-sm font-mono text-white uppercase focus:outline-none focus:border-indigo-500"
                   />
+                  {roomPreview?.checked && roomPreview.exists && (
+                    <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-950/50 border border-emerald-600/50 text-[11px] text-emerald-200 flex items-center justify-between gap-2">
+                      <span className="truncate">
+                        已找到：{roomPreview.title}（主席 {roomPreview.hostName} · {roomPreview.participantCount ?? 1} 人）
+                      </span>
+                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    </div>
+                  )}
+                  {roomPreview?.checked && !roomPreview.exists && (
+                    <div className="mt-1.5 px-2.5 py-1.5 rounded-lg bg-amber-950/50 border border-amber-600/50 text-[11px] text-amber-200 flex items-center justify-between gap-2">
+                      <span>此主機暫查無 {roomPreview.roomId}（確認是否已開房或切換公開主機）</span>
+                      <button
+                        type="button"
+                        onClick={() => setRoomPreviewTick((t) => t + 1)}
+                        className="underline text-amber-300 cursor-pointer shrink-0"
+                      >
+                        重試
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-3 gap-2.5">
@@ -2340,13 +4578,25 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
                   </div>
                 </div>
 
+                <div>
+                  <label className="block text-slate-300 mb-1">今日簡報主題（選填，將顯示於您的高管卡片）</label>
+                  <input
+                    type="text"
+                    maxLength={60}
+                    value={joinAgendaTopic}
+                    onChange={(e) => setJoinAgendaTopic(e.target.value)}
+                    placeholder="例：Q4 門市拓展進度與人力缺口說明"
+                    className="w-full rounded-lg bg-slate-950 border border-slate-700 px-2.5 py-2 text-xs text-white focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+
                 <button
                   type="button"
-                  disabled={connecting || !joinRoomCode.trim()}
+                  disabled={connecting || !extractBoardroomCode(joinRoomCode)}
                   onClick={() => void openBoardroomSocket('join')}
-                  className="w-full py-2.5 px-4 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-50 border border-slate-700 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                  className="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <Users className="w-4 h-4 text-sky-400" />
+                  <Users className="w-4 h-4" />
                   <span>{connecting ? '驗證並連線中...' : '加入高管會議室'}</span>
                 </button>
               </div>
@@ -2382,6 +4632,7 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
               </div>
             </div>
           </div>
+          )}
         </main>
       )}
 
@@ -2537,6 +4788,174 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
           />
         </main>
       )}
+
+      <LiveTutorialAcademyModal
+        open={tutorialOpen}
+        onClose={() => setTutorialOpen(false)}
+        initialLessonId="boardroom_ai"
+        initialTab="interactive"
+      />
+
+      {/* Mobile & Desktop Safe QR Code Invite Modal (Same-Origin Synced) */}
+      {qrInviteOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="高管會議室手機掃碼邀請"
+          className="fixed inset-0 z-[115] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-[#111520] border border-slate-700 p-5 space-y-4 shadow-2xl max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <QrCode className="w-5 h-5 text-emerald-400" />
+                <h3 className="text-sm sm:text-base font-bold text-white">
+                  {room ? `邀請高管入座（${room.roomId}）` : '高管 AI 會議室・手機掃碼入口'}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setQrInviteOpen(false)}
+                className="w-8 h-8 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 inline-flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-col items-center gap-2">
+              <div className="p-3 rounded-xl bg-white">
+                {qrInviteDataUrl ? (
+                  <img
+                    src={qrInviteDataUrl}
+                    alt="高管 AI 會議室手機掃碼 QR Code"
+                    className="w-48 h-48 block"
+                  />
+                ) : (
+                  <div className="w-48 h-48 flex items-center justify-center text-xs text-slate-600">
+                    正在產生 QR Code...
+                  </div>
+                )}
+              </div>
+              <div
+                className={`text-[11px] font-mono text-center break-all ${
+                  isActiveRoomOnPrivateDev ? 'text-amber-300' : 'text-emerald-300'
+                }`}
+              >
+                {isActiveRoomOnPrivateDev
+                  ? `目前房間建立於本機開發站（僅同帳號可連）：${shareableBaseOrigin}`
+                  : `已與公開主機完全同步（手機／電腦皆可掃碼直入）：${shareableBaseOrigin}`}
+              </div>
+            </div>
+
+            {isActiveRoomOnPrivateDev && (
+              <div className="rounded-lg bg-amber-950/50 border border-amber-500/60 p-3 text-[11px] text-amber-100 leading-relaxed space-y-2">
+                <div className="font-bold text-amber-300 flex items-center gap-1.5">
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                  <span>外部手機／高管無法連入私密開發站（ais-dev-）</span>
+                </div>
+                <p>
+                  此會議室目前開在開發站，若要邀請外部手機或他人電腦掃碼入座，請點擊下方按鈕改用公開分享站重新開房，雙方才會連進同一台主機且不出現 403。
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    selectServerHostMode('shared_preview');
+                    setQrInviteOpen(false);
+                    if (room) {
+                      void openBoardroomSocket('create', sharedPreviewOrigin);
+                    }
+                  }}
+                  className="w-full py-2 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold cursor-pointer"
+                >
+                  {room
+                    ? '改用公開分享站重新開房（外部手機／電腦皆可入座）'
+                    : '切換為公開分享站（不 403）'}
+                </button>
+              </div>
+            )}
+
+            <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={lineExternalBrowser}
+                onChange={(e) => setLineExternalBrowser(e.target.checked)}
+                className="w-4 h-4 accent-emerald-500"
+              />
+              <span>LINE 內點擊自動跳轉 Safari／Chrome（避免鏡頭無法開啟）</span>
+            </label>
+
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                readOnly
+                value={mobileShareUrl}
+                className="flex-1 h-10 px-3 rounded-lg bg-slate-950 border border-slate-700 text-xs font-mono text-emerald-300"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(mobileShareUrl).catch(() => {});
+                  setCopiedCode(true);
+                  window.setTimeout(() => setCopiedCode(false), 2000);
+                }}
+                className="h-10 px-3.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                {copiedCode ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                <span>{copiedCode ? '已複製' : '複製連結'}</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={copyRoomCodeOnly}
+                disabled={!room?.roomId && !extractBoardroomCode(joinRoomCode)}
+                className="h-9 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 disabled:opacity-40 border border-slate-700 text-slate-200 text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                {copiedRoomIdOnly ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>
+                  {copiedRoomIdOnly
+                    ? '已複製代碼'
+                    : `複製代碼 ${room?.roomId || extractBoardroomCode(joinRoomCode) || ''}`}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={copyFullLineInvite}
+                className="h-9 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                {copiedFullInvite ? <Check className="w-3.5 h-3.5" /> : <Send className="w-3.5 h-3.5" />}
+                <span>{copiedFullInvite ? '已複製完整文案' : '複製 LINE 邀請文案'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <CinemaGpuFilterDefs />
+
+      <DesktopVideoTunerPanel
+        open={videoTunerOpen}
+        onClose={() => setVideoTunerOpen(false)}
+        tunerState={videoTunerState}
+        localStream={localStream}
+        accentTheme="indigo"
+        cinemaStageActive={cinemaStageMode}
+        onToggleCinemaStage={handleToggleBoardroomCinemaStage}
+        onApplyTuning={handleApplyBoardroomVideoTuning}
+        onSwitchCameraDevice={handleSwitchBoardroomCameraDevice}
+        onResetCameraStream={handleResetBoardroomCameraStream}
+      />
+      <AudioAntiEchoPanel
+        open={audioPanelOpen}
+        onClose={() => setAudioPanelOpen(false)}
+        config={voiceDspConfig}
+        accentTheme="indigo"
+        speakerMuted={speakerMuted}
+        onToggleSpeakerMuted={() => setSpeakerMuted((v) => !v)}
+        getTelemetry={() => voiceDspRef.current?.getTelemetry() || null}
+        onChangeConfig={handleUpdateBoardroomVoiceDsp}
+        onSwitchMicrophone={handleSwitchBoardroomMicrophone}
+      />
     </div>
   );
 };

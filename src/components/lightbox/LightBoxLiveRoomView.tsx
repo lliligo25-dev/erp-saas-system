@@ -8,12 +8,15 @@ import QRCode from 'qrcode';
 import {
   AlertTriangle,
   ArrowLeft,
+  AudioLines,
   Baby,
+  BookOpen,
   Briefcase,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clapperboard,
   Cloud,
   Copy,
   Eye,
@@ -24,6 +27,7 @@ import {
   HeartHandshake,
   LayoutGrid,
   Maximize2,
+  Menu,
   MessageSquare,
   Mic,
   MicOff,
@@ -37,9 +41,11 @@ import {
   Shield,
   ShoppingBag,
   SlidersHorizontal,
+  Smartphone,
   Store,
   Sun,
   SwitchCamera,
+  Tv,
   UserCheck,
   Users,
   Video,
@@ -67,6 +73,30 @@ import {
 } from './liveRoomAudioAndHelpers';
 import { LiveStudioPreferencesSheet } from './LiveStudioPreferencesSheet';
 import {
+  buildCinemaStageRemoteFilter,
+  buildTunerVideoFilter,
+  CINEMA_MASTER_PRESET_STATE,
+  CinemaGpuFilterDefs,
+  CinemaStageVisualOverlay,
+  combineCssFilters,
+  DEFAULT_VIDEO_TUNER_STATE,
+  DesktopVideoTunerPanel,
+  type CinemaGradeMode,
+  type VideoTunerState,
+} from '../video/DesktopVideoTunerPanel';
+import { AudioAntiEchoPanel } from '../video/AudioAntiEchoPanel';
+import {
+  buildCleanAudioConstraints,
+  DEFAULT_VOICE_DSP_CONFIG,
+  VoiceCleanDspSession,
+  type VoiceDspConfig,
+} from '../../services/voiceAudioDsp';
+import {
+  LiveTutorialAcademyModal,
+  type TutorialAcademyTab,
+} from '../tutorials/LiveTutorialAcademyModal';
+import type { TutorialLessonId } from '../tutorials/tutorialCurriculum';
+import {
   CloudflareRealtimeSfuTransport,
   fetchSfuProvidersStatus,
   LiveKitSfuTransport,
@@ -81,13 +111,24 @@ import {
   LightBoxSubscriptionCard,
   type LightBoxSubscriptionSnapshot,
 } from './LightBoxSubscriptionCard';
+import {
+  LiveCommerceCardWall,
+  type StageCardOrderPayload,
+  type StageCardUpdatePayload,
+} from './LiveCommerceCardWall';
+import {
+  EVENT_THEATER_PRESETS,
+  extractYoutubeVideoId,
+  YoutubeTheaterStage,
+} from './YoutubeTheaterStage';
 
 export type LiveRoomScenario =
   | 'live_commerce'
   | 'elder_care'
   | 'baby_watch'
   | 'personal_shop'
-  | 'meeting';
+  | 'meeting'
+  | 'event_theater';
 
 export type LiveParticipantRole = 'host' | 'cohost' | 'viewer';
 
@@ -98,6 +139,12 @@ interface LiveRoomParticipant {
   joinedAt: string;
   micMuted: boolean;
   camOff: boolean;
+  cameraLabel?: string;
+  featuredItemTitle?: string;
+  featuredItemPrice?: number;
+  featuredItemStock?: string;
+  referralCode?: string;
+  cardOrderCount?: number;
 }
 
 interface LiveChatMessage {
@@ -143,6 +190,11 @@ interface PublicLiveRoomSnapshot {
   likeCount?: number;
   sfuEngine?: LiveSfuEngine;
   cloudflareTracks?: Record<string, CloudflarePeerTrackBundle>;
+  broadcastMode?: 'webrtc' | 'youtube_theater';
+  youtubeVideoId?: string | null;
+  eventTypeLabel?: string;
+  disableCohost?: boolean;
+  checkedInUsers?: Array<{ peerId: string; displayName: string; checkedInAt: string }>;
 }
 
 export interface LightBoxLiveRoomViewProps {
@@ -163,6 +215,10 @@ export interface LightBoxLiveRoomViewProps {
   accountKey?: string;
   /** True when HQ supervisor enters a live Mall booth in silent patrol mode */
   supervisorMode?: boolean;
+  /** Optional Starlight Mall booth ID so orders inside the live room also sync into ERP booth orders */
+  mallBoothId?: string;
+  /** Optional Starlight Mall booth owner/referrer code */
+  mallOwnerCode?: string;
   latestItem?: LightBoxMediaItem | null;
   /** Optional callback to grab the live optical LightBox canvas+mic stream when embedded in LightBox */
   getLightBoxHostStream?: () => MediaStream | null;
@@ -226,6 +282,15 @@ const SCENARIO_PRESETS: Array<{
     autoApproveDefault: true,
     icon: Briefcase,
   },
+  {
+    id: 'event_theater',
+    label: '大型活動／比賽劇院轉播（YouTube 4K）',
+    shortLabel: '4K 劇院轉播',
+    defaultTitle: '年度賽事・4K 劇院實況轉播',
+    desc: '比賽轉播、會員大會、公司交接典禮專用！貼上 YouTube 直播或錄影網址，一鍵純單向 4K 轉播＋免費雲端留檔＋線上簽到',
+    autoApproveDefault: false,
+    icon: Tv,
+  },
 ];
 
 const RTC_CONFIG: RTCConfiguration = {
@@ -260,53 +325,53 @@ const QUALITY_PRESET_CONFIG: Record<LiveQualityPreset, QualityPresetConfig> = {
     id: 'ultra_low',
     label: '極速零延遲',
     shortLabel: '極速',
-    specLabel: '720p · 30fps · 1.8M',
-    desc: '將緩衝壓至毫秒級並優先維持流暢幀率，最適合雙向視訊通話、長輩照護與即時對話。',
+    specLabel: '720p · 30fps · 2.0M',
+    desc: '將緩衝壓至 30ms 並優先維持流暢 30fps，最適合雙向視訊通話、長輩照護與即時對話。',
     width: 1280,
     height: 720,
     frameRate: 30,
-    maxBitrate: 1_800_000,
+    maxBitrate: 2_000_000,
     degradationPreference: 'maintain-framerate',
     contentHint: 'motion',
-    playoutDelaySec: 0.04,
-    jitterBufferMs: 40,
+    playoutDelaySec: 0.03,
+    jitterBufferMs: 30,
   },
   hd_balanced: {
     id: 'hd_balanced',
-    label: '標準高清',
+    label: '高清流暢 720p（推薦）',
     shortLabel: '高清',
-    specLabel: '720p · 30fps · 2.5M',
-    desc: '兼顧清晰度與行動網路穩定度，適合戶外 4G/5G 直播或一般走動介紹。',
+    specLabel: '720p · 30fps · 2.8M',
+    desc: '兼顧清晰度與零殘影 30fps 動作流暢度，桌機與手機室內鏡頭最穩最清晰。',
     width: 1280,
     height: 720,
     frameRate: 30,
-    maxBitrate: 2_500_000,
+    maxBitrate: 2_800_000,
     degradationPreference: 'balanced',
-    contentHint: 'detail',
-    playoutDelaySec: 0.08,
-    jitterBufferMs: 80,
+    contentHint: 'motion',
+    playoutDelaySec: 0.04,
+    jitterBufferMs: 40,
   },
   uhd_1080p: {
     id: 'uhd_1080p',
     label: '超清 1080p',
     shortLabel: '1080p',
-    specLabel: '1080p · 30fps · 4.2M',
-    desc: '鎖定高解析度與高碼率細節銳利輸出，最適合商品特寫、珠寶工藝、生鮮精品帶貨。',
+    specLabel: '1080p · 30fps · 4.0M',
+    desc: '適合光線充足之高階鏡頭與商品細節特寫帶貨，兼顧 1080p 銳利度與流暢動態。',
     width: 1920,
     height: 1080,
     frameRate: 30,
-    maxBitrate: 4_200_000,
-    degradationPreference: 'maintain-resolution',
-    contentHint: 'detail',
-    playoutDelaySec: 0.1,
-    jitterBufferMs: 100,
+    maxBitrate: 4_000_000,
+    degradationPreference: 'balanced',
+    contentHint: 'motion',
+    playoutDelaySec: 0.05,
+    jitterBufferMs: 50,
   },
 };
 
 const QUALITY_PRESET_ORDER: LiveQualityPreset[] = ['ultra_low', 'hd_balanced', 'uhd_1080p'];
 
 function getDefaultQualityForScenario(sc: LiveRoomScenario): LiveQualityPreset {
-  return sc === 'live_commerce' || sc === 'personal_shop' ? 'uhd_1080p' : 'ultra_low';
+  return sc === 'live_commerce' || sc === 'personal_shop' ? 'hd_balanced' : 'ultra_low';
 }
 
 function applyTrackContentHints(stream: MediaStream, preset: LiveQualityPreset): void {
@@ -382,6 +447,7 @@ async function applySenderQualityParameters(
         ...params.encodings[0],
         maxBitrate: cfg.maxBitrate,
         maxFramerate: cfg.frameRate,
+        scaleResolutionDownBy: 1,
         priority: 'high',
         networkPriority: 'high',
       };
@@ -521,7 +587,10 @@ interface RemoteVideoTileProps {
   compact?: boolean;
   compactHint?: string;
   showNameplate?: boolean;
+  hideOverlayText?: boolean;
   nameplatePosition?: TileNameplatePosition;
+  videoFilter?: string;
+  speakerVolume?: number;
   onClick?: () => void;
 }
 
@@ -539,7 +608,10 @@ const RemoteVideoTile: React.FC<RemoteVideoTileProps> = ({
   compact = false,
   compactHint,
   showNameplate = false,
+  hideOverlayText = false,
   nameplatePosition = 'top-left',
+  videoFilter,
+  speakerVolume = 0.72,
   onClick,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -551,11 +623,52 @@ const RemoteVideoTile: React.FC<RemoteVideoTileProps> = ({
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
+    let cancelled = false;
+    el.muted = isMutedAudio;
+    el.volume = Math.max(0, Math.min(1, speakerVolume));
     if (el.srcObject !== stream) {
       el.srcObject = stream;
     }
-    void el.play().catch(() => {});
-  }, [stream]);
+    const tryPlay = () => {
+      if (cancelled) return;
+      el.muted = isMutedAudio;
+      el.volume = Math.max(0, Math.min(1, speakerVolume));
+      const p = el.play();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => {
+          if (cancelled) return;
+          if (!el.muted) {
+            el.muted = true;
+            el.play().catch(() => {});
+          }
+        });
+      }
+    };
+    const onReady = () => {
+      if (el.videoWidth > 0 && !remoteCamOff) {
+        setHasLiveVideo(true);
+      }
+      tryPlay();
+    };
+    el.addEventListener('loadedmetadata', onReady);
+    el.addEventListener('canplay', onReady);
+    tryPlay();
+    const rafId = window.requestAnimationFrame(tryPlay);
+    const retryId = window.setTimeout(tryPlay, 180);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(retryId);
+      el.removeEventListener('loadedmetadata', onReady);
+      el.removeEventListener('canplay', onReady);
+      try {
+        el.pause();
+      } catch {
+        // ignore
+      }
+      el.srcObject = null;
+    };
+  }, [stream, isMutedAudio, speakerVolume, remoteCamOff]);
 
   useEffect(() => {
     const checkTracks = () => {
@@ -585,8 +698,8 @@ const RemoteVideoTile: React.FC<RemoteVideoTileProps> = ({
   }, [stream]);
 
   const showAudioFallback = remoteCamOff || !hasLiveVideo;
-  const shouldRenderNameplate = !fullBleed || showNameplate;
-  const shouldRenderKick = canRevoke && onRevoke && (!fullBleed || showNameplate);
+  const shouldRenderNameplate = !hideOverlayText && (!fullBleed || showNameplate);
+  const shouldRenderKick = canRevoke && onRevoke && !hideOverlayText && (!fullBleed || showNameplate);
   const posClass = getNameplatePositionClass(nameplatePosition, compact);
 
   return (
@@ -607,6 +720,7 @@ const RemoteVideoTile: React.FC<RemoteVideoTileProps> = ({
         autoPlay
         playsInline
         muted={isMutedAudio}
+        style={videoFilter ? { filter: videoFilter } : undefined}
         className={`w-full h-full object-cover ${showAudioFallback ? 'opacity-0' : 'opacity-100'}`}
       />
 
@@ -679,7 +793,7 @@ const RemoteVideoTile: React.FC<RemoteVideoTileProps> = ({
         </div>
       )}
 
-      {remoteMicMuted && !shouldRenderNameplate && (
+      {remoteMicMuted && !shouldRenderNameplate && !hideOverlayText && (
         <div
           className={`absolute ${
             compact ? 'bottom-1.5 right-1.5 p-1' : 'bottom-3 left-3 px-2.5 py-1'
@@ -690,7 +804,7 @@ const RemoteVideoTile: React.FC<RemoteVideoTileProps> = ({
         </div>
       )}
 
-      {canRevoke && onRevoke && !compact && !fullBleed && (
+      {canRevoke && onRevoke && !compact && !fullBleed && !hideOverlayText && (
         <button
           type="button"
           onClick={(e) => {
@@ -719,6 +833,7 @@ interface LocalVideoSurfaceProps {
   compact?: boolean;
   compactHint?: string;
   showNameplate?: boolean;
+  hideOverlayText?: boolean;
   nameplatePosition?: TileNameplatePosition;
   onClick?: () => void;
 }
@@ -736,6 +851,7 @@ const LocalVideoSurface: React.FC<LocalVideoSurfaceProps> = ({
   compact = false,
   compactHint,
   showNameplate = false,
+  hideOverlayText = false,
   nameplatePosition = 'top-left',
   onClick,
 }) => {
@@ -744,15 +860,41 @@ const LocalVideoSurface: React.FC<LocalVideoSurfaceProps> = ({
   useEffect(() => {
     const el = videoRef.current;
     if (!el) return;
+    let cancelled = false;
+    el.muted = true;
+    if (!stream) {
+      el.srcObject = null;
+      return;
+    }
     if (el.srcObject !== stream) {
       el.srcObject = stream;
     }
-    if (stream) {
+    const tryPlay = () => {
+      if (cancelled) return;
+      el.muted = true;
       void el.play().catch(() => {});
-    }
+    };
+    el.addEventListener('loadedmetadata', tryPlay);
+    el.addEventListener('canplay', tryPlay);
+    tryPlay();
+    const rafId = window.requestAnimationFrame(tryPlay);
+    const retryId = window.setTimeout(tryPlay, 180);
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(retryId);
+      el.removeEventListener('loadedmetadata', tryPlay);
+      el.removeEventListener('canplay', tryPlay);
+      try {
+        el.pause();
+      } catch {
+        // ignore
+      }
+      el.srcObject = null;
+    };
   }, [stream, camOff]);
 
-  const shouldRenderNameplate = !fullBleed || showNameplate;
+  const shouldRenderNameplate = !hideOverlayText && (!fullBleed || showNameplate);
   const posClass = getNameplatePositionClass(nameplatePosition, compact);
 
   return (
@@ -809,7 +951,7 @@ const LocalVideoSurface: React.FC<LocalVideoSurfaceProps> = ({
           )}
         </div>
       )}
-      {micMuted && !fullBleed && (
+      {micMuted && !fullBleed && !hideOverlayText && (
         <div
           className={`absolute ${
             compact ? 'top-1.5 right-1.5 p-1' : 'bottom-2.5 right-2.5 px-2 py-1'
@@ -832,6 +974,8 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
   defaultDisplayName = '',
   accountKey = '',
   supervisorMode = false,
+  mallBoothId = '',
+  mallOwnerCode = '',
   latestItem = null,
   getLightBoxHostStream,
   onExit,
@@ -872,6 +1016,11 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
   );
   const [joinRoomIdInput, setJoinRoomIdInput] = useState(cleanInitialRoomId);
   const [autoApproveCohost, setAutoApproveCohost] = useState(initialScenarioMeta.autoApproveDefault);
+  const [theaterYoutubeUrl, setTheaterYoutubeUrl] = useState('');
+  const [theaterEventType, setTheaterEventType] = useState<string>('比賽轉播');
+  const [theaterDisableCohost, setTheaterDisableCohost] = useState(true);
+  const [theaterSidebarHidden, setTheaterSidebarHidden] = useState(false);
+  const broadcastModeRef = useRef<'webrtc' | 'youtube_theater'>('webrtc');
   const [roomPreviewInfo, setRoomPreviewInfo] = useState<{
     exists: boolean;
     title?: string;
@@ -887,6 +1036,11 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [errorNotice, setErrorNotice] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
+  const [stageDisplayMode, setStageDisplayMode] = useState<'stage' | 'catalog'>('stage');
+  const [focusedStagePeerId, setFocusedStagePeerId] = useState<string | null>(null);
+  const [isDesktopStage, setIsDesktopStage] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
 
   // Local Media & Call Controls
   const [micMuted, setMicMuted] = useState(false);
@@ -908,6 +1062,9 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
   const [sfuPreference, setSfuPreference] = useState<LiveSfuEnginePreference>('auto');
   const [subscription, setSubscription] = useState<LightBoxSubscriptionSnapshot | null>(null);
   const [isHqAdmin, setIsHqAdmin] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [tutorialLesson, setTutorialLesson] = useState<TutorialLessonId>('tri_engine');
+  const [tutorialTab, setTutorialTab] = useState<TutorialAcademyTab>('interactive');
   const [hqWarningBanner, setHqWarningBanner] = useState<{
     message: string;
     issuerName: string;
@@ -945,6 +1102,27 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
   const [productCollapsed, setProductCollapsed] = useState(false);
   const [beautyLight, setBeautyLight] = useState<BeautyLightSettings>(() => ({
     ...DEFAULT_BEAUTY_LIGHT,
+  }));
+  const [videoTunerOpen, setVideoTunerOpen] = useState(false);
+  const [videoTunerState, setVideoTunerState] = useState<VideoTunerState>(() => ({
+    ...DEFAULT_VIDEO_TUNER_STATE,
+  }));
+  const [cinemaStageMode, setCinemaStageMode] = useState(false);
+  const [cinemaShowSidebar, setCinemaShowSidebar] = useState(false);
+  const [compactSixInchMode, setCompactSixInchMode] = useState(true);
+  const [compactOrientation, setCompactOrientation] = useState<'portrait' | 'landscape'>('portrait');
+  const [stageTextExpanded, setStageTextExpanded] = useState(false);
+  const [stageSidebarOpen, setStageSidebarOpen] = useState(false);
+  // Mobile & Desktop 4-edge three-line (☰) collapsible drawers: Top / Bottom / Left / Right (default all collapsed for pure crisp video)
+  const [mobileEdgeTop, setMobileEdgeTop] = useState(false);
+  const [mobileEdgeBottom, setMobileEdgeBottom] = useState(false);
+  const [mobileEdgeLeft, setMobileEdgeLeft] = useState(false);
+  const [mobileEdgeRight, setMobileEdgeRight] = useState(false);
+  const [desktopEdgeTop, setDesktopEdgeTop] = useState(false);
+  const [desktopEdgeBottom, setDesktopEdgeBottom] = useState(false);
+  const [audioPanelOpen, setAudioPanelOpen] = useState(false);
+  const [voiceDspConfig, setVoiceDspConfig] = useState<VoiceDspConfig>(() => ({
+    ...DEFAULT_VOICE_DSP_CONFIG,
   }));
 
   // Connection Health, Reconnect & Floating Like Hearts
@@ -1003,6 +1181,8 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
   const sfuTransportRef = useRef<UnifiedSfuTransport | null>(null);
   const activeSfuEngineRef = useRef<LiveSfuEngine>('mesh');
   const localStreamRef = useRef<MediaStream | null>(null);
+  const voiceDspRef = useRef<VoiceCleanDspSession | null>(null);
+  const voiceDspConfigRef = useRef<VoiceDspConfig>(voiceDspConfig);
   const ownsLocalStreamRef = useRef<boolean>(false);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const virtualRafRef = useRef<number | null>(null);
@@ -1035,6 +1215,41 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
     phaseRef.current = phase;
     onPhaseChange?.(phase);
   }, [onPhaseChange, phase]);
+
+  // Match CSS `@container lbx-live (min-width: 1024px)` so only ONE stage mounts `<video>` elements
+  useEffect(() => {
+    const syncStage = (width: number) => {
+      if (width > 0) {
+        setIsDesktopStage(width >= 1024);
+      }
+    };
+    const el = rootRef.current;
+    if (el) {
+      syncStage(el.clientWidth || el.getBoundingClientRect().width);
+    } else if (typeof window !== 'undefined') {
+      syncStage(window.innerWidth);
+    }
+
+    let ro: ResizeObserver | null = null;
+    if (el && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          syncStage(entry.contentRect.width);
+        }
+      });
+      ro.observe(el);
+    }
+
+    const handleWindowResize = () => {
+      const target = rootRef.current;
+      syncStage(target ? target.clientWidth : window.innerWidth);
+    };
+    window.addEventListener('resize', handleWindowResize);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener('resize', handleWindowResize);
+    };
+  }, [phase]);
 
   useEffect(() => {
     chimeEnabledRef.current = chimeEnabled;
@@ -1254,6 +1469,10 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
       window.cancelAnimationFrame(virtualRafRef.current);
       virtualRafRef.current = null;
     }
+    if (voiceDspRef.current) {
+      voiceDspRef.current.dispose(true);
+      voiceDspRef.current = null;
+    }
     if (localStreamRef.current && ownsLocalStreamRef.current) {
       localStreamRef.current.getTracks().forEach((tr) => tr.stop());
     }
@@ -1342,12 +1561,21 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
       const streamToPublish =
         role === 'host' || role === 'cohost' ? localStreamRef.current : null;
 
+      const activeCfg = QUALITY_PRESET_CONFIG[qualityPresetRef.current];
+      const initialEncodingProfile = {
+        maxBitrate: activeCfg.maxBitrate,
+        maxFramerate: activeCfg.frameRate,
+        degradationPreference: activeCfg.degradationPreference,
+        contentHint: activeCfg.contentHint,
+      };
+
       try {
         if (engine === 'cloudflare') {
           const cf = new CloudflareRealtimeSfuTransport({
             apiOrigin: effectiveLiveOrigin,
             roomId: snapshot.roomId,
             peerId,
+            initialEncodingProfile,
             onRemoteStreamsChange: (streams) => setRemoteStreams(streams),
             onPublishedTracks: (sessionId, tracks) => {
               sendWs({ type: 'sfu:cf:announce', sessionId, tracks });
@@ -1364,6 +1592,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
             apiOrigin: effectiveLiveOrigin,
             roomId: snapshot.roomId,
             peerId,
+            initialEncodingProfile,
             onRemoteStreamsChange: (streams) => setRemoteStreams(streams),
             onError: (msg) => setStatusNotice(msg),
           });
@@ -1427,24 +1656,35 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                     frameRate: { ideal: presetCfg.frameRate, max: presetCfg.frameRate },
                     facingMode: { ideal: targetFacing },
                   },
-            audio: {
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            },
+            audio: buildCleanAudioConstraints(
+              voiceDspConfigRef.current.mode,
+              voiceDspConfigRef.current.deviceId
+            ),
           });
-          applyTrackContentHints(stream, activePreset);
-          localStreamRef.current = stream;
+          // Route microphone audio through WebAudio Noise-Reduction & Anti-Echo DSP
+          let outboundStream = stream;
+          const rawAudio = stream.getAudioTracks()[0];
+          if (rawAudio) {
+            const dsp = new VoiceCleanDspSession(rawAudio, voiceDspConfigRef.current);
+            voiceDspRef.current = dsp;
+            const processedTracks = [
+              ...stream.getVideoTracks(),
+              dsp.outputTrack,
+            ];
+            outboundStream = new MediaStream(processedTracks);
+          }
+          applyTrackContentHints(outboundStream, activePreset);
+          localStreamRef.current = outboundStream;
           ownsLocalStreamRef.current = true;
-          setLocalStream(stream);
+          setLocalStream(outboundStream);
           if (localVideoRef.current) {
-            localVideoRef.current.srcObject = stream;
+            localVideoRef.current.srcObject = outboundStream;
             void localVideoRef.current.play().catch(() => {});
           }
           setMicMuted(false);
           setCamOff(mode === 'cohost-audio');
           setIsUsingVirtualFallback(false);
-          return stream;
+          return outboundStream;
         } catch {
           // Fall through to audio-only or virtual studio fallback
           if (mode === 'cohost-audio') {
@@ -1675,6 +1915,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
         setReconnectAttempt(0);
 
         if (mode === 'create' && !isReconnect) {
+          const isCreatingTheater = scenario === 'event_theater';
           ws.send(
             JSON.stringify({
               type: 'room:create',
@@ -1682,9 +1923,13 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
               title: roomTitleInput.trim() || '光匣即時直播與視訊對話間',
               scenario,
               displayName: displayName.trim() || '主播',
-              autoApproveCohost,
-              sfuEngine: sfuPreference,
+              autoApproveCohost: isCreatingTheater ? false : autoApproveCohost,
+              sfuEngine: isCreatingTheater ? 'mesh' : sfuPreference,
               accountKey: resolvedAccountKey,
+              broadcastMode: isCreatingTheater ? 'youtube_theater' : 'webrtc',
+              youtubeUrl: isCreatingTheater ? theaterYoutubeUrl.trim() : undefined,
+              eventTypeLabel: isCreatingTheater ? theaterEventType : undefined,
+              disableCohost: isCreatingTheater ? theaterDisableCohost : false,
             })
           );
         } else {
@@ -1729,6 +1974,8 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
           const token = typeof data.hostToken === 'string' ? data.hostToken : '';
           const snapshot = data.room as PublicLiveRoomSnapshot;
           const resolvedEngine: LiveSfuEngine = snapshot.sfuEngine || 'mesh';
+          const isTheater = snapshot.broadcastMode === 'youtube_theater';
+          broadcastModeRef.current = isTheater ? 'youtube_theater' : 'webrtc';
           myPeerIdRef.current = pid;
           myRoleRef.current = 'host';
           hostTokenRef.current = token;
@@ -1739,7 +1986,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
           setRoomState(snapshot);
           setPhase('live');
 
-          if (resolvedEngine !== 'mesh') {
+          if (!isTheater && resolvedEngine !== 'mesh') {
             void startSfuTransport(snapshot, pid, 'host');
           }
 
@@ -1750,7 +1997,13 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
             typeof data.policyNotice === 'string' && data.policyNotice.trim()
               ? data.policyNotice.trim()
               : '';
-          if (policyNotice) {
+          if (isTheater) {
+            setStatusNotice(
+              snapshot.youtubeVideoId
+                ? '已開啟 4K 劇院單向轉播廳（未佔用本機鏡頭，可安心用 OBS 推流）！點擊「分享 QR Code」即可邀全場入場。'
+                : '已開啟 4K 劇院轉播廳！請貼上您的 YouTube 直播或錄影網址即可同步全場放映。'
+            );
+          } else if (policyNotice) {
             setStatusNotice(policyNotice);
           } else if (stageWidth >= 1024) {
             setQrModalOpen(true);
@@ -1774,6 +2027,8 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
           const role = (data.role as LiveParticipantRole) || 'viewer';
           const snapshot = data.room as PublicLiveRoomSnapshot;
           const resolvedEngine: LiveSfuEngine = snapshot.sfuEngine || 'mesh';
+          const isTheater = snapshot.broadcastMode === 'youtube_theater';
+          broadcastModeRef.current = isTheater ? 'youtube_theater' : 'webrtc';
           myPeerIdRef.current = pid;
           myRoleRef.current = role;
           activeRoomIdRef.current = snapshot.roomId;
@@ -1783,7 +2038,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
           setRoomState(snapshot);
           setPhase('live');
 
-          if (resolvedEngine !== 'mesh') {
+          if (!isTheater && resolvedEngine !== 'mesh') {
             void startSfuTransport(snapshot, pid, role);
           }
 
@@ -1793,6 +2048,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
               playLiveChime('reconnect');
             }
             if (
+              !isTheater &&
               resolvedEngine === 'mesh' &&
               (role === 'host' || role === 'cohost') &&
               localStreamRef.current
@@ -1878,8 +2134,10 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
             playLiveChime('join');
           }
           if (
+            broadcastModeRef.current !== 'youtube_theater' &&
             activeSfuEngineRef.current === 'mesh' &&
             (myRoleRef.current === 'host' || myRoleRef.current === 'cohost') &&
+            localStreamRef.current &&
             newcomer.peerId !== myPeerIdRef.current
           ) {
             void sendOfferToPeer(newcomer.peerId);
@@ -2074,6 +2332,9 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
       startSfuTransport,
       stopLocalMedia,
       supervisorMode,
+      theaterDisableCohost,
+      theaterEventType,
+      theaterYoutubeUrl,
     ]
   );
 
@@ -2084,13 +2345,14 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
       setStatusNotice(null);
       setPhase('connecting');
 
-      if (mode === 'create') {
+      // Skip capturing webcam/mic when launching a YouTube 4K Theater room so OBS keeps exclusive camera access
+      if (mode === 'create' && scenario !== 'event_theater') {
         await acquirePublishStream('host');
       }
 
       openLiveSocket(mode, targetRoomId, false);
     },
-    [acquirePublishStream, cleanupSession, openLiveSocket]
+    [acquirePublishStream, cleanupSession, openLiveSocket, scenario]
   );
 
   // Auto-enter live room silently when launched from HQ Supervision Console
@@ -2111,6 +2373,9 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
   const handleToggleMic = () => {
     const next = !micMuted;
     setMicMuted(next);
+    if (voiceDspRef.current) {
+      voiceDspRef.current.setEnabled(!next);
+    }
     if (localStreamRef.current) {
       localStreamRef.current.getAudioTracks().forEach((tr) => {
         tr.enabled = !next;
@@ -2262,11 +2527,321 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
           applyLowLatencyReceiverHints(receiver, nextPreset)
         );
       });
+      if (sfuTransportRef.current) {
+        jobs.push(
+          sfuTransportRef.current
+            .applyVideoEncodingProfile({
+              maxBitrate: cfg.maxBitrate,
+              maxFramerate: cfg.frameRate,
+              degradationPreference: cfg.degradationPreference,
+              contentHint: cfg.contentHint,
+            })
+            .catch(() => {})
+        );
+      }
       await Promise.all(jobs);
       setStatusNotice(`已即時切換為「${cfg.label}」（${cfg.specLabel} · 不斷線）`);
     } finally {
       setSwitchingQuality(false);
     }
+  };
+
+  /**
+   * Fine-grained one-click desktop video tuning: updates live camera constraints,
+   * WebRTC sender bitrate/degradationPreference, receiver jitter buffer, and SFU profile.
+   */
+  const handleApplyDesktopVideoTuning = async (
+    next: VideoTunerState,
+    notice?: string
+  ) => {
+    setVideoTunerState(next);
+    if (phase !== 'live') return;
+
+    const stream = localStreamRef.current;
+    if (stream) {
+      const videoTrack = stream.getVideoTracks()[0];
+      if (videoTrack) {
+        try {
+          if ('contentHint' in videoTrack) {
+            (videoTrack as MediaStreamTrack & { contentHint: string }).contentHint =
+              next.contentHint;
+          }
+        } catch {
+          // ignore
+        }
+        if (!isUsingVirtualFallback && typeof videoTrack.applyConstraints === 'function') {
+          try {
+            await videoTrack.applyConstraints({
+              width: { ideal: next.width },
+              height: { ideal: next.height },
+              frameRate: { ideal: next.frameRate, max: next.frameRate },
+            });
+          } catch {
+            // camera keeps closest supported resolution/fps
+          }
+        }
+      }
+    }
+
+    const jobs: Promise<void>[] = [];
+    pcsRef.current.forEach((pc) => {
+      const videoSender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+      if (videoSender) {
+        jobs.push(
+          (async () => {
+            try {
+              const params = videoSender.getParameters();
+              if (!params.encodings || params.encodings.length === 0) {
+                params.encodings = [{}];
+              }
+              params.degradationPreference = next.degradationPreference;
+              params.encodings[0] = {
+                ...params.encodings[0],
+                maxBitrate: next.maxBitrate,
+                maxFramerate: next.frameRate,
+                scaleResolutionDownBy: 1,
+                priority: 'high',
+                networkPriority: 'high',
+              };
+              await videoSender.setParameters(params);
+            } catch {
+              // ignore
+            }
+          })()
+        );
+      }
+      pc.getReceivers().forEach((receiver) => {
+        const r = receiver as RTCRtpReceiver & {
+          playoutDelayHint?: number;
+          jitterBufferTarget?: number;
+        };
+        try {
+          if ('playoutDelayHint' in r) r.playoutDelayHint = next.playoutDelaySec;
+          if ('jitterBufferTarget' in r) r.jitterBufferTarget = next.jitterBufferMs;
+        } catch {
+          // ignore
+        }
+      });
+    });
+
+    if (sfuTransportRef.current) {
+      jobs.push(
+        sfuTransportRef.current
+          .applyVideoEncodingProfile({
+            maxBitrate: next.maxBitrate,
+            maxFramerate: next.frameRate,
+            degradationPreference: next.degradationPreference,
+            contentHint: next.contentHint,
+          })
+          .catch(() => {})
+      );
+    }
+
+    await Promise.all(jobs);
+    if (notice) setStatusNotice(notice);
+  };
+
+  const replaceLocalCameraTrackWithConstraints = async (
+    videoConstraints: MediaTrackConstraints,
+    state: VideoTunerState,
+    successNotice: string
+  ) => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return;
+    setSwitchingCamera(true);
+    try {
+      const nextVideoStream = await navigator.mediaDevices.getUserMedia({
+        video: videoConstraints,
+        audio: false,
+      });
+      const newVideoTrack = nextVideoStream.getVideoTracks()[0];
+      if (!newVideoTrack) return;
+      newVideoTrack.enabled = !camOff;
+      try {
+        if ('contentHint' in newVideoTrack) {
+          (newVideoTrack as MediaStreamTrack & { contentHint: string }).contentHint =
+            state.contentHint;
+        }
+      } catch {
+        // ignore
+      }
+
+      const existingAudioTracks = localStreamRef.current
+        ? localStreamRef.current.getAudioTracks()
+        : [];
+      const oldVideoTracks = localStreamRef.current
+        ? localStreamRef.current.getVideoTracks()
+        : [];
+      if (ownsLocalStreamRef.current) {
+        oldVideoTracks.forEach((tr) => tr.stop());
+      }
+
+      const combinedStream = new MediaStream([newVideoTrack, ...existingAudioTracks]);
+      localStreamRef.current = combinedStream;
+      ownsLocalStreamRef.current = true;
+      setLocalStream(combinedStream);
+      setIsUsingVirtualFallback(false);
+
+      const replaceJobs: Promise<void>[] = [];
+      pcsRef.current.forEach((pc) => {
+        const videoSender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+        if (videoSender) {
+          replaceJobs.push(videoSender.replaceTrack(newVideoTrack).catch(() => {}));
+        } else {
+          try {
+            pc.addTrack(newVideoTrack, combinedStream);
+          } catch {
+            // ignore
+          }
+        }
+      });
+      if (sfuTransportRef.current) {
+        replaceJobs.push(sfuTransportRef.current.replaceVideoTrack(newVideoTrack).catch(() => {}));
+      }
+      await Promise.all(replaceJobs);
+      await handleApplyDesktopVideoTuning(state, successNotice);
+    } catch {
+      setStatusNotice('無法開啟指定攝影機，請確認鏡頭未被其他程式佔用');
+    } finally {
+      setSwitchingCamera(false);
+    }
+  };
+
+  const handleSwitchCameraDevice = async (deviceId: string, state: VideoTunerState) => {
+    await replaceLocalCameraTrackWithConstraints(
+      {
+        deviceId: { exact: deviceId },
+        width: { ideal: state.width },
+        height: { ideal: state.height },
+        frameRate: { ideal: state.frameRate, max: state.frameRate },
+      },
+      state,
+      '已無縫切換攝影機鏡頭（不斷線）'
+    );
+  };
+
+  const handleResetCameraStream = async (state: VideoTunerState) => {
+    const currentTrack = localStreamRef.current?.getVideoTracks()?.[0];
+    const currentDeviceId =
+      currentTrack && typeof currentTrack.getSettings === 'function'
+        ? currentTrack.getSettings().deviceId
+        : undefined;
+    await replaceLocalCameraTrackWithConstraints(
+      {
+        ...(currentDeviceId ? { deviceId: { ideal: currentDeviceId } } : {}),
+        width: { ideal: state.width },
+        height: { ideal: state.height },
+        frameRate: { ideal: state.frameRate, max: state.frameRate },
+      },
+      state,
+      '已重新對焦並重整攝影機影像流'
+    );
+  };
+
+  const handleToggleCinemaStage = async (enable: boolean) => {
+    setCinemaStageMode(enable);
+    setCinemaShowSidebar(false);
+    if (enable) {
+      setCompactSixInchMode(false);
+      setStageDisplayMode('stage');
+      await handleApplyDesktopVideoTuning(
+        { ...CINEMA_MASTER_PRESET_STATE },
+        '已開啟「電影大銀幕」：2K/4K 電影高碼率＋GPU 光學銳化已生效'
+      );
+    } else {
+      await handleApplyDesktopVideoTuning(
+        { ...DEFAULT_VIDEO_TUNER_STATE },
+        '已返回標準舞台模式'
+      );
+    }
+  };
+
+  const handleToggleCompactSixInch = async (enable: boolean) => {
+    setCompactSixInchMode(enable);
+    if (enable) {
+      setCinemaStageMode(false);
+      setStageDisplayMode('stage');
+      setStageTextExpanded(false);
+      setStageSidebarOpen(false);
+      await handleApplyDesktopVideoTuning(
+        {
+          ...videoTunerState,
+          gpuSharpen: Math.max(1, videoTunerState.gpuSharpen) as 1 | 2,
+        },
+        '已開啟「6 吋手機清晰大舞台」：像素濃縮如手機大小般清晰，文字與聊天側欄已收合，點按鈕即可展開！'
+      );
+    } else {
+      setStatusNotice('已還原全寬大舞台大小');
+    }
+  };
+
+  const handleUpdateVoiceDspConfig = async (next: VoiceDspConfig, notice?: string) => {
+    voiceDspConfigRef.current = next;
+    setVoiceDspConfig(next);
+    if (voiceDspRef.current) {
+      voiceDspRef.current.updateConfig(next);
+    }
+    if (notice) setStatusNotice(notice);
+  };
+
+  const handleSwitchMicrophone = async (deviceId: string, label: string) => {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return;
+    try {
+      const nextCfg: VoiceDspConfig = { ...voiceDspConfigRef.current, deviceId };
+      const micStream = await navigator.mediaDevices.getUserMedia({
+        audio: buildCleanAudioConstraints(nextCfg.mode, deviceId),
+        video: false,
+      });
+      const rawTrack = micStream.getAudioTracks()[0];
+      if (!rawTrack) return;
+      rawTrack.enabled = !micMuted;
+
+      if (voiceDspRef.current) {
+        voiceDspRef.current.dispose(true);
+      }
+      const nextDsp = new VoiceCleanDspSession(rawTrack, nextCfg);
+      nextDsp.setEnabled(!micMuted);
+      voiceDspRef.current = nextDsp;
+      voiceDspConfigRef.current = nextCfg;
+      setVoiceDspConfig(nextCfg);
+
+      const newOutTrack = nextDsp.outputTrack;
+      const existingVideos = localStreamRef.current ? localStreamRef.current.getVideoTracks() : [];
+      const combined = new MediaStream([...existingVideos, newOutTrack]);
+      localStreamRef.current = combined;
+      setLocalStream(combined);
+
+      const jobs: Promise<void>[] = [];
+      pcsRef.current.forEach((pc) => {
+        const audioSender = pc.getSenders().find((s) => s.track && s.track.kind === 'audio');
+        if (audioSender) {
+          jobs.push(audioSender.replaceTrack(newOutTrack).catch(() => {}));
+        }
+      });
+      if (sfuTransportRef.current?.replaceAudioTrack) {
+        jobs.push(sfuTransportRef.current.replaceAudioTrack(newOutTrack).catch(() => {}));
+      }
+      await Promise.all(jobs);
+      setStatusNotice(`已切換收音麥克風：${label}（不斷線）`);
+    } catch {
+      setStatusNotice('無法開啟指定麥克風，請確認裝置權限');
+    }
+  };
+
+  const handleQuickCinemaGrade = async (grade: CinemaGradeMode) => {
+    const labelMap: Record<CinemaGradeMode, string> = {
+      off: '劇院原色',
+      master_4k: '4K 銳利母帶',
+      hollywood_film: '好萊塢膠片',
+      imax_scope: '2.39:1 寬銀幕',
+    };
+    await handleApplyDesktopVideoTuning(
+      {
+        ...videoTunerState,
+        cinemaGrade: grade,
+        gpuSharpen: grade === 'off' ? 1 : 2,
+      },
+      `電影大銀幕風格：${labelMap[grade]}`
+    );
   };
 
   const handleRequestCohost = (mediaKind: 'video' | 'audio') => {
@@ -2373,7 +2948,30 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
     });
   }, [remoteStreams, roomState]);
 
-  const showLocalTile = myRole === 'host' || myRole === 'cohost';
+  const isTheaterRoom = roomState?.broadcastMode === 'youtube_theater';
+  const isCohostDisabled = Boolean(roomState?.disableCohost || isTheaterRoom);
+  const checkedInUsers = roomState?.checkedInUsers || [];
+  const hasCheckedIn = checkedInUsers.some((u) => u.peerId === myPeerId);
+
+  const handleTheaterCheckIn = useCallback(() => {
+    sendWs({
+      type: 'event:checkin',
+      displayName: displayName.trim() || '與會嘉賓',
+    });
+  }, [displayName, sendWs]);
+
+  const handleUpdateTheaterYoutubeUrl = useCallback(
+    (rawUrl: string) => {
+      sendWs({
+        type: 'room:settings',
+        youtubeUrl: rawUrl,
+      });
+      setStatusNotice('已即時同步全場劇院轉播／回放畫面！');
+    },
+    [sendWs]
+  );
+
+  const showLocalTile = !isTheaterRoom && (myRole === 'host' || myRole === 'cohost');
   const totalVideoTiles = (showLocalTile ? 1 : 0) + remoteTileList.length;
 
   useEffect(() => {
@@ -2381,6 +2979,8 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
       manualMobileLayoutRef.current = false;
       setMobilePipSwapped(false);
       setPipPos(null);
+      setStageDisplayMode('stage');
+      setFocusedStagePeerId(null);
       return;
     }
     if (totalVideoTiles >= 2 && !manualMobileLayoutRef.current) {
@@ -2389,20 +2989,97 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
     }
   }, [phase, roomState?.scenario, scenario, totalVideoTiles]);
 
+  const handleUpdateStageCard = useCallback(
+    (payload: StageCardUpdatePayload) => {
+      sendWs({
+        type: 'stage:card_update',
+        ...payload,
+      });
+      setStatusNotice(`已即時更新機位「${payload.cameraLabel}」的帶貨商品卡資訊`);
+    },
+    [sendWs]
+  );
+
+  const handleFocusCameraFromWall = useCallback((peerId: string) => {
+    setFocusedStagePeerId(peerId);
+    setCinemaStageMode(false);
+    setCompactSixInchMode(true);
+    setStageTextExpanded(false);
+    setStageSidebarOpen(false);
+    setStageDisplayMode('stage');
+  }, []);
+
+  const handleSubmitStageCardOrder = useCallback(
+    async (payload: StageCardOrderPayload): Promise<{ ok: boolean; message: string }> => {
+      sendWs({
+        type: 'stage:card_order',
+        targetPeerId: payload.targetPeerId,
+        quantity: payload.quantity,
+        specNote: payload.specNote,
+        buyerName: payload.buyerName,
+      });
+
+      if (mallBoothId && payload.buyerContact) {
+        try {
+          const resp = await fetch(`/api/mall/booths/${encodeURIComponent(mallBoothId)}/orders`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              source: 'webrtc_live',
+              itemTitle: payload.itemTitle,
+              unitPriceNtd: payload.unitPrice,
+              quantity: payload.quantity,
+              customerName: payload.buyerName,
+              contactInfo: payload.buyerContact,
+              referrerCode: (payload.referralCode || mallOwnerCode || '').toUpperCase(),
+            }),
+          });
+          const data = await resp.json();
+          if (resp.ok && data?.ok) {
+            return {
+              ok: true,
+              message: `已搶購 +${payload.quantity} 並成立專櫃正式訂單（${data.order.orderId}），已同步計入分潤！`,
+            };
+          }
+        } catch {
+          // Fall through to live room order confirmation
+        }
+      }
+
+      return {
+        ok: true,
+        message: `已送出即時點卡搶購 +${payload.quantity}「${payload.itemTitle}」，已同步顯示於直播間聊天與機位業績！`,
+      };
+    },
+    [mallBoothId, mallOwnerCode, sendWs]
+  );
+
   const localRoleLabel = myRole === 'host' ? '主播（我）' : '連麥中（我）';
   const localMirrored = cameraFacing === 'user' && !isUsingVirtualFallback;
-  const beautyVideoFilter = useMemo(() => buildBeautyVideoFilter(beautyLight), [beautyLight]);
+  const beautyVideoFilter = useMemo(
+    () =>
+      combineCssFilters(
+        buildBeautyVideoFilter(beautyLight),
+        buildTunerVideoFilter(videoTunerState)
+      ),
+    [beautyLight, videoTunerState]
+  );
+  const remoteCinemaVideoFilter = useMemo(
+    () => buildCinemaStageRemoteFilter(cinemaStageMode, videoTunerState),
+    [cinemaStageMode, videoTunerState]
+  );
   const signalQuality = useMemo(
     () => getSignalQuality(liveStats?.rttMs ?? null, wsStatus),
     [liveStats?.rttMs, wsStatus]
   );
   const activeSfuEngine: LiveSfuEngine = roomState?.sfuEngine || 'mesh';
-  const activeEngineShortLabel =
-    activeSfuEngine === 'cloudflare'
-      ? 'CF SFU'
-      : activeSfuEngine === 'livekit'
-      ? 'LiveKit'
-      : 'P2P';
+  const activeEngineShortLabel = isTheaterRoom
+    ? 'YouTube 4K 劇院'
+    : activeSfuEngine === 'cloudflare'
+    ? 'CF SFU'
+    : activeSfuEngine === 'livekit'
+    ? 'LiveKit'
+    : 'P2P';
 
   // Auto-hide HUD controls after 6 seconds of inactivity when enabled
   const resetAutoHideTimer = useCallback(() => {
@@ -2562,6 +3239,18 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                 </p>
               </div>
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                setTutorialLesson('tri_engine');
+                setTutorialTab('interactive');
+                setTutorialOpen(true);
+              }}
+              className="min-h-[42px] px-3.5 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-400/50 text-amber-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0 whitespace-nowrap"
+            >
+              <BookOpen className="w-4 h-4 text-amber-300" />
+              <span>直播教學影片</span>
+            </button>
           </div>
 
           {errorNotice && (
@@ -2801,6 +3490,99 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                   </label>
                 </div>
 
+                {scenario === 'event_theater' ? (
+                  <div className="space-y-3.5 rounded-2xl bg-[#0B0C0E] border border-[#E5A93B]/45 p-3.5 sm:p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-600 text-white text-[11px] font-extrabold">
+                          <Tv className="w-3.5 h-3.5" />
+                          <span>4K 劇院單向轉播</span>
+                        </span>
+                        <span className="text-xs font-bold text-white">
+                          OBS 推流 YouTube（可設不公開）→ 零延遲卡頓、免費雲端存檔
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-emerald-400 font-bold">
+                        支援最高 500 人同步觀看
+                      </span>
+                    </div>
+
+                    {/* Event Type Presets */}
+                    <div className="space-y-1.5">
+                      <div className="text-xs font-bold text-[#D1D5DB]">選擇活動場合（自動套用標題）</div>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        {EVENT_THEATER_PRESETS.map((preset) => {
+                          const active = theaterEventType === preset.label;
+                          return (
+                            <button
+                              key={preset.id}
+                              type="button"
+                              onClick={() => {
+                                setTheaterEventType(preset.label);
+                                setRoomTitleInput(preset.defaultTitle);
+                              }}
+                              className={`min-h-[46px] px-2.5 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-[#E5A93B]/15 border-[#E5A93B] text-[#E5A93B]'
+                                  : 'bg-[#15181F] border-[#262B36] text-[#D1D5DB] hover:border-[#4B5563]'
+                              }`}
+                            >
+                              <div className="text-xs font-extrabold">{preset.label}</div>
+                              <div className="text-[10px] text-[#9CA3AF] mt-0.5 line-clamp-1">
+                                {preset.desc}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* YouTube Live / Replay URL Input */}
+                    <label className="block space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-[#E5A93B]">
+                          YouTube 直播網址或錄影回放連結（開播後也能隨時更換）
+                        </span>
+                        {extractYoutubeVideoId(theaterYoutubeUrl) ? (
+                          <span className="text-[11px] font-mono text-emerald-400 font-bold">
+                            ✓ 已辨識代碼：{extractYoutubeVideoId(theaterYoutubeUrl)}
+                          </span>
+                        ) : theaterYoutubeUrl.trim() ? (
+                          <span className="text-[11px] text-amber-300">
+                            請貼完整 youtube.com/watch?v=... 或 youtu.be/...
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-[#9CA3AF]">選填（可進廳後再貼）</span>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        value={theaterYoutubeUrl}
+                        onChange={(e) => setTheaterYoutubeUrl(e.target.value)}
+                        placeholder="貼上 YouTube Live（不公開/公開）或活動錄影回放網址，例如 https://youtube.com/live/xxxxxxxxxxx"
+                        className="w-full h-11 px-3.5 rounded-xl bg-[#15181F] border border-[#262B36] focus:border-[#E5A93B] focus:outline-none text-xs sm:text-sm font-mono text-white"
+                      />
+                    </label>
+
+                    <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-[#15181F] border border-[#262B36] cursor-pointer">
+                      <div className="min-w-0">
+                        <div className="text-xs sm:text-sm font-bold text-white">
+                          純單向廣播（關閉觀眾雙向視訊／語音連麥）
+                        </div>
+                        <div className="text-[11px] text-[#9CA3AF] mt-0.5">
+                          保持正式活動與比賽轉播版面乾淨專業，同時保留文字留言、一鍵線上簽到、品牌標題與釘選公告／商品卡；開廳不會佔用您的電腦鏡頭（OBS 可順暢推流）。
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={theaterDisableCohost}
+                        onChange={(e) => setTheaterDisableCohost(e.target.checked)}
+                        className="w-5 h-5 accent-[#E5A93B] shrink-0 cursor-pointer"
+                      />
+                    </label>
+                  </div>
+                ) : (
+                  <>
                 {/* Starting Camera Facing Selector (Great for Mobile Product Broadcasting) */}
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -3001,22 +3783,38 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                     className="w-5 h-5 accent-[#E5A93B] shrink-0 cursor-pointer"
                   />
                 </label>
+                  </>
+                )}
 
                 <button
                   type="button"
                   disabled={
                     phase === 'connecting' ||
-                    (!isMallBoothMode && Boolean(subscription) && !subscription!.canBroadcast)
+                    (scenario !== 'event_theater' &&
+                      !isMallBoothMode &&
+                      Boolean(subscription) &&
+                      !subscription!.canBroadcast)
                   }
                   onClick={() => void connectAndEnterRoom('create')}
                   className="lbx-live-lobby-desktop-inline w-full h-13 rounded-xl bg-rose-600 hover:bg-rose-500 disabled:opacity-50 text-white text-sm sm:text-base font-extrabold items-center justify-center gap-2 cursor-pointer shadow-lg"
                 >
-                  <Radio className="w-5 h-5" />
+                  {scenario === 'event_theater' ? (
+                    <Tv className="w-5 h-5" />
+                  ) : (
+                    <Radio className="w-5 h-5" />
+                  )}
                   <span>
-                    {!isMallBoothMode && subscription && !subscription.canBroadcast
+                    {scenario !== 'event_theater' &&
+                    !isMallBoothMode &&
+                    subscription &&
+                    !subscription.canBroadcast
                       ? '月租方案已到期（請先點擊上方續約／升級）'
                       : phase === 'connecting'
-                      ? '正在開啟直播視訊間...'
+                      ? scenario === 'event_theater'
+                        ? '正在開啟 4K 劇院轉播廳...'
+                        : '正在開啟直播視訊間...'
+                      : scenario === 'event_theater'
+                      ? '立即開啟 4K 劇院轉播廳並產生分享 QR Code'
                       : '立即開播並產生分享 QR Code'}
                   </span>
                 </button>
@@ -3066,17 +3864,31 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
               type="button"
               disabled={
                 phase === 'connecting' ||
-                (!isMallBoothMode && Boolean(subscription) && !subscription!.canBroadcast)
+                (scenario !== 'event_theater' &&
+                  !isMallBoothMode &&
+                  Boolean(subscription) &&
+                  !subscription!.canBroadcast)
               }
               onClick={() => void connectAndEnterRoom('create')}
               className="w-full h-13 rounded-2xl bg-rose-600 active:scale-[0.99] disabled:opacity-50 text-white text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-xl transition-transform"
             >
-              <Radio className="w-5 h-5" />
+              {scenario === 'event_theater' ? (
+                <Tv className="w-5 h-5" />
+              ) : (
+                <Radio className="w-5 h-5" />
+              )}
               <span>
-                {!isMallBoothMode && subscription && !subscription.canBroadcast
+                {scenario !== 'event_theater' &&
+                !isMallBoothMode &&
+                subscription &&
+                !subscription.canBroadcast
                   ? '方案已到期（請先續約）'
                   : phase === 'connecting'
-                  ? '正在啟動鏡頭開播...'
+                  ? scenario === 'event_theater'
+                    ? '正在開啟 4K 劇院...'
+                    : '正在啟動鏡頭開播...'
+                  : scenario === 'event_theater'
+                  ? '開啟 4K 劇院轉播・產生 QR Code'
                   : '立即開播・產生 QR Code'}
               </span>
             </button>
@@ -3135,6 +3947,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
           compact={opts.compact}
           compactHint={opts.compactHint}
           showNameplate={opts.showNameplate}
+          hideOverlayText={!mobileEdgeTop && !mobileEdgeLeft}
           nameplatePosition={opts.nameplatePosition}
           onClick={opts.onClick}
         />
@@ -3156,6 +3969,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
         compact={opts.compact}
         compactHint={opts.compactHint}
         showNameplate={opts.showNameplate}
+        hideOverlayText={!mobileEdgeTop && !mobileEdgeLeft}
         nameplatePosition={opts.nameplatePosition}
         onClick={opts.onClick}
       />
@@ -3192,12 +4006,13 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
   const splitRatioBadgeLabel =
     splitRatio === '70_30' ? '70 / 30' : splitRatio === '30_70' ? '30 / 70' : '50 / 50';
 
-  return (
+    return (
     <div
       ref={rootRef}
       className="lbx-live-root flex-1 min-h-0 flex flex-col bg-[#0B0C0E] text-[#F3F4F6] overflow-hidden relative"
     >
       {/* ==================== A. MOBILE FULL-BLEED LIVE STUDIO (< 1024px container) ==================== */}
+      {!isDesktopStage && (
       <div
         ref={mobileStageRef}
         onPointerDown={resetAutoHideTimer}
@@ -3208,8 +4023,22 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
         }}
         className="lbx-live-mobile-stage relative flex-1 min-h-0 bg-black overflow-hidden"
       >
-        {/* 1. Full-Bleed Live Video Stage */}
-        {mobileVideoItems.length === 0 ? (
+        {/* 1. Full-Bleed Live Video Stage OR YouTube 4K Event Theater */}
+        {isTheaterRoom ? (
+          <div className="w-full h-full pt-[56px] pb-[72px] bg-[#07080B]">
+            <YoutubeTheaterStage
+              youtubeVideoId={roomState?.youtubeVideoId || null}
+              eventTypeLabel={roomState?.eventTypeLabel}
+              roomTitle={roomState?.title || '4K 劇院轉播廳'}
+              isHost={myRole === 'host'}
+              checkedInCount={checkedInUsers.length}
+              hasCheckedIn={hasCheckedIn}
+              onCheckIn={handleTheaterCheckIn}
+              onUpdateYoutubeUrl={handleUpdateTheaterYoutubeUrl}
+              compactMobile
+            />
+          </div>
+        ) : mobileVideoItems.length === 0 ? (
           <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center gap-3 bg-[#0E1015]">
             <Radio className="w-10 h-10 text-[#E5A93B] animate-pulse" />
             <div className="text-base font-bold text-white">正在建立即時視訊連線...</div>
@@ -3228,7 +4057,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
               showNameplate: true,
               nameplatePosition: 'top-left',
             })}
-            {!isMobileHudHidden && !elderSimpleMode && (
+            {mobileEdgeLeft && !isMobileHudHidden && !elderSimpleMode && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -3236,7 +4065,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                   manualMobileLayoutRef.current = true;
                   setMobileVideoLayout('pip');
                 }}
-                className="absolute top-[64px] left-3 z-30 h-8 px-3 rounded-full bg-black/70 backdrop-blur-md border border-[#E5A93B]/70 text-[#E5A93B] text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-lg"
+                className="absolute top-[64px] left-12 z-30 h-8 px-3 rounded-full bg-black/70 backdrop-blur-md border border-[#E5A93B]/70 text-[#E5A93B] text-[11px] font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow-lg"
               >
                 <LayoutGrid className="w-3.5 h-3.5" />
                 <span>退出全螢幕放大</span>
@@ -3284,7 +4113,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                 })}
               </div>
             ))}
-            {!isMobileHudHidden && !elderSimpleMode && (
+            {mobileEdgeLeft && !isMobileHudHidden && !elderSimpleMode && (
               <button
                 type="button"
                 onClick={(e) => {
@@ -3292,7 +4121,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                   cycleSplitRatio();
                 }}
                 aria-label="切換上下分割比例"
-                className="absolute top-[64px] left-3 z-20 h-7 px-2.5 rounded-full bg-black/70 backdrop-blur-md border border-white/20 text-[10px] font-mono font-bold text-[#E5A93B] cursor-pointer shadow"
+                className="absolute top-[64px] left-12 z-20 h-7 px-2.5 rounded-full bg-black/70 backdrop-blur-md border border-white/20 text-[10px] font-mono font-bold text-[#E5A93B] cursor-pointer shadow"
               >
                 分割 {splitRatioBadgeLabel}
               </button>
@@ -3498,13 +4327,28 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
           </>
         ) : (
           <>
-            {/* 2B. Top Compact Translucent Floating HUD */}
-            <header className="absolute top-0 inset-x-0 z-30 px-3 pt-[max(10px,env(safe-area-inset-top))] pb-6 bg-gradient-to-b from-black/75 via-black/30 to-transparent flex items-start justify-between gap-2 pointer-events-none">
-              {!isMobileHudHidden ? (
+            {/* 2B. Top Edge Three-Line (☰) Toggle + Expandable Top Bar */}
+            {!mobileEdgeTop ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setCleanMode(false);
+                  setMobileEdgeTop(true);
+                }}
+                aria-label="展開上方選單"
+                title="展開上方選單"
+                className="absolute top-[max(10px,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-30 h-9 px-3.5 rounded-full bg-black/50 hover:bg-black/75 backdrop-blur-md border border-white/25 text-white inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-lg active:scale-95 transition-transform"
+              >
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-pulse" />
+                <Menu className="w-4 h-4" />
+              </button>
+            ) : (
+              <header className="absolute top-0 inset-x-0 z-30 px-3 pt-[max(10px,env(safe-area-inset-top))] pb-5 bg-gradient-to-b from-black/85 via-black/45 to-transparent flex items-start justify-between gap-2 pointer-events-none">
                 <button
                   type="button"
                   onClick={() => setMobileSheet('people')}
-                  className="pointer-events-auto flex items-center gap-2 max-w-[56vw] pl-2 pr-3 py-1.5 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-left cursor-pointer"
+                  className="pointer-events-auto flex items-center gap-2 max-w-[52vw] pl-2 pr-3 py-1.5 rounded-full bg-black/60 backdrop-blur-md border border-white/15 text-left cursor-pointer"
                 >
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold shrink-0">
                     <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
@@ -3523,82 +4367,78 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                       <span>{participantCount} 人</span>
                       <span aria-hidden="true">·</span>
                       <span className="text-emerald-300 font-bold">{activeEngineShortLabel}</span>
-                      {liveStats?.rttMs !== null && liveStats?.rttMs !== undefined && (
-                        <>
-                          <span aria-hidden="true">·</span>
-                          <span>{liveStats.rttMs}ms</span>
-                        </>
-                      )}
                     </div>
                   </div>
                 </button>
-              ) : (
-                <div />
-              )}
 
-              <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
-                {!isMobileHudHidden && (
-                  <>
+                <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setSpeakerMuted((v) => !v)}
+                    aria-label={speakerMuted ? '開啟喇叭聲音' : '關閉喇叭聲音'}
+                    className={`w-9 h-9 rounded-full backdrop-blur-md border flex items-center justify-center cursor-pointer active:scale-95 transition-transform ${
+                      speakerMuted
+                        ? 'bg-amber-600/90 border-amber-300 text-white'
+                        : 'bg-black/60 border-white/20 text-white'
+                    }`}
+                  >
+                    {speakerMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                  </button>
+
+                  {!isTheaterRoom && (
                     <button
                       type="button"
-                      onClick={() => setSpeakerMuted((v) => !v)}
-                      aria-label={speakerMuted ? '開啟喇叭聲音' : '關閉喇叭聲音'}
-                      className={`w-9 h-9 rounded-full backdrop-blur-md border flex items-center justify-center cursor-pointer active:scale-95 transition-transform ${
-                        speakerMuted
-                          ? 'bg-amber-600/90 border-amber-300 text-white'
-                          : 'bg-black/55 border-white/20 text-white'
+                      onClick={() =>
+                        setStageDisplayMode((m) => (m === 'catalog' ? 'stage' : 'catalog'))
+                      }
+                      aria-label="切換多機位／連麥帶貨櫥窗牆"
+                      className={`h-9 px-2.5 rounded-full backdrop-blur-md border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer active:scale-95 transition-transform ${
+                        stageDisplayMode === 'catalog'
+                          ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
+                          : 'bg-black/60 border-white/20 text-white'
                       }`}
                     >
-                      {speakerMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                      <LayoutGrid className="w-3.5 h-3.5" />
+                      <span>櫥窗</span>
                     </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setQrModalOpen(true)}
-                      aria-label="分享直播 QR Code"
-                      className="w-9 h-9 rounded-full bg-black/55 backdrop-blur-md border border-[#E5A93B]/65 text-[#E5A93B] flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
-                    >
-                      <QrCode className="w-4 h-4" />
-                    </button>
-                  </>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (hudAutoHidden) {
-                      resetAutoHideTimer();
-                    } else {
-                      setCleanMode((v) => !v);
-                    }
-                  }}
-                  aria-label={isMobileHudHidden ? '顯示操作面板' : '清屏模式（隱藏面板）'}
-                  title={isMobileHudHidden ? '顯示操作面板' : '清屏模式'}
-                  className="w-9 h-9 rounded-full bg-black/55 backdrop-blur-md border border-white/20 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
-                >
-                  {isMobileHudHidden ? (
-                    <Eye className="w-4 h-4 text-[#E5A93B]" />
-                  ) : (
-                    <EyeOff className="w-4 h-4" />
                   )}
-                </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (myRole === 'host') {
-                      setMobileSheet('endConfirm');
-                    } else {
-                      handleEndOrLeave();
-                    }
-                  }}
-                  aria-label={myRole === 'host' ? '結束直播' : '離開直播間'}
-                  className="w-9 h-9 rounded-full bg-rose-600/90 backdrop-blur-md border border-rose-400/50 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </header>
+                  <button
+                    type="button"
+                    onClick={() => setQrModalOpen(true)}
+                    aria-label="分享直播 QR Code"
+                    className="w-9 h-9 rounded-full bg-black/60 backdrop-blur-md border border-[#E5A93B]/65 text-[#E5A93B] flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+                  >
+                    <QrCode className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setMobileEdgeTop(false)}
+                    aria-label="收合上方選單"
+                    title="收合上方選單"
+                    className="w-9 h-9 rounded-full bg-[#E5A93B] border border-[#E5A93B] text-[#0B0C0E] flex items-center justify-center cursor-pointer active:scale-95 transition-transform shadow"
+                  >
+                    <Menu className="w-4 h-4" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (myRole === 'host') {
+                        setMobileSheet('endConfirm');
+                      } else {
+                        handleEndOrLeave();
+                      }
+                    }}
+                    aria-label={myRole === 'host' ? '結束直播' : '離開直播間'}
+                    className="w-9 h-9 rounded-full bg-rose-600/90 backdrop-blur-md border border-rose-400/50 text-white flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              </header>
+            )}
 
             {/* 3. Mobile Transient Status Toast */}
             {statusNotice && !isMobileHudHidden && wsStatus === 'connected' && (
@@ -3689,9 +4529,26 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
               </div>
             )}
 
-            {/* 5. Streamlined Mobile Right-Side Thumb Action Rail (Clean 5–6 Buttons, Zero Crowding) */}
-            {!isMobileHudHidden && (
-              <div className="absolute right-2.5 bottom-[84px] z-20 flex flex-col items-center gap-2.5">
+            {/* 5. Right Edge Three-Line (☰) Toggle + Expandable Right Action Rail */}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setMobileEdgeRight((v) => !v);
+              }}
+              aria-label={mobileEdgeRight ? '收合右側工具列' : '展開右側工具列'}
+              title={mobileEdgeRight ? '收合右側工具列' : '展開右側工具列'}
+              className={`absolute right-1.5 top-1/2 -translate-y-1/2 z-30 w-9 h-10 rounded-full backdrop-blur-md border flex items-center justify-center cursor-pointer shadow-lg active:scale-95 transition-all ${
+                mobileEdgeRight
+                  ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
+                  : 'bg-black/50 hover:bg-black/75 border-white/25 text-white'
+              }`}
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+
+            {mobileEdgeRight && (
+              <div className="absolute right-12 top-1/2 -translate-y-1/2 z-25 flex flex-col items-center gap-2 p-2 rounded-2xl bg-black/65 backdrop-blur-md border border-white/15 shadow-2xl">
                 {showLocalTile && (
                   <>
                     <button
@@ -3701,10 +4558,10 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                       aria-label="切換前後鏡頭"
                       className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-95 transition-transform disabled:opacity-50"
                     >
-                      <span className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-md border border-white/20 text-white flex items-center justify-center shadow-lg">
-                        <SwitchCamera className="w-4.5 h-4.5 text-[#E5A93B]" />
+                      <span className="w-9 h-9 rounded-full bg-black/60 border border-white/20 text-white flex items-center justify-center">
+                        <SwitchCamera className="w-4 h-4 text-[#E5A93B]" />
                       </span>
-                      <span className="text-[10px] font-bold text-white drop-shadow">
+                      <span className="text-[10px] font-bold text-white">
                         {cameraFacing === 'user' ? '切後鏡' : '切前鏡'}
                       </span>
                     </button>
@@ -3716,15 +4573,15 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                       className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-95 transition-transform"
                     >
                       <span
-                        className={`w-10 h-10 rounded-full backdrop-blur-md border flex items-center justify-center shadow-lg ${
+                        className={`w-9 h-9 rounded-full border flex items-center justify-center ${
                           micMuted
                             ? 'bg-rose-600/90 border-rose-400 text-white'
-                            : 'bg-black/55 border-white/20 text-white'
+                            : 'bg-black/60 border-white/20 text-white'
                         }`}
                       >
-                        {micMuted ? <MicOff className="w-4.5 h-4.5" /> : <Mic className="w-4.5 h-4.5 text-emerald-400" />}
+                        {micMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4 text-emerald-400" />}
                       </span>
-                      <span className="text-[10px] font-bold text-white drop-shadow">
+                      <span className="text-[10px] font-bold text-white">
                         {micMuted ? '已靜音' : '收音'}
                       </span>
                     </button>
@@ -3736,15 +4593,15 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                       className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-95 transition-transform"
                     >
                       <span
-                        className={`w-10 h-10 rounded-full backdrop-blur-md border flex items-center justify-center shadow-lg ${
+                        className={`w-9 h-9 rounded-full border flex items-center justify-center ${
                           camOff
                             ? 'bg-rose-600/90 border-rose-400 text-white'
-                            : 'bg-black/55 border-white/20 text-white'
+                            : 'bg-black/60 border-white/20 text-white'
                         }`}
                       >
-                        {camOff ? <VideoOff className="w-4.5 h-4.5" /> : <Video className="w-4.5 h-4.5" />}
+                        {camOff ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4" />}
                       </span>
-                      <span className="text-[10px] font-bold text-white drop-shadow">
+                      <span className="text-[10px] font-bold text-white">
                         {camOff ? '已關鏡' : '鏡頭'}
                       </span>
                     </button>
@@ -3758,14 +4615,14 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                     aria-label="切換子母小窗、上下分割或全螢幕放大看對方"
                     className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-95 transition-transform"
                   >
-                    <span className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-md border border-[#E5A93B]/60 text-[#E5A93B] flex items-center justify-center shadow-lg">
+                    <span className="w-9 h-9 rounded-full bg-black/60 border border-[#E5A93B]/60 text-[#E5A93B] flex items-center justify-center">
                       {mobileVideoLayout === 'focus_remote' ? (
-                        <Maximize2 className="w-4.5 h-4.5" />
+                        <Maximize2 className="w-4 h-4" />
                       ) : (
-                        <LayoutGrid className="w-4.5 h-4.5" />
+                        <LayoutGrid className="w-4 h-4" />
                       )}
                     </span>
-                    <span className="text-[10px] font-bold text-white drop-shadow">
+                    <span className="text-[10px] font-bold text-white">
                       {mobileVideoLayout === 'pip'
                         ? '子母窗'
                         : mobileVideoLayout === 'split'
@@ -3782,15 +4639,15 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                   className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-95 transition-transform"
                 >
                   <span
-                    className={`w-10 h-10 rounded-full backdrop-blur-md border flex items-center justify-center shadow-lg ${
+                    className={`w-9 h-9 rounded-full border flex items-center justify-center ${
                       beautyVideoFilter || beautyLight.screenRingLight
                         ? 'bg-[#E5A93B]/25 border-[#E5A93B] text-[#E5A93B]'
-                        : 'bg-black/55 border-white/20 text-white'
+                        : 'bg-black/60 border-white/20 text-white'
                     }`}
                   >
-                    <SlidersHorizontal className="w-4.5 h-4.5" />
+                    <SlidersHorizontal className="w-4 h-4" />
                   </span>
-                  <span className="text-[10px] font-bold text-white drop-shadow">設定</span>
+                  <span className="text-[10px] font-bold text-white">設定</span>
                 </button>
 
                 <button
@@ -3799,21 +4656,41 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                   aria-label="送出按讚愛心"
                   className="flex flex-col items-center gap-0.5 cursor-pointer active:scale-90 transition-transform"
                 >
-                  <span className="w-10 h-10 rounded-full bg-rose-600/80 backdrop-blur-md border border-rose-300/60 text-white flex items-center justify-center shadow-lg">
-                    <Heart className="w-4.5 h-4.5 fill-current" />
+                  <span className="w-9 h-9 rounded-full bg-rose-600/85 border border-rose-300/60 text-white flex items-center justify-center">
+                    <Heart className="w-4 h-4 fill-current" />
                   </span>
-                  <span className="text-[10px] font-bold font-mono tabular-nums text-white drop-shadow">
+                  <span className="text-[10px] font-bold font-mono tabular-nums text-white">
                     {totalLikes > 0 ? totalLikes : '按讚'}
                   </span>
                 </button>
               </div>
             )}
 
-            {/* 6. Mobile Floating Translucent Live Chat Overlay & Collapsible Pinned Shopping Card */}
-            {!isMobileHudHidden && (
-              <div className="absolute left-3 right-[62px] bottom-[76px] z-20 flex flex-col gap-2 pointer-events-none">
+            {/* 6. Left Edge Three-Line (☰) Toggle + Expandable Chat & Product Text Panel */}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setMobileEdgeLeft((v) => !v);
+              }}
+              aria-label={mobileEdgeLeft ? '收合左側文字與商品' : '展開左側文字與商品'}
+              title={mobileEdgeLeft ? '收合左側文字與商品' : '展開左側文字與商品'}
+              className={`absolute left-1.5 top-1/2 -translate-y-1/2 z-30 w-9 h-10 rounded-full backdrop-blur-md border flex items-center justify-center cursor-pointer shadow-lg active:scale-95 transition-all ${
+                mobileEdgeLeft
+                  ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
+                  : 'bg-black/50 hover:bg-black/75 border-white/25 text-white'
+              }`}
+            >
+              <Menu className="w-4 h-4" />
+              {!mobileEdgeLeft && ((roomState?.chat.length || 0) > 0 || Boolean(roomState?.pinnedProduct)) && (
+                <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#E5A93B] border border-black" />
+              )}
+            </button>
+
+            {mobileEdgeLeft && (
+              <div className="absolute left-12 right-12 bottom-[76px] z-25 flex flex-col gap-2 pointer-events-none">
                 {/* Customizable Semi-Transparent Recent Messages Feed */}
-                {recentOverlayMessages.length > 0 && (
+                {recentOverlayMessages.length > 0 ? (
                   <div
                     onClick={() => setMobileSheet('chat')}
                     className="pointer-events-auto flex flex-col items-start gap-1.5 max-h-[168px] overflow-hidden cursor-pointer"
@@ -3835,12 +4712,20 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                       </div>
                     ))}
                     {(roomState?.chat.length || 0) > 4 && (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/50 text-[10px] text-white/80">
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/60 text-[10px] text-white/85">
                         <ChevronUp className="w-3 h-3" />
                         <span>查看全部留言</span>
                       </span>
                     )}
                   </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setMobileSheet('chat')}
+                    className="pointer-events-auto self-start px-3 py-1.5 rounded-xl bg-black/65 backdrop-blur-md border border-white/15 text-xs text-white/85 cursor-pointer"
+                  >
+                    尚無文字留言 · 點此展開留言板
+                  </button>
                 )}
 
                 {/* Collapsible Pinned Product Card */}
@@ -3911,9 +4796,36 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
               </div>
             )}
 
-            {/* 7. Mobile Bottom Ergonomic Thumb Dock */}
-            {!isMobileHudHidden ? (
-              <div className="absolute bottom-0 inset-x-0 z-20 bg-gradient-to-t from-black/90 via-black/60 to-transparent px-3 pt-4 pb-[max(12px,env(safe-area-inset-bottom))]">
+            {/* 7. Bottom Edge Three-Line (☰) Toggle + Expandable Bottom Dock */}
+            {!mobileEdgeBottom ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMobileEdgeBottom(true);
+                }}
+                aria-label="展開下方操作列"
+                title="展開下方操作列"
+                className="absolute bottom-[max(12px,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-30 h-9 px-4 rounded-full bg-black/50 hover:bg-black/75 backdrop-blur-md border border-white/25 text-white inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-lg active:scale-95 transition-transform"
+              >
+                <Menu className="w-4 h-4" />
+                {pendingCount > 0 && (
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                )}
+              </button>
+            ) : (
+              <div className="absolute bottom-0 inset-x-0 z-30 bg-gradient-to-t from-black/92 via-black/70 to-transparent px-3 pt-2 pb-[max(12px,env(safe-area-inset-bottom))] space-y-2">
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setMobileEdgeBottom(false)}
+                    aria-label="收合下方操作列"
+                    title="收合下方操作列"
+                    className="h-7 px-3.5 rounded-full bg-[#E5A93B] text-[#0B0C0E] inline-flex items-center justify-center cursor-pointer shadow"
+                  >
+                    <Menu className="w-3.5 h-3.5" />
+                  </button>
+                </div>
                 <div className="flex items-center gap-2">
                   {/* Inline Chat Input */}
                   <form
@@ -3921,7 +4833,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                       e.preventDefault();
                       handleSendChat();
                     }}
-                    className="flex-1 min-w-0 flex items-center h-11 rounded-full bg-black/55 backdrop-blur-md border border-white/20 pl-3.5 pr-1.5"
+                    className="flex-1 min-w-0 flex items-center h-11 rounded-full bg-black/60 backdrop-blur-md border border-white/20 pl-3.5 pr-1.5"
                   >
                     <input
                       type="text"
@@ -3966,7 +4878,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                   )}
 
                   {/* Contextual Primary Thumb CTA */}
-                  {myRole === 'viewer' && (
+                  {myRole === 'viewer' && !isCohostDisabled && (
                     <>
                       <button
                         type="button"
@@ -3987,6 +4899,22 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                         <PhoneCall className="w-4 h-4" />
                       </button>
                     </>
+                  )}
+
+                  {myRole === 'viewer' && isTheaterRoom && (
+                    <button
+                      type="button"
+                      disabled={hasCheckedIn}
+                      onClick={handleTheaterCheckIn}
+                      className={`h-11 px-3.5 rounded-full active:scale-95 text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer shadow-lg ${
+                        hasCheckedIn
+                          ? 'bg-emerald-600/30 border border-emerald-400/60 text-emerald-200'
+                          : 'bg-emerald-500 text-slate-950'
+                      }`}
+                    >
+                      {hasCheckedIn ? <Check className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
+                      <span>{hasCheckedIn ? '已簽到' : '簽到'}</span>
+                    </button>
                   )}
 
                   {myRole === 'cohost' && (
@@ -4027,27 +4955,62 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                   )}
                 </div>
               </div>
-            ) : (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setCleanMode(false);
-                  resetAutoHideTimer();
-                }}
-                className="absolute right-3 bottom-[max(16px,env(safe-area-inset-bottom))] z-30 h-11 px-4 rounded-full bg-black/65 backdrop-blur-md border border-white/25 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-lg"
-              >
-                <Eye className="w-4 h-4 text-[#E5A93B]" />
-                <span>{hudAutoHidden ? '輕點喚醒工具列' : '顯示面板'}</span>
-              </button>
             )}
           </>
         )}
+
+        {/* Mobile Full-Overlay Multi-Angle / Co-Host Live Showcase Card Wall */}
+        {stageDisplayMode === 'catalog' && roomState && (
+          <div className="absolute inset-0 z-40 bg-[#0B0C0E] flex flex-col overflow-hidden">
+            <div className="px-3.5 py-2.5 border-b border-[#262B36] bg-[#15181F] flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <LayoutGrid className="w-4 h-4 text-[#E5A93B] shrink-0" />
+                <span className="text-xs font-extrabold text-white truncate">
+                  多機位／連麥帶貨櫥窗牆
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStageDisplayMode('stage')}
+                className="h-8 px-3 rounded-lg bg-[#E5A93B] text-[#0B0C0E] text-xs font-extrabold whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                返回全螢幕舞台
+              </button>
+            </div>
+            <div className="flex-1 min-h-0 p-3 overflow-hidden">
+              <LiveCommerceCardWall
+                participants={roomState.participants}
+                myPeerId={myPeerId}
+                myRole={myRole}
+                localStream={localStream}
+                localMirrored={localMirrored}
+                beautyVideoFilter={beautyVideoFilter}
+                remoteStreams={remoteStreams}
+                speakerMuted={speakerMuted}
+                pinnedProduct={roomState.pinnedProduct}
+                defaultBuyerName={displayName}
+                mallBoothId={mallBoothId || undefined}
+                mallOwnerCode={mallOwnerCode || undefined}
+                onFocusCameraInStage={handleFocusCameraFromWall}
+                onUpdateStageCard={handleUpdateStageCard}
+                onSubmitCardOrder={handleSubmitStageCardOrder}
+                onRevokeCohost={
+                  myRole === 'host'
+                    ? (targetPeerId) => sendWs({ type: 'cohost:revoke', targetPeerId })
+                    : undefined
+                }
+              />
+            </div>
+          </div>
+        )}
       </div>
+      )}
 
       {/* ==================== B. DESKTOP STUDIO LAYOUT (>= 1024px container) ==================== */}
-      <div className="lbx-live-desktop-stage flex-1 min-h-0 flex-col overflow-hidden">
-        {/* Desktop Top Live Status Bar */}
+      {isDesktopStage && (
+      <div className="lbx-live-desktop-stage flex-1 min-h-0 flex-col overflow-hidden relative">
+        {/* Desktop Top Live Status Bar (Toggled by Top ☰) */}
+        {desktopEdgeTop && (
         <header className="px-4 py-2.5 bg-[#15181F] border-b border-[#262B36] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-rose-600 text-white text-xs font-extrabold shrink-0">
@@ -4094,6 +5057,36 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {/* 1-Click Switcher: Multi-Angle Showcase Card Wall vs Classic Stage (Hidden in Theater mode) */}
+            {!isTheaterRoom && (
+              <div className="inline-flex items-center rounded-lg border border-[#262B36] bg-[#0B0C0E] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setStageDisplayMode('stage')}
+                  className={`h-8 px-2.5 rounded-md text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                    stageDisplayMode === 'stage'
+                      ? 'bg-[#E5A93B] text-[#0B0C0E]'
+                      : 'text-[#9CA3AF] hover:text-white'
+                  }`}
+                >
+                  <Video className="w-3.5 h-3.5" />
+                  <span>直播主舞台</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStageDisplayMode('catalog')}
+                  className={`h-8 px-2.5 rounded-md text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                    stageDisplayMode === 'catalog'
+                      ? 'bg-[#E5A93B] text-[#0B0C0E]'
+                      : 'text-[#9CA3AF] hover:text-white'
+                  }`}
+                >
+                  <LayoutGrid className="w-3.5 h-3.5" />
+                  <span>多機位／連麥櫥窗牆</span>
+                </button>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={handleSendLike}
@@ -4104,12 +5097,26 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => openPreferencesPanel('light')}
-              className="h-9 px-3 rounded-lg bg-[#0B0C0E] hover:border-[#E5A93B] border border-[#262B36] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              onClick={() => {
+                setTutorialLesson('quality_1080p');
+                setTutorialTab('interactive');
+                setTutorialOpen(true);
+              }}
+              className="h-9 px-3 rounded-lg bg-[#0B0C0E] hover:border-[#E5A93B] border border-[#262B36] text-amber-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
             >
-              <Sun className="w-3.5 h-3.5 text-[#E5A93B]" />
-              <span>美肌・設定</span>
+              <BookOpen className="w-3.5 h-3.5 text-[#E5A93B]" />
+              <span>教學</span>
             </button>
+            {!isTheaterRoom && (
+              <button
+                type="button"
+                onClick={() => openPreferencesPanel('light')}
+                className="h-9 px-3 rounded-lg bg-[#0B0C0E] hover:border-[#E5A93B] border border-[#262B36] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Sun className="w-3.5 h-3.5 text-[#E5A93B]" />
+                <span>美肌・設定</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setQrModalOpen(true)}
@@ -4128,6 +5135,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
             </button>
           </div>
         </header>
+        )}
 
         {/* Desktop Main Split Workspace: Video Stage + Interactive Chat/People Panel */}
         <div className="flex-1 min-h-0 flex flex-row overflow-hidden">
@@ -4201,51 +5209,440 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
               </div>
             )}
 
-            {/* Desktop Video Grid */}
-            <div className="flex-1 min-h-0 p-3 overflow-y-auto relative">
-              <div
-                className={`h-full grid gap-2.5 ${
-                  totalVideoTiles <= 1 ? 'grid-cols-1' : 'grid-cols-2'
+            {/* Desktop Video Grid OR YouTube 4K Event Theater OR Multi-Angle Showcase Card Wall */}
+            <div className={`flex-1 min-h-0 relative ${isTheaterRoom ? 'overflow-hidden' : 'p-3 overflow-y-auto'}`}>
+              {/* Desktop 4-Edge Three-Line (☰) Toggle Buttons (Top / Bottom / Left / Right) */}
+              <button
+                type="button"
+                onClick={() => setDesktopEdgeTop((v) => !v)}
+                aria-label={desktopEdgeTop ? '收合上方選單' : '展開上方選單'}
+                title={desktopEdgeTop ? '收合上方選單' : '展開上方選單'}
+                className={`absolute top-2.5 left-1/2 -translate-x-1/2 z-30 h-8 px-3.5 rounded-full backdrop-blur-md border inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-lg active:scale-95 transition-all ${
+                  desktopEdgeTop
+                    ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
+                    : 'bg-black/65 border-white/25 text-white hover:border-[#E5A93B]'
                 }`}
               >
-                {showLocalTile && (
-                  <LocalVideoSurface
-                    stream={localStream}
-                    mirrored={localMirrored}
-                    camOff={camOff}
-                    micMuted={micMuted}
-                    roleLabel={localRoleLabel}
-                    displayName={displayName}
-                    isVirtualFallback={isUsingVirtualFallback}
-                    videoFilter={beautyVideoFilter}
-                  />
-                )}
+                {!desktopEdgeTop && <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />}
+                <Menu className="w-4 h-4" />
+              </button>
 
-                {remoteTileList.map((tile) => (
-                  <RemoteVideoTile
-                    key={tile.peerId}
-                    stream={tile.stream}
-                    label={tile.displayName}
-                    badge={tile.isHostTile ? '主播現場' : '視訊連麥'}
-                    isMutedAudio={speakerMuted}
-                    isPrimary={tile.isHostTile}
-                    remoteCamOff={tile.camOff}
-                    remoteMicMuted={tile.micMuted}
-                    canRevoke={myRole === 'host' && !tile.isHostTile}
-                    onRevoke={() => sendWs({ type: 'cohost:revoke', targetPeerId: tile.peerId })}
-                  />
-                ))}
+              <button
+                type="button"
+                onClick={() => setStageTextExpanded((v) => !v)}
+                aria-label={stageTextExpanded ? '收合左側文字資訊' : '展開左側文字資訊'}
+                title={stageTextExpanded ? '收合左側文字資訊' : '展開左側文字資訊'}
+                className={`absolute left-2.5 top-1/2 -translate-y-1/2 z-30 w-9 h-10 rounded-full backdrop-blur-md border flex items-center justify-center cursor-pointer shadow-lg active:scale-95 transition-all ${
+                  stageTextExpanded
+                    ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
+                    : 'bg-black/65 border-white/25 text-white hover:border-[#E5A93B]'
+                }`}
+              >
+                <Menu className="w-4 h-4" />
+              </button>
 
-                {!showLocalTile && remoteTileList.length === 0 && (
-                  <div className="rounded-xl bg-[#15181F] border border-[#262B36] flex flex-col items-center justify-center p-6 text-center gap-3 min-h-[260px]">
-                    <Radio className="w-10 h-10 text-[#E5A93B] animate-pulse" />
-                    <div className="text-base font-bold text-white">正在建立即時視訊連線...</div>
-                    <p className="text-xs text-[#9CA3AF] max-w-sm">
-                      已連線至主播「{roomState?.hostName}」的直播對話間，畫面載入後即可即時觀看或點下方按鈕進行雙向視訊通話。
-                    </p>
+              {stageTextExpanded && !isTheaterRoom && (
+                <div className="absolute left-14 top-1/2 -translate-y-1/2 z-30 w-60 rounded-2xl bg-[#15181F]/92 backdrop-blur-md border border-[#262B36] p-3 shadow-2xl space-y-2 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-white truncate">{roomState?.title || '即時直播視訊間'}</span>
+                    <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-mono shrink-0">
+                      {participantCount} 人
+                    </span>
                   </div>
+                  <div className="text-[11px] text-[#9CA3AF] space-y-0.5 font-mono">
+                    <div className="text-[#E5A93B] font-sans font-semibold">{activeScenarioMeta.shortLabel}</div>
+                    <div>房號：{roomState?.roomId}</div>
+                    {liveStats && liveStats.width > 0 && (
+                      <div className="text-emerald-300">
+                        畫質：{liveStats.width}×{liveStats.height}
+                        {liveStats.rttMs !== null ? ` · ${liveStats.rttMs}ms` : ''}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-1 pt-1.5 border-t border-[#262B36]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleToggleCompactSixInch(true);
+                        setCompactOrientation('portrait');
+                      }}
+                      className={`h-6 px-2 rounded text-[10px] font-bold cursor-pointer ${
+                        compactSixInchMode && compactOrientation === 'portrait'
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'bg-[#0B0C0E] text-slate-200 hover:text-white border border-[#262B36]'
+                      }`}
+                    >
+                      直式 6 吋
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleToggleCompactSixInch(true);
+                        setCompactOrientation('landscape');
+                      }}
+                      className={`h-6 px-2 rounded text-[10px] font-bold cursor-pointer ${
+                        compactSixInchMode && compactOrientation === 'landscape'
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'bg-[#0B0C0E] text-slate-200 hover:text-white border border-[#262B36]'
+                      }`}
+                    >
+                      橫式 6 吋
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleCompactSixInch(false)}
+                      className={`h-6 px-2 rounded text-[10px] font-bold cursor-pointer ${
+                        !compactSixInchMode
+                          ? 'bg-[#E5A93B] text-[#0B0C0E]'
+                          : 'bg-[#0B0C0E] text-slate-200 hover:text-white border border-[#262B36]'
+                      }`}
+                    >
+                      全寬
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setStageDisplayMode((m) => (m === 'catalog' ? 'stage' : 'catalog'))
+                      }
+                      className="h-6 px-2 rounded text-[10px] font-bold cursor-pointer bg-[#0B0C0E] text-[#E5A93B] border border-[#E5A93B]/45 hover:bg-[#E5A93B] hover:text-[#0B0C0E]"
+                    >
+                      {stageDisplayMode === 'catalog' ? '回主舞台' : '櫥窗牆'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setStageSidebarOpen((v) => {
+                    const next = !v;
+                    setCinemaShowSidebar(next);
+                    setTheaterSidebarHidden(!next);
+                    return next;
+                  });
+                }}
+                aria-label={stageSidebarOpen ? '收合右側留言與成員欄' : '展開右側留言與成員欄'}
+                title={stageSidebarOpen ? '收合右側留言與成員欄' : '展開右側留言與成員欄'}
+                className={`absolute right-2.5 top-1/2 -translate-y-1/2 z-30 w-9 h-10 rounded-full backdrop-blur-md border flex items-center justify-center cursor-pointer shadow-lg active:scale-95 transition-all ${
+                  stageSidebarOpen
+                    ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
+                    : 'bg-black/65 border-white/25 text-white hover:border-[#E5A93B]'
+                }`}
+              >
+                <Menu className="w-4 h-4" />
+                {!stageSidebarOpen && ((roomState?.chat.length || 0) > 0 || pendingCount > 0) && (
+                  <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-[#E5A93B] border border-black animate-pulse" />
                 )}
-              </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDesktopEdgeBottom((v) => !v)}
+                aria-label={desktopEdgeBottom ? '收合下方工具列' : '展開下方工具列'}
+                title={desktopEdgeBottom ? '收合下方工具列' : '展開下方工具列'}
+                className={`absolute bottom-2.5 left-1/2 -translate-x-1/2 z-30 h-9 px-4 rounded-full backdrop-blur-md border inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-lg active:scale-95 transition-all ${
+                  desktopEdgeBottom
+                    ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
+                    : 'bg-black/65 border-white/25 text-white hover:border-[#E5A93B]'
+                }`}
+              >
+                <Menu className="w-4 h-4" />
+                {!desktopEdgeBottom && pendingCount > 0 && (
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+                )}
+              </button>
+
+              {isTheaterRoom ? (
+                <YoutubeTheaterStage
+                  youtubeVideoId={roomState?.youtubeVideoId || null}
+                  eventTypeLabel={roomState?.eventTypeLabel}
+                  roomTitle={roomState?.title || '4K 劇院轉播廳'}
+                  isHost={myRole === 'host'}
+                  checkedInCount={checkedInUsers.length}
+                  hasCheckedIn={hasCheckedIn}
+                  sidebarCollapsed={!stageSidebarOpen}
+                  onToggleSidebar={() => {
+                    setStageSidebarOpen((v) => {
+                      const next = !v;
+                      setTheaterSidebarHidden(!next);
+                      return next;
+                    });
+                  }}
+                  onCheckIn={handleTheaterCheckIn}
+                  onUpdateYoutubeUrl={handleUpdateTheaterYoutubeUrl}
+                />
+              ) : stageDisplayMode === 'catalog' && roomState ? (
+                <LiveCommerceCardWall
+                  participants={roomState.participants}
+                  myPeerId={myPeerId}
+                  myRole={myRole}
+                  localStream={localStream}
+                  localMirrored={localMirrored}
+                  beautyVideoFilter={beautyVideoFilter}
+                  remoteStreams={remoteStreams}
+                  speakerMuted={speakerMuted}
+                  pinnedProduct={roomState.pinnedProduct}
+                  defaultBuyerName={displayName}
+                  mallBoothId={mallBoothId || undefined}
+                  mallOwnerCode={mallOwnerCode || undefined}
+                  onFocusCameraInStage={handleFocusCameraFromWall}
+                  onUpdateStageCard={handleUpdateStageCard}
+                  onSubmitCardOrder={handleSubmitStageCardOrder}
+                  onRevokeCohost={
+                    myRole === 'host'
+                      ? (targetPeerId) => sendWs({ type: 'cohost:revoke', targetPeerId })
+                      : undefined
+                  }
+                />
+              ) : (
+                <div className="h-full flex flex-col gap-2.5">
+                  {focusedStagePeerId && (stageTextExpanded || !compactSixInchMode) && (
+                    <div className="px-3 py-1.5 rounded-lg bg-[#15181F] border border-[#E5A93B]/45 text-xs flex items-center justify-between gap-2 shrink-0">
+                      <span className="text-[#E5E7EB]">
+                        目前聚焦機位：
+                        <strong className="text-[#E5A93B] ml-1">
+                          {roomState?.participants.find((u) => u.peerId === focusedStagePeerId)
+                            ?.cameraLabel ||
+                            roomState?.participants.find((u) => u.peerId === focusedStagePeerId)
+                              ?.displayName ||
+                            '指定機位'}
+                        </strong>
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setFocusedStagePeerId(null)}
+                          className="h-7 px-2.5 rounded-md bg-[#0B0C0E] hover:bg-white/10 border border-[#262B36] text-xs text-white cursor-pointer"
+                        >
+                          顯示全部畫面
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStageDisplayMode('catalog')}
+                          className="h-7 px-2.5 rounded-md bg-[#E5A93B] text-[#0B0C0E] text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <LayoutGrid className="w-3.5 h-3.5" />
+                          <span>返回櫥窗牆</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {cinemaStageMode && (
+                    <div className="px-3 py-1.5 rounded-lg bg-[#0D1018]/95 border border-[#E5A93B]/55 text-xs flex flex-wrap items-center justify-between gap-2 shrink-0">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#E5A93B] text-[#0B0C0E] text-[11px] font-extrabold">
+                          <Clapperboard className="w-3 h-3" />
+                          CINEMA 大銀幕
+                        </span>
+                        {stageTextExpanded && (
+                          <span className="text-[11px] text-slate-300 font-mono">
+                            GPU 光學銳化 · {liveStats && liveStats.width > 0 ? `${liveStats.width}×${liveStats.height}` : '最高母帶解析度'}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(
+                          [
+                            { id: 'master_4k', label: '4K 銳利母帶' },
+                            { id: 'hollywood_film', label: '好萊塢膠片' },
+                            { id: 'imax_scope', label: '2.39:1 寬銀幕' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => void handleQuickCinemaGrade(opt.id)}
+                            className={`h-7 px-2.5 rounded-md text-[11px] font-bold cursor-pointer transition-colors ${
+                              videoTunerState.cinemaGrade === opt.id
+                                ? 'bg-[#E5A93B] text-[#0B0C0E]'
+                                : 'bg-[#15181F] border border-[#262B36] text-slate-200 hover:border-[#E5A93B]/60'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setStageSidebarOpen((v) => {
+                              const next = !v;
+                              setCinemaShowSidebar(next);
+                              return next;
+                            });
+                          }}
+                          className="h-7 px-2.5 rounded-md bg-[#15181F] border border-[#262B36] text-[11px] font-semibold text-slate-200 hover:text-white cursor-pointer"
+                        >
+                          {stageSidebarOpen ? '收合留言欄' : '開啟留言欄'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleCinemaStage(false)}
+                          className="h-7 px-2.5 rounded-md bg-rose-600/80 hover:bg-rose-500 text-[11px] font-bold text-white cursor-pointer"
+                        >
+                          退出劇院
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {desktopEdgeTop && compactSixInchMode && !cinemaStageMode && (
+                    <div className="px-3 py-1.5 rounded-lg bg-[#0D1018]/95 border border-emerald-500/45 text-xs flex flex-wrap items-center justify-between gap-2 shrink-0 mt-8">
+                      <div className="flex items-center gap-2">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500 text-slate-950 text-[11px] font-extrabold">
+                          <Smartphone className="w-3 h-3" />
+                          6 吋手機清晰窗
+                        </span>
+                        {stageTextExpanded && (
+                          <span className="text-[11px] text-slate-300">
+                            像素高密濃縮如手機畫面清晰 · 720p/1080p 不過度放大更銳利
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setCompactOrientation('portrait')}
+                          className={`h-7 px-2.5 rounded-md text-[11px] font-bold cursor-pointer ${
+                            compactOrientation === 'portrait'
+                              ? 'bg-emerald-500 text-slate-950'
+                              : 'bg-[#15181F] border border-[#262B36] text-slate-200 hover:text-white'
+                          }`}
+                        >
+                          直式 6 吋
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setCompactOrientation('landscape')}
+                          className={`h-7 px-2.5 rounded-md text-[11px] font-bold cursor-pointer ${
+                            compactOrientation === 'landscape'
+                              ? 'bg-emerald-500 text-slate-950'
+                              : 'bg-[#15181F] border border-[#262B36] text-slate-200 hover:text-white'
+                          }`}
+                        >
+                          橫式 6 吋
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStageTextExpanded((v) => !v)}
+                          className={`h-7 px-2.5 rounded-md border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                            stageTextExpanded
+                              ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E]'
+                              : 'bg-[#15181F] border-[#262B36] text-slate-200 hover:border-[#E5A93B]/60'
+                          }`}
+                        >
+                          {stageTextExpanded ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                          <span>{stageTextExpanded ? '收合畫面文字' : '展開畫面文字'}</span>
+                          {stageTextExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setStageSidebarOpen((v) => !v)}
+                          className={`h-7 px-2.5 rounded-md border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                            stageSidebarOpen
+                              ? 'bg-emerald-600 border-emerald-500 text-white'
+                              : 'bg-[#15181F] border-[#262B36] text-slate-200 hover:border-emerald-400'
+                          }`}
+                        >
+                          <MessageSquare className="w-3 h-3" />
+                          <span>
+                            {stageSidebarOpen
+                              ? '收合文字欄'
+                              : `展開留言文字欄${roomState?.chat.length ? ` (${roomState.chat.length})` : ''}`}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleCompactSixInch(false)}
+                          className="h-7 px-2.5 rounded-md bg-[#15181F] border border-[#262B36] text-[11px] font-semibold text-slate-200 hover:text-white cursor-pointer"
+                        >
+                          全寬大畫面
+                        </button>
+                        {focusedStagePeerId && (
+                          <button
+                            type="button"
+                            onClick={() => setStageDisplayMode('catalog')}
+                            className="h-7 px-2.5 rounded-md bg-[#E5A93B] text-[#0B0C0E] text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <LayoutGrid className="w-3 h-3" />
+                            <span>回櫥窗牆</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div
+                    className={`relative flex-1 min-h-0 ${
+                      compactSixInchMode && !cinemaStageMode
+                        ? 'flex items-center justify-center bg-[#07080B] rounded-xl border border-[#262B36]/80 p-3'
+                        : `grid gap-2.5 ${
+                            focusedStagePeerId || totalVideoTiles <= 1 ? 'grid-cols-1' : 'grid-cols-2'
+                          }`
+                    }`}
+                  >
+                    <CinemaStageVisualOverlay
+                      active={cinemaStageMode}
+                      grade={videoTunerState.cinemaGrade}
+                    />
+                    <div
+                      className={
+                        compactSixInchMode && !cinemaStageMode
+                          ? compactOrientation === 'portrait'
+                            ? 'w-[340px] sm:w-[360px] max-w-full h-full max-h-[640px] aspect-[9/16] rounded-[26px] border-2 border-[#E5A93B]/65 shadow-[0_20px_60px_rgba(0,0,0,0.75)] overflow-hidden grid grid-cols-1 bg-black'
+                            : 'w-[580px] max-w-full aspect-video max-h-full rounded-2xl border-2 border-[#E5A93B]/65 shadow-[0_20px_60px_rgba(0,0,0,0.75)] overflow-hidden grid grid-cols-1 bg-black'
+                          : 'contents'
+                      }
+                    >
+                    {showLocalTile &&
+                      (!focusedStagePeerId || focusedStagePeerId === myPeerId) && (
+                        <LocalVideoSurface
+                          stream={localStream}
+                          mirrored={localMirrored}
+                          camOff={camOff}
+                          micMuted={micMuted}
+                          roleLabel={localRoleLabel}
+                          displayName={displayName}
+                          isVirtualFallback={isUsingVirtualFallback}
+                          videoFilter={beautyVideoFilter}
+                          hideOverlayText={!stageTextExpanded}
+                        />
+                      )}
+
+                    {remoteTileList
+                      .filter((tile) => !focusedStagePeerId || tile.peerId === focusedStagePeerId)
+                      .map((tile) => (
+                        <RemoteVideoTile
+                          key={tile.peerId}
+                          stream={tile.stream}
+                          label={tile.displayName}
+                          badge={tile.isHostTile ? '主播現場' : '視訊連麥'}
+                          isMutedAudio={speakerMuted}
+                          isPrimary={tile.isHostTile}
+                          remoteCamOff={tile.camOff}
+                          remoteMicMuted={tile.micMuted}
+                          canRevoke={myRole === 'host' && !tile.isHostTile}
+                          onRevoke={() => sendWs({ type: 'cohost:revoke', targetPeerId: tile.peerId })}
+                          videoFilter={remoteCinemaVideoFilter}
+                          speakerVolume={voiceDspConfig.speakerVolume}
+                          hideOverlayText={!stageTextExpanded}
+                        />
+                      ))}
+
+                    {!showLocalTile && remoteTileList.length === 0 && (
+                      <div className="rounded-xl bg-[#15181F] border border-[#262B36] flex flex-col items-center justify-center p-6 text-center gap-3 min-h-[260px]">
+                        <Radio className="w-10 h-10 text-[#E5A93B] animate-pulse" />
+                        <div className="text-base font-bold text-white">正在建立即時視訊連線...</div>
+                        <p className="text-xs text-[#9CA3AF] max-w-sm">
+                          已連線至主播「{roomState?.hostName}」的直播對話間，畫面載入後即可即時觀看或點下方按鈕進行雙向視訊通話。
+                        </p>
+                      </div>
+                    )}
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {floatingHearts.length > 0 && (
                 <div
@@ -4314,8 +5711,66 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
               </div>
             )}
 
-            {/* Desktop Bottom Tactile Call & Broadcast Control Bar */}
+            {/* Desktop Bottom Tactile Call & Broadcast Control Bar (Toggled by Bottom ☰) */}
+            {desktopEdgeBottom && (
             <div className="px-3 py-2.5 bg-[#15181F] border-t border-[#262B36] flex flex-wrap items-center justify-center gap-2 shrink-0">
+              {isTheaterRoom ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={hasCheckedIn}
+                    onClick={handleTheaterCheckIn}
+                    className={`h-11 px-4 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                      hasCheckedIn
+                        ? 'bg-emerald-600/20 border border-emerald-500/60 text-emerald-300 cursor-default'
+                        : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow'
+                    }`}
+                  >
+                    {hasCheckedIn ? <Check className="w-4 h-4" /> : <CheckCircle2 className="w-4 h-4" />}
+                    <span>
+                      {hasCheckedIn
+                        ? `已完成線上簽到（全場 ${checkedInUsers.length} 人）`
+                        : `一鍵線上簽到（已簽到 ${checkedInUsers.length} 人）`}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setQrModalOpen(true)}
+                    className="h-11 px-4 rounded-xl bg-[#0B0C0E] hover:border-[#E5A93B] border border-[#262B36] text-[#E5A93B] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <QrCode className="w-4 h-4" />
+                    <span>發送活動轉播 QR Code</span>
+                  </button>
+
+                  {myRole === 'host' && (
+                    <button
+                      type="button"
+                      onClick={openHostProductEditor}
+                      className="h-11 px-4 rounded-xl bg-[#E5A93B] hover:bg-[#D4972C] text-[#0B0C0E] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                    >
+                      <Pin className="w-4 h-4" />
+                      <span>釘選議程／活動商品卡</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setStageSidebarOpen((v) => {
+                        const next = !v;
+                        setTheaterSidebarHidden(!next);
+                        return next;
+                      });
+                    }}
+                    className="h-11 px-4 rounded-xl bg-[#0B0C0E] hover:border-[#E5A93B] border border-[#262B36] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <Maximize2 className="w-4 h-4 text-[#E5A93B]" />
+                    <span>{stageSidebarOpen ? '全銀幕純淨觀看' : '展開右側留言與簽到欄'}</span>
+                  </button>
+                </>
+              ) : (
+                <>
               {showLocalTile && (
                 <>
                   <button
@@ -4404,7 +5859,57 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                 )}
               </div>
 
-              {myRole === 'viewer' && (
+              <button
+                type="button"
+                onClick={() => setVideoTunerOpen(true)}
+                className="h-11 px-3.5 rounded-xl border bg-[#0B0C0E] border-[#E5A93B]/65 text-[#E5A93B] hover:bg-[#E5A93B] hover:text-[#0B0C0E] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+                <span>影像調校</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleToggleCompactSixInch(!compactSixInchMode)}
+                className={`h-11 px-3.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                  compactSixInchMode
+                    ? 'bg-emerald-500 border-emerald-400 text-slate-950 shadow-lg'
+                    : 'bg-[#0B0C0E] border-emerald-500/55 text-emerald-300 hover:border-emerald-400 hover:text-white'
+                }`}
+              >
+                <Smartphone className="w-4 h-4" />
+                <span>{compactSixInchMode ? '6 吋清晰窗：開' : '6 吋清晰窗'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleToggleCinemaStage(!cinemaStageMode)}
+                className={`h-11 px-3.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                  cinemaStageMode
+                    ? 'bg-[#E5A93B] border-[#E5A93B] text-[#0B0C0E] shadow-lg'
+                    : 'bg-[#0B0C0E] border-[#E5A93B]/55 text-amber-200 hover:border-[#E5A93B] hover:text-white'
+                }`}
+              >
+                <Clapperboard className="w-4 h-4" />
+                <span>{cinemaStageMode ? '電影大銀幕：開' : '電影大銀幕'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setAudioPanelOpen(true)}
+                className={`h-11 px-3.5 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer transition-colors whitespace-nowrap ${
+                  voiceDspConfig.mode === 'anti_echo'
+                    ? 'bg-sky-500 border-sky-400 text-slate-950 shadow-lg'
+                    : 'bg-[#0B0C0E] border-sky-500/55 text-sky-300 hover:border-sky-400 hover:text-white'
+                }`}
+              >
+                <AudioLines className="w-4 h-4" />
+                <span>
+                  {voiceDspConfig.mode === 'anti_echo' ? '抗回叩：強' : '降噪防回音'}
+                </span>
+              </button>
+
+              {myRole === 'viewer' && !isCohostDisabled && (
                 <>
                   <button
                     type="button"
@@ -4468,10 +5973,14 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                   </button>
                 </>
               )}
+                </>
+              )}
             </div>
+            )}
           </div>
 
-          {/* Right Interactive Panel (Pinned Product + Live Chat + Participants) */}
+          {/* Right Interactive Panel (Pinned Product + Live Chat + Participants - toggled by Right ☰) */}
+          {stageSidebarOpen && (
           <aside className="w-[360px] xl:w-[390px] border-l border-[#262B36] bg-[#15181F] flex flex-col shrink-0">
             <div className="grid grid-cols-2 border-b border-[#262B36] shrink-0">
               <button
@@ -4484,7 +5993,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                 }`}
               >
                 <MessageSquare className="w-3.5 h-3.5" />
-                <span>即時留言・喊單</span>
+                <span>{isTheaterRoom ? '即時留言・互動' : '即時留言・喊單'}</span>
               </button>
               <button
                 type="button"
@@ -4497,8 +6006,10 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
               >
                 <Users className="w-3.5 h-3.5" />
                 <span>
-                  成員與連麥 ({participantCount})
-                  {pendingCount > 0 ? ` · ${pendingCount} 待審` : ''}
+                  {isTheaterRoom
+                    ? `簽到與在線 (${participantCount})`
+                    : `成員與連麥 (${participantCount})`}
+                  {!isTheaterRoom && pendingCount > 0 ? ` · ${pendingCount} 待審` : ''}
                 </span>
               </button>
             </div>
@@ -4670,7 +6181,52 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
               </div>
             ) : (
               <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-4">
-                {myRole === 'host' && (roomState?.cohostRequests.length || 0) > 0 && (
+                {isTheaterRoom && (
+                  <div className="rounded-xl bg-emerald-950/35 border border-emerald-500/45 p-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-emerald-300 inline-flex items-center gap-1.5">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>線上簽到名冊（已簽到 {checkedInUsers.length} 人）</span>
+                      </span>
+                      {!hasCheckedIn && (
+                        <button
+                          type="button"
+                          onClick={handleTheaterCheckIn}
+                          className="h-7 px-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-[11px] font-extrabold cursor-pointer"
+                        >
+                          立即簽到
+                        </button>
+                      )}
+                    </div>
+                    {checkedInUsers.length === 0 ? (
+                      <div className="text-[11px] text-slate-400">
+                        尚無人完成簽到，點擊「一鍵簽到」即可自動記錄出席時間。
+                      </div>
+                    ) : (
+                      <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
+                        {checkedInUsers.map((entry, idx) => (
+                          <div
+                            key={entry.peerId}
+                            className="px-2.5 py-1.5 rounded-lg bg-[#0B0C0E]/80 border border-emerald-500/20 flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <span className="font-bold text-white truncate">
+                              {idx + 1}. {entry.displayName}
+                              {entry.peerId === myPeerId ? '（我）' : ''}
+                            </span>
+                            <span className="font-mono text-[10px] text-emerald-300 shrink-0">
+                              {new Date(entry.checkedInAt).toLocaleTimeString('zh-TW', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {!isTheaterRoom && myRole === 'host' && (roomState?.cohostRequests.length || 0) > 0 && (
                   <div className="space-y-2">
                     <div className="text-xs font-bold text-emerald-400">待審核連麥請求</div>
                     {roomState?.cohostRequests.map((req) => (
@@ -4741,8 +6297,10 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
               </div>
             )}
           </aside>
+          )}
         </div>
       </div>
+      )}
 
       {/* ==================== C. MOBILE SLIDE-UP BOTTOM SHEETS (< 1024px container) ==================== */}
       {mobileSheet && (
@@ -4929,6 +6487,47 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                           </div>
                         </div>
                       ))}
+                    </div>
+                  )}
+
+                  {isTheaterRoom && (
+                    <div className="rounded-2xl bg-emerald-950/35 border border-emerald-500/50 p-3 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-emerald-300">
+                          線上簽到名冊（已簽到 {checkedInUsers.length} 人）
+                        </span>
+                        {!hasCheckedIn && (
+                          <button
+                            type="button"
+                            onClick={handleTheaterCheckIn}
+                            className="h-8 px-3 rounded-lg bg-emerald-500 text-slate-950 text-xs font-extrabold cursor-pointer"
+                          >
+                            立即簽到
+                          </button>
+                        )}
+                      </div>
+                      {checkedInUsers.length === 0 ? (
+                        <div className="text-xs text-[#9CA3AF]">尚未有人簽到</div>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {checkedInUsers.map((entry, idx) => (
+                            <div
+                              key={entry.peerId}
+                              className="px-3 py-2 rounded-xl bg-[#0B0C0E] border border-emerald-500/20 flex items-center justify-between text-xs"
+                            >
+                              <span className="font-bold text-white truncate">
+                                {idx + 1}. {entry.displayName}
+                              </span>
+                              <span className="font-mono text-[11px] text-emerald-300">
+                                {new Date(entry.checkedInAt).toLocaleTimeString('zh-TW', {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -5255,6 +6854,40 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
           </div>
         </div>
       )}
+
+      <CinemaGpuFilterDefs />
+
+      <DesktopVideoTunerPanel
+        open={videoTunerOpen}
+        onClose={() => setVideoTunerOpen(false)}
+        tunerState={videoTunerState}
+        localStream={localStream}
+        accentTheme="gold"
+        cinemaStageActive={cinemaStageMode}
+        onToggleCinemaStage={handleToggleCinemaStage}
+        onApplyTuning={handleApplyDesktopVideoTuning}
+        onSwitchCameraDevice={showLocalTile ? handleSwitchCameraDevice : undefined}
+        onResetCameraStream={showLocalTile ? handleResetCameraStream : undefined}
+      />
+
+      <AudioAntiEchoPanel
+        open={audioPanelOpen}
+        onClose={() => setAudioPanelOpen(false)}
+        config={voiceDspConfig}
+        accentTheme="gold"
+        speakerMuted={speakerMuted}
+        onToggleSpeakerMuted={() => setSpeakerMuted((v) => !v)}
+        getTelemetry={() => voiceDspRef.current?.getTelemetry() || null}
+        onChangeConfig={handleUpdateVoiceDspConfig}
+        onSwitchMicrophone={showLocalTile ? handleSwitchMicrophone : undefined}
+      />
+
+      <LiveTutorialAcademyModal
+        open={tutorialOpen}
+        onClose={() => setTutorialOpen(false)}
+        initialLessonId={tutorialLesson}
+        initialTab={tutorialTab}
+      />
     </div>
   );
 };
