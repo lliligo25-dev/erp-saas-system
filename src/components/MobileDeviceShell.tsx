@@ -73,7 +73,7 @@ export const MobileDeviceShell: React.FC<MobileDeviceShellProps> = ({
   const activePreset = MOBILE_PHONE_PRESETS[preset] || MOBILE_PHONE_PRESETS.standard;
 
   return (
-    <div className="flex-1 bg-slate-950 flex flex-col md:items-center md:justify-start md:py-3 md:px-4">
+    <div className="flex-1 w-full max-w-full overflow-x-clip bg-slate-950 flex flex-col md:items-center md:justify-start md:py-3 md:px-4">
       {/* Desktop-Only Simulator Control Bar (Hidden on real phones < 768px) */}
       <div className="hidden md:flex items-center justify-between gap-3 w-full max-w-[760px] mb-3 px-3.5 py-2 rounded-xl bg-slate-900/95 border border-slate-800 shadow-lg text-xs">
         <div className="flex items-center gap-2 text-slate-300 shrink-0">
@@ -145,9 +145,9 @@ export const MobileDeviceShell: React.FC<MobileDeviceShellProps> = ({
           {/* Mobile Viewport Frame: isolates fixed drawers/modals strictly to this screen on md+ */}
           <div
             data-viewport="mobile"
-            className="ais-viewport-frame ais-mobile-device-viewport relative flex-1 min-h-0 flex flex-col bg-slate-950 md:overflow-hidden"
+            className="ais-viewport-frame ais-mobile-device-viewport relative flex-1 min-h-0 w-full max-w-full overflow-x-clip flex flex-col bg-slate-950 md:overflow-hidden"
           >
-            <div className="ais-mobile-scroll-area flex-1 min-h-0 md:overflow-y-auto md:overflow-x-hidden flex flex-col">
+            <div className="ais-mobile-scroll-area flex-1 min-h-0 w-full max-w-full overflow-x-clip md:overflow-y-auto md:overflow-x-hidden flex flex-col">
               {scrollContent}
             </div>
             {overlayContent}

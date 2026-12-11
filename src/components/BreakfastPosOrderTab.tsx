@@ -1822,9 +1822,9 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
             </div>
           ) : (
             <div
-              className={`bf-pos-menu-scroll ${
-                isTopCardsHidden ? 'max-h-[76vh]' : 'max-h-[62vh]'
-              } min-h-[340px] overflow-y-auto bf-scroll-y pr-1`}
+              className={`bf-pos-menu-scroll bf-card-scroll-area ${
+                isTopCardsHidden ? 'max-h-[76dvh] sm:max-h-[76vh]' : 'max-h-[64dvh] sm:max-h-[62vh]'
+              } min-h-[300px] bf-scroll-y pr-1`}
             >
               {crudMode && (
                 <div className="flex items-center justify-between gap-2 pb-1.5 text-[11px] text-amber-300/90">
@@ -1960,7 +1960,7 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
                             title={
                               isCaptureLiveOnCard
                                 ? '取消此卡片直播並恢復相片'
-                                : '將 Meet／Zoom 或鏡頭直播套用到此卡片'
+                                : '將現場鏡頭或本機直播套用到此卡片'
                             }
                             className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-extrabold shadow border cursor-pointer ${
                               isCaptureLiveOnCard
@@ -3663,12 +3663,12 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
         title={
           theaterTarget?.dish
             ? theaterTarget.dish.name
-            : meetZoomCapture.sourceLabel || 'Meet／Zoom 即時轉播主畫面'
+            : meetZoomCapture.sourceLabel || '即時直播主畫面'
         }
         price={theaterTarget?.dish?.price}
         subtitle={
           theaterTarget?.useCaptureStream
-            ? `即時轉播來源：${meetZoomCapture.sourceLabel || 'Google Meet / Zoom'}`
+            ? `即時直播來源：${meetZoomCapture.sourceLabel || '現場鏡頭／本機直播'}`
             : '商品專屬直播／實拍影片'
         }
         stream={theaterTarget?.useCaptureStream ? meetZoomCapture.stream : null}

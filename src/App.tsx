@@ -1060,7 +1060,7 @@ export default function App() {
             overlayContent={breakfastDrawerOverlay}
           />
         ) : (
-          <div className="flex-1 bg-slate-950 overflow-x-auto">
+          <div className="flex-1 bg-slate-950 w-full max-w-full overflow-x-clip">
             <div
               data-viewport={viewportMode}
               className={
@@ -1237,7 +1237,7 @@ export default function App() {
             overlayContent={guestDrawerOverlay}
           />
         ) : (
-          <div className="flex-1 bg-slate-950 overflow-x-auto">
+          <div className="flex-1 bg-slate-950 w-full max-w-full overflow-x-clip">
             <div data-viewport={viewportMode} className={getViewportWrapperClass()}>
               {guestScrollContent}
               {guestDrawerOverlay}
@@ -2001,7 +2001,7 @@ export default function App() {
           overlayContent={authOverlayContent}
         />
       ) : (
-        <div className="flex-1 bg-slate-950 overflow-x-auto flex flex-col">
+        <div className="flex-1 bg-slate-950 w-full max-w-full overflow-x-clip flex flex-col">
           <div data-viewport={viewportMode} className={getViewportWrapperClass()}>
             {authScrollContent}
             {authOverlayContent}

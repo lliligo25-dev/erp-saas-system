@@ -2285,7 +2285,7 @@ export const GasCodeAndApiView: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs text-slate-400">
               最新檔案：<code className="text-indigo-300 font-mono">Code-v4.0.gs</code>{' '}
-              （已清除舊版，含點餐風高管 AI 會議室＋獨立直播系統／Meet／Zoom 高清轉播、6 吋手機綠框滿版鋪滿＋純反白去框字、1080p 60fps 防動態殘影、24 色多色主題與清晰大字、TODO_T 派工、YouTube 4K 劇院、電影大銀幕／防回音 DSP、早餐店 POS 與雲端星光百貨督導台）
+              （已清除舊版，含長輩極簡大字視訊專區〔面板放大按鈕＋右側親友清單點選正中間雙向對話＆其餘消音〕、正式主機預設、手機面板防偏移滾動、全站表單純黑字白底、純內建 1～12 人獨立會議／家族聚會／高管 AI 會議系統〔超出 12 人無法進入〕、24 色主題、TODO_T 派工、YouTube 4K 劇院、早餐店 POS 與雲端星光百貨督導台）
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -2304,7 +2304,7 @@ export const GasCodeAndApiView: React.FC = () => {
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-teal-600 hover:bg-teal-500 rounded-lg transition-colors cursor-pointer shadow-sm disabled:opacity-60"
               >
                 <Download className={`w-3.5 h-3.5 ${githubPartDownloading === 2 ? 'animate-bounce' : ''}`} />
-                <span>{githubPartDownloading === 2 ? '打包 Part 2...' : 'GitHub Part 2 (服務圖片高管直播劇院光匣百貨・62檔)'}</span>
+                <span>{githubPartDownloading === 2 ? '打包 Part 2...' : 'GitHub Part 2 (長輩視訊＋高管直播劇院圖片服務・64檔)'}</span>
               </button>
               <button
                 type="button"
