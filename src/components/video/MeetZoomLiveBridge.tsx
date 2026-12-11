@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Camera,
-  ExternalLink,
   Grid2x2,
   Maximize2,
   Monitor,
@@ -71,7 +70,7 @@ export function isDirectVideoUrl(rawUrl?: string | null): boolean {
 }
 
 /**
- * 擷取 Google Meet / Zoom 視窗或分頁畫面（getDisplayMedia）與本機現場鏡頭（getUserMedia）
+ * 擷取本機簡報／螢幕畫面（getDisplayMedia）與本機現場鏡頭（getUserMedia）
  */
 export function useMeetZoomCapture(): MeetZoomCaptureState {
   const [stream, setStream] = useState<MediaStream | null>(null);
@@ -148,7 +147,7 @@ export function useMeetZoomCapture(): MeetZoomCaptureState {
       typeof navigator.mediaDevices.getDisplayMedia !== 'function'
     ) {
       setErrorMessage(
-        '目前裝置瀏覽器不支援擷取分頁／視窗畫面（手機建議改按「現場鏡頭直播」，電腦 Chrome / Edge 可直接選取 Google Meet 或 Zoom 分頁）。'
+        '目前裝置瀏覽器不支援擷取螢幕畫面（手機建議改按「現場鏡頭直播」，電腦 Chrome / Edge 可直接選取簡報視窗）。'
       );
       return false;
     }
@@ -161,15 +160,15 @@ export function useMeetZoomCapture(): MeetZoomCaptureState {
         },
         audio: true,
       });
-      attachStream(displayStream, 'screen', 'Google Meet / Zoom 高清畫面');
+      attachStream(displayStream, 'screen', '本機高清共享畫面');
       return true;
     } catch (err) {
       const name = err instanceof Error ? err.name : '';
       if (name === 'NotAllowedError' || name === 'AbortError') {
-        setErrorMessage('已取消畫面擷取；如需轉播 Meet / Zoom，請再按一次並選擇該分頁或視窗。');
+        setErrorMessage('已取消畫面共享；如需共享簡報或畫面，請再按一次並選擇視窗。');
       } else {
         setErrorMessage(
-          '無法啟動螢幕擷取，請確認瀏覽器已允許共享分頁／視窗權限，或改用「現場鏡頭直播」。'
+          '無法啟動螢幕共享，請確認瀏覽器已允許共享權限，或改用「現場鏡頭直播」。'
         );
       }
       return false;
@@ -251,7 +250,7 @@ interface LiveStreamVideoBoxProps {
 }
 
 /**
- * 泛用即時視訊播放框：支援 MediaStream（Meet/Zoom 擷取或鏡頭）、YouTube Live 網址、MP4/WebM 網址、或光匣本機錄影 ID
+ * 泛用即時視訊播放框：支援 MediaStream（獨立視訊／鏡頭／簡報共享）、YouTube Live 網址、MP4/WebM 網址、或光匣本機錄影 ID
  */
 export const LiveStreamVideoBox: React.FC<LiveStreamVideoBoxProps> = ({
   stream,
@@ -365,7 +364,7 @@ interface PosLiveBroadcastBarProps {
 }
 
 /**
- * 早餐店 POS 菜單上方的「Meet / Zoom 畫面轉商品卡片直播」精簡控制列
+ * 早餐店 POS 菜單上方的「現場鏡頭／畫面轉商品卡片直播」精簡控制列
  */
 export const PosLiveBroadcastBar: React.FC<PosLiveBroadcastBarProps> = ({
   capture,
@@ -380,7 +379,7 @@ export const PosLiveBroadcastBar: React.FC<PosLiveBroadcastBarProps> = ({
 }) => {
   const isStreaming = Boolean(capture.stream);
 
-  const handleStartMeetZoom = async () => {
+  const handleStartScreenShare = async () => {
     const ok = await capture.startScreenCapture();
     if (ok && liveCardMode === 'off') {
       onChangeLiveCardMode('all');
@@ -402,12 +401,12 @@ export const PosLiveBroadcastBar: React.FC<PosLiveBroadcastBarProps> = ({
             className={`w-4 h-4 shrink-0 ${isStreaming ? 'text-rose-500' : 'text-emerald-400'}`}
           />
           <span className="text-xs sm:text-sm font-extrabold text-slate-100 whitespace-nowrap">
-            Meet／Zoom 轉產品卡片直播
+            現場鏡頭／畫面轉產品卡片直播
           </span>
           <span className="hidden md:inline text-xs text-slate-400 truncate">
             {isStreaming
               ? `轉播中 · ${capture.sourceLabel}`
-              : '擷取 Google Meet / Zoom 視窗或現場鏡頭，產品相片即刻變直播影片'}
+              : '開啟現場鏡頭或共享本機畫面，產品相片即刻變高清直播影片'}
           </span>
         </div>
 
@@ -416,40 +415,20 @@ export const PosLiveBroadcastBar: React.FC<PosLiveBroadcastBarProps> = ({
             <>
               <button
                 type="button"
-                onClick={() => void handleStartMeetZoom()}
+                onClick={() => void handleStartCamera()}
                 className="min-h-[38px] px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-sm"
               >
-                <Monitor className="w-3.5 h-3.5" />
-                <span>擷取 Meet／Zoom 畫面</span>
+                <Camera className="w-3.5 h-3.5" />
+                <span>現場鏡頭直播</span>
               </button>
               <button
                 type="button"
-                onClick={() => void handleStartCamera()}
+                onClick={() => void handleStartScreenShare()}
                 className="min-h-[38px] px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-100 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
-                <Camera className="w-3.5 h-3.5 text-amber-400" />
-                <span>鏡頭直播</span>
+                <Monitor className="w-3.5 h-3.5 text-emerald-400" />
+                <span>共享本機畫面</span>
               </button>
-              <a
-                href="https://meet.google.com/new"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="min-h-[38px] px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-emerald-300 text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap"
-                title="另開 Google Meet 後，再點「擷取 Meet／Zoom 畫面」即可同步至商品卡片"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>開 Meet</span>
-              </a>
-              <a
-                href="https://zoom.us/start/videomeeting"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="min-h-[38px] px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-indigo-300 text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap"
-                title="另開 Zoom 後，再點「擷取 Meet／Zoom 畫面」即可同步至商品卡片"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>開 Zoom</span>
-              </a>
             </>
           ) : (
             <>
@@ -559,7 +538,7 @@ export const PosLiveBroadcastBar: React.FC<PosLiveBroadcastBarProps> = ({
               muted={capture.audioMuted}
               objectFit="contain"
               className="w-full h-full"
-              title="Meet / Zoom 即時轉播主畫面"
+              title="即時直播轉播主畫面"
             />
             {onExpandStage && (
               <button

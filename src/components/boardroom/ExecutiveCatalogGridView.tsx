@@ -566,15 +566,15 @@ export const ExecutiveCatalogGridView: React.FC<ExecutiveCatalogGridViewProps> =
   );
 
   return (
-    <div className="flex-1 flex flex-col gap-3 min-h-0">
+    <div className="flex-1 w-full max-w-full min-w-0 overflow-x-clip flex flex-col gap-3 min-h-0">
       {/* Hidden audio elements so searching/filtering executive cards never mutes someone's voice */}
       {filteredOutAudioStreams.map(({ peerId, stream }) => (
         <HiddenRemoteAudioBridge key={peerId} stream={stream} />
       ))}
 
       {/* Catalog Filter & Search Toolbar */}
-      <div className="rounded-xl border border-slate-800 bg-[#111520] p-3 space-y-2.5">
-        <div className="flex flex-col md:flex-row md:items-center gap-2.5">
+      <div className="rounded-xl border border-slate-800 bg-[#111520] p-3 space-y-2.5 w-full max-w-full overflow-x-clip">
+        <div className="flex flex-col md:flex-row md:items-center gap-2.5 min-w-0">
           {/* Live Search */}
           <div className="relative flex-1 min-w-0">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -598,7 +598,7 @@ export const ExecutiveCatalogGridView: React.FC<ExecutiveCatalogGridViewProps> =
           </div>
 
           {/* Segmented Status Filters */}
-          <div className="inline-flex items-center rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-xs overflow-x-auto shrink-0">
+          <div className="inline-flex items-center rounded-lg border border-slate-800 bg-slate-950 p-0.5 text-xs max-w-full overflow-x-auto overscroll-x-contain touch-pan-x shrink-0">
             {(
               [
                 { id: 'all', label: '全部高管', count: statusCounts.all },
@@ -724,7 +724,7 @@ export const ExecutiveCatalogGridView: React.FC<ExecutiveCatalogGridViewProps> =
           )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5 flex-1 content-start overflow-y-auto pr-0.5">
+        <div className="bf-card-scroll-area bf-scroll-y grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3.5 flex-1 content-start max-h-[calc(100dvh-14rem)] sm:max-h-none pb-4 pr-0.5">
           {filteredExecutives.map((p) => {
             const isLocal = p.peerId === myPeerId;
             const stream = isLocal ? localStream : remoteStreams[p.peerId] || null;
@@ -738,7 +738,7 @@ export const ExecutiveCatalogGridView: React.FC<ExecutiveCatalogGridViewProps> =
             return (
               <article
                 key={p.peerId}
-                className={`rounded-xl border bg-[#111520] overflow-hidden flex flex-col transition-colors ${
+                className={`min-w-0 max-w-full rounded-xl border bg-[#111520] overflow-hidden flex flex-col transition-colors ${
                   p.screenSharing || isSpotlight
                     ? 'border-indigo-500/80'
                     : p.handRaised
@@ -854,10 +854,10 @@ export const ExecutiveCatalogGridView: React.FC<ExecutiveCatalogGridViewProps> =
                       </span>
                     </div>
 
-                    {/* Today's Agenda / Report Topic */}
+                    {/* Today's Agenda / Report Topic (Scrollable inside each card) */}
                     <div className="pt-1">
                       <div className="text-[11px] text-slate-500">今日簡報主題</div>
-                      <p className="text-xs text-slate-200 leading-relaxed line-clamp-2 mt-0.5 min-h-[2.25rem]">
+                      <p className="bf-card-item-scroll max-h-16 text-xs text-slate-200 leading-relaxed mt-0.5 min-h-[2.25rem] break-words pr-0.5">
                         {p.agendaTopic?.trim() || '尚未設定今日簡報主題（點選詳情可即時補充）'}
                       </p>
                     </div>

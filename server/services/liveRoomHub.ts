@@ -154,7 +154,7 @@ const ALLOWED_SCENARIOS = new Set<LiveRoomScenario>([
 ]);
 
 const MAX_ACTIVE_ROOMS = 100;
-const MAX_PEERS_PER_ROOM = 40;
+const MAX_PEERS_PER_ROOM = 12;
 const MAX_THEATER_PEERS_PER_ROOM = 500;
 const MAX_COHOSTS_PER_ROOM = 4;
 const MAX_CHAT_HISTORY = 120;
@@ -807,25 +807,32 @@ export function attachLiveRoomWebSocketServer(
           sendJson(ws, { type: 'error', message: `找不到直播間 ${roomId}，可能尚未開播或已結束` });
           return;
         }
-        const maxPeers =
-          room.broadcastMode === 'youtube_theater'
-            ? MAX_THEATER_PEERS_PER_ROOM
-            : MAX_PEERS_PER_ROOM;
-        if (room.peers.size >= maxPeers) {
-          sendJson(ws, { type: 'error', message: '此直播間目前人數已滿（上限 40 人）' });
-          return;
-        }
-        if (room.cleanupTimer) {
-          clearTimeout(room.cleanupTimer);
-          room.cleanupTimer = undefined;
-        }
-
         const displayName = sanitizeText(msg.displayName, 24) || `訪客${Math.floor(100 + Math.random() * 900)}`;
         const providedHostToken = typeof msg.hostToken === 'string' ? msg.hostToken : '';
         const isReconnectingHost =
           Boolean(providedHostToken) &&
           providedHostToken.length === room.hostToken.length &&
           crypto.timingSafeEqual(Buffer.from(providedHostToken), Buffer.from(room.hostToken));
+
+        const maxPeers =
+          room.broadcastMode === 'youtube_theater'
+            ? MAX_THEATER_PEERS_PER_ROOM
+            : MAX_PEERS_PER_ROOM;
+        if (!isReconnectingHost && room.peers.size >= maxPeers) {
+          sendJson(ws, {
+            type: 'error',
+            code: 'ROOM_FULL_12',
+            message:
+              room.broadcastMode === 'youtube_theater'
+                ? `此 4K 活動劇院人數已滿（上限 ${maxPeers} 人）`
+                : `本系統限 1～${maxPeers} 人同步會議／家族聚會／高管視訊（目前已滿 ${room.peers.size}/${maxPeers} 人），超出 ${maxPeers} 人無法進入。`,
+          });
+          return;
+        }
+        if (room.cleanupTimer) {
+          clearTimeout(room.cleanupTimer);
+          room.cleanupTimer = undefined;
+        }
 
         const wantsSilentSupervisor = Boolean(msg.supervisorMode) && Boolean(hqSession);
         const peerId = generatePeerId();

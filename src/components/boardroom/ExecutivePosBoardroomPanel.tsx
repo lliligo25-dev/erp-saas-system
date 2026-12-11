@@ -5,7 +5,6 @@ import {
   ClipboardCheck,
   Copy,
   Download,
-  ExternalLink,
   FileText,
   Grid2x2,
   LayoutGrid,
@@ -92,9 +91,6 @@ interface ExecutivePosBoardroomPanelProps {
   defaultHostTitle: string;
   defaultHostDept: string;
   crudMode: boolean;
-  externalMeetUrl: string;
-  externalMeetLabel: string;
-  onChangeExternalMeetUrl: (url: string) => void;
   canDispatchErpTodo: boolean;
   erpTargetMid: string | null;
   onOpenQrInvite: () => void;
@@ -208,9 +204,6 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
   defaultHostTitle,
   defaultHostDept,
   crudMode,
-  externalMeetUrl,
-  externalMeetLabel,
-  onChangeExternalMeetUrl,
   canDispatchErpTodo,
   erpTargetMid,
   onOpenQrInvite,
@@ -260,7 +253,7 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
   const [dispatchingErp, setDispatchingErp] = useState(false);
   const [panelFeedback, setPanelFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
-  // Primary shared HD Meet / Zoom capture + Dedicated per-seat HD Meet / Zoom captures!
+  // Primary shared HD screen/camera capture + Dedicated per-seat HD captures
   const primaryCapture = useMeetZoomCapture();
   const [liveCardMode, setLiveCardMode] = useState<PosLiveCardMode>('off');
   const [liveTargetSeatIds, setLiveTargetSeatIds] = useState<string[]>([]);
@@ -356,13 +349,16 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
           ok: true,
           text:
             mode === 'screen'
-              ? '已將您選取的 Google Meet／Zoom 高清畫面直接轉入此高管席次框！'
-              : '已將現場高清鏡頭畫面轉入此高管席次框！',
+              ? '已將您選取的簡報／螢幕畫面直接轉入此席次框！'
+              : '已將現場高清鏡頭畫面轉入此席次框！',
         });
       } catch {
         setPanelFeedback({
           ok: false,
-          text: '已取消畫面擷取，請再點一次並選取 Google Meet 或 Zoom 視窗／分頁。',
+          text:
+            mode === 'screen'
+              ? '已取消畫面共享，請再點一次並選取欲共享的簡報視窗。'
+              : '無法開啟鏡頭，請確認瀏覽器已允許相機權限。',
         });
       }
     },
@@ -443,7 +439,6 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
   const [sttListening, setSttListening] = useState(false);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
 
-  const [copiedMeetUrl, setCopiedMeetUrl] = useState(false);
   const [copiedLineInvite, setCopiedLineInvite] = useState(false);
 
   const departments = useMemo(() => {
@@ -468,16 +463,10 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
     });
   }, [effectiveSeats, activeDept, searchQuery]);
 
-  const safeMeetUrl = useMemo(() => {
-    const raw = (externalMeetUrl || '').trim();
-    if (!raw) return '';
-    return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-  }, [externalMeetUrl]);
-
   const getSeatActiveStream = useCallback(
     (seatId: string): { stream: MediaStream | null; sourceTag: string } => {
       if (perSeatStreams[seatId]) {
-        return { stream: perSeatStreams[seatId], sourceTag: 'Meet/Zoom 專屬高清' };
+        return { stream: perSeatStreams[seatId], sourceTag: '本席高清鏡頭' };
       }
       if (webRtcStreamBySeatId[seatId]) {
         return { stream: webRtcStreamBySeatId[seatId], sourceTag: '獨立高管直播系統' };
@@ -489,7 +478,7 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
       ) {
         return {
           stream: primaryCapture.stream,
-          sourceTag: primaryCapture.sourceType === 'camera' ? '現場高清鏡頭' : 'Meet/Zoom 高清',
+          sourceTag: primaryCapture.sourceType === 'camera' ? '現場高清鏡頭' : '本機簡報共享',
         };
       }
       return { stream: null, sourceTag: '' };
@@ -503,7 +492,7 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
     );
   };
 
-  const handleStartPrimaryMeetZoom = async () => {
+  const handleStartPrimaryScreenShare = async () => {
     const ok = await primaryCapture.startScreenCapture();
     if (ok && liveCardMode === 'off') {
       setLiveCardMode('all');
@@ -547,7 +536,7 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
     setManualTodoQueue((prev) => [item, ...prev]);
   };
 
-  // Browser Web Speech API for live voice-to-transcript while running Google Meet / Zoom
+  // Browser Web Speech API for live voice-to-transcript inside our independent AI meeting system
   const toggleVoiceTranscript = () => {
     if (sttListening && recognitionRef.current) {
       recognitionRef.current.stop();
@@ -735,6 +724,13 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
 
   const handleAddSeatSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (seats.length >= 12) {
+      setPanelFeedback({
+        ok: false,
+        text: '本系統限 1～12 人同步會議／家族聚會／高管 AI 會議，目前席次已達 12 人上限，超出 12 人無法新增或進入。',
+      });
+      return;
+    }
     const cleanName = newSeatName.trim();
     if (!cleanName) return;
     const nextNo = `${String(seats.length + 1).padStart(2, '0')}席`;
@@ -776,23 +772,19 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
     e.target.value = '';
   };
 
-  const handleCopyMeetUrl = async () => {
-    if (!safeMeetUrl) return;
-    try {
-      await navigator.clipboard.writeText(safeMeetUrl);
-      setCopiedMeetUrl(true);
-      window.setTimeout(() => setCopiedMeetUrl(false), 2000);
-    } catch {
-      // ignore
-    }
-  };
-
   const handleCopyLineInvite = async () => {
+    const shareUrl =
+      typeof window !== 'undefined'
+        ? activeBuiltInRoomId
+          ? `${window.location.origin}${window.location.pathname}?mode=boardroom&room=${encodeURIComponent(activeBuiltInRoomId)}`
+          : window.location.href
+        : '';
     const msg = [
-      `【${meetingTitle || systemTitle}】高管會議邀請`,
-      safeMeetUrl ? `Google Meet / Zoom 視訊連結：${safeMeetUrl}` : '',
+      `【${meetingTitle || systemTitle}】1～12 人獨立 AI 視訊會議邀請`,
+      activeBuiltInRoomId ? `獨立會議室代碼：${activeBuiltInRoomId}` : '',
+      shareUrl ? `免裝 App 一鍵入座連結：${shareUrl}` : '',
       `與會席次：${effectiveSeats.map((s) => `${s.name}(${s.title})`).join('、')}`,
-      '請點上方連結加入高清視訊，本系統同步產出 AI 會議紀要與 ERP 代辦。',
+      '純用本系統 1～12 人同步高畫質視訊（超出 12 人無法進入），同步產出 AI 會議紀要與 ERP 代辦。',
     ]
       .filter(Boolean)
       .join('\n');
@@ -835,7 +827,7 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
   }, [effectiveSeats, getSeatActiveStream]);
 
   return (
-    <div className="flex-1 max-w-[1440px] w-full mx-auto px-3 sm:px-5 py-4 space-y-4">
+    <div className="flex-1 max-w-[1440px] w-full overflow-x-clip mx-auto px-2.5 sm:px-5 py-3 sm:py-4 space-y-3.5 sm:space-y-4">
       {/* Feedback Notice */}
       {panelFeedback && (
         <div
@@ -913,11 +905,11 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
       )}
 
       {/* Mobile / Tablet Quick Panel Switcher (Exact Breakfast POS Cadence) */}
-      <div className="lg:hidden sticky top-14 z-20 flex items-center gap-1.5 p-1.5 bg-slate-900/95 backdrop-blur-md border border-slate-700/90 rounded-xl shadow-lg">
+      <div className="lg:hidden sticky top-14 z-20 w-full max-w-full overflow-x-clip flex items-center gap-1.5 p-1.5 bg-slate-900/95 backdrop-blur-md border border-slate-700/90 rounded-xl shadow-lg">
         <button
           type="button"
           onClick={() => setMobilePanel('seats')}
-          className={`flex-1 min-h-[40px] px-2 rounded-lg text-xs font-extrabold whitespace-nowrap cursor-pointer ${
+          className={`flex-1 min-w-0 min-h-[40px] px-2 rounded-lg text-xs font-extrabold truncate cursor-pointer ${
             mobilePanel === 'seats'
               ? 'bg-emerald-500 text-slate-950'
               : 'text-slate-300 hover:bg-slate-800'
@@ -931,7 +923,7 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
             setMobilePanel('notes');
             setRightTab('notes');
           }}
-          className={`flex-1 min-h-[40px] px-2 rounded-lg text-xs font-extrabold whitespace-nowrap cursor-pointer ${
+          className={`flex-1 min-w-0 min-h-[40px] px-2 rounded-lg text-xs font-extrabold truncate cursor-pointer ${
             mobilePanel === 'notes'
               ? 'bg-emerald-500 text-slate-950'
               : 'text-slate-300 hover:bg-slate-800'
@@ -945,21 +937,21 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
             setMobilePanel('connect');
             setRightTab('connect');
           }}
-          className={`flex-1 min-h-[40px] px-2 rounded-lg text-xs font-extrabold whitespace-nowrap cursor-pointer ${
+          className={`flex-1 min-w-0 min-h-[40px] px-2 rounded-lg text-xs font-extrabold truncate cursor-pointer ${
             mobilePanel === 'connect'
               ? 'bg-amber-500 text-slate-950'
               : 'text-slate-300 hover:bg-slate-800'
           }`}
         >
-          獨立直播／Meet
+          獨立直播室
         </button>
       </div>
 
       {/* MAIN BREAKFAST-POS-STYLE 2-COLUMN SPLIT WORKSPACE */}
-      <div className="bf-pos-split-grid">
+      <div className="bf-pos-split-grid w-full max-w-full overflow-x-clip">
         {/* ==================== LEFT 8-COL: EXECUTIVE PHOTO/HD-VIDEO POS CARD GRID ==================== */}
         <section
-          className={`bf-pos-split-main-8 bg-slate-900 border border-slate-800 rounded-2xl p-3.5 sm:p-5 space-y-3.5 ${
+          className={`bf-pos-split-main-8 w-full max-w-full min-w-0 overflow-x-clip bg-slate-900 border border-slate-800 rounded-2xl p-3 sm:p-5 space-y-3.5 ${
             mobilePanel !== 'seats' ? 'hidden lg:block' : ''
           }`}
         >
@@ -1019,41 +1011,41 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
             </div>
           </div>
 
-          {/* Row 2: HD Independent Boardroom Live System + Google Meet / Zoom Direct Transfer Control Bar */}
-          <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-3 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
+          {/* Row 2: Pure 1-12 Person Built-In Independent AI Meeting / Family Gathering Live Control Bar */}
+          <div className="rounded-xl border border-slate-800 bg-slate-950/90 p-3 space-y-2.5 w-full max-w-full overflow-x-clip">
+            <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+              <div className="flex items-start sm:items-center gap-2 min-w-0 max-w-full">
                 <Radio
-                  className={`w-4 h-4 shrink-0 ${
+                  className={`w-4 h-4 shrink-0 mt-0.5 sm:mt-0 ${
                     liveStreamCount > 0 || activeBuiltInRoomId ? 'text-rose-500 animate-pulse' : 'text-emerald-400'
                   }`}
                 />
-                <span className="text-xs sm:text-sm font-extrabold text-slate-100 whitespace-nowrap">
-                  高清畫面直轉高管席次（獨立高管 AI 會議室直播系統 ／ Meet ／ Zoom）
+                <span className="text-xs sm:text-sm font-extrabold text-slate-100 leading-snug break-words min-w-0">
+                  1～12 人同步視訊（商務會議／家族聚會／高管 AI 會議 · 超出 12 人無法進入）
                 </span>
                 <span className="hidden xl:inline text-xs text-slate-400 truncate">
                   {activeBuiltInRoomId
-                    ? `自有獨立直播室連線中 · ${activeBuiltInRoomId}（${activeBuiltInParticipantCount ?? 1} 人在席）`
+                    ? `自有獨立直播室連線中 · ${activeBuiltInRoomId}（${activeBuiltInParticipantCount ?? 1}/12 人在席）`
                     : primaryCapture.stream
                     ? `高清同步中 · ${primaryCapture.sourceLabel}`
-                    : '可選取 Meet／Zoom 畫面，或直接啟動「我們自己獨立企業高管 AI 會議室直播系統」'}
+                    : '純用本系統 1～12 人高清同步視訊，免裝 App 手機掃碼即入座（超出 12 人自動攔截無法進入）'}
                 </span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-1.5 min-w-0 max-w-full">
                 {/* Independent Built-In Executive AI Boardroom Live System Primary CTA */}
                 {!activeBuiltInRoomId ? (
                   <button
                     type="button"
                     disabled={connectingBuiltIn}
                     onClick={onStartBuiltInRoom}
-                    className="min-h-[40px] px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow border border-indigo-400/50"
+                    className="min-h-[40px] max-w-full px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer text-center leading-snug shadow border border-indigo-400/50"
                   >
-                    <Radio className="w-4 h-4 text-emerald-300" />
+                    <Radio className="w-4 h-4 text-emerald-300 shrink-0" />
                     <span>
                       {connectingBuiltIn
                         ? '啟動獨立高管直播中...'
-                        : '獨立企業高管 AI 會議室直播系統'}
+                        : '啟動 1～12 人獨立會議／家族視訊系統'}
                     </span>
                   </button>
                 ) : (
@@ -1061,7 +1053,7 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                     <span className="text-xs font-extrabold text-rose-200 inline-flex items-center gap-1 px-1">
                       <Radio className="w-3.5 h-3.5 text-rose-400 animate-pulse" />
                       <span>獨立直播中 {activeBuiltInRoomId}</span>
-                      <span className="text-emerald-300">({activeBuiltInParticipantCount ?? 1}人)</span>
+                      <span className="text-emerald-300">({activeBuiltInParticipantCount ?? 1}/12人)</span>
                     </span>
                     <button
                       type="button"
@@ -1097,38 +1089,20 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                   <>
                     <button
                       type="button"
-                      onClick={() => void handleStartPrimaryMeetZoom()}
+                      onClick={() => void handleStartPrimaryCamera()}
                       className="min-h-[40px] px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow"
                     >
-                      <Monitor className="w-4 h-4" />
-                      <span>選取 Meet／Zoom 高清畫面</span>
+                      <Camera className="w-4 h-4" />
+                      <span>開啟現場鏡頭</span>
                     </button>
                     <button
                       type="button"
-                      onClick={() => void handleStartPrimaryCamera()}
+                      onClick={() => void handleStartPrimaryScreenShare()}
                       className="min-h-[40px] px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-100 text-xs sm:text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                     >
-                      <Camera className="w-4 h-4 text-amber-400" />
-                      <span>現場鏡頭</span>
+                      <Monitor className="w-4 h-4 text-emerald-400" />
+                      <span>共享簡報畫面</span>
                     </button>
-                    <a
-                      href="https://meet.google.com/new"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="min-h-[40px] px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-emerald-300 text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>開 Meet</span>
-                    </a>
-                    <a
-                      href="https://zoom.us/start/videomeeting"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="min-h-[40px] px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-indigo-300 text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>開 Zoom</span>
-                    </a>
                   </>
                 ) : (
                   <>
@@ -1240,7 +1214,7 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                     muted={primaryCapture.audioMuted}
                     objectFit="cover"
                     className="absolute inset-0 w-full h-full"
-                    title="Google Meet / Zoom 高清主畫面"
+                    title="獨立高管直播主畫面"
                   />
                   <button
                     type="button"
@@ -1260,8 +1234,8 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
             )}
           </div>
 
-          {/* Row 3: High-Speed Breakfast POS-Style Executive Seat Photo/HD-Video Grid */}
-          <div className="bf-pos-menu-scroll max-h-[68vh] min-h-[380px] overflow-y-auto bf-scroll-y pr-1">
+          {/* Row 3: High-Speed Breakfast POS-Style Executive Seat Photo/HD-Video Grid (Independent Vertical Scroll, Zero Horizontal Drift) */}
+          <div className="bf-card-scroll-area max-h-[68dvh] sm:max-h-[68vh] min-h-[280px] bf-scroll-y pr-1">
             {filteredSeats.length === 0 ? (
               <div className="py-14 text-center text-sm text-slate-400 border border-dashed border-slate-800 rounded-xl space-y-2">
                 <div>此部門尚無與會高管席次</div>
@@ -1277,7 +1251,7 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                 </button>
               </div>
             ) : (
-              <div className="bf-pos-menu-grid pt-1" data-mobile-cols={mobileCols}>
+              <div className="bf-pos-menu-grid pt-1 pb-2" data-mobile-cols={mobileCols}>
                 {filteredSeats.map((seat) => {
                   const { stream: activeStream, sourceTag } = getSeatActiveStream(seat.id);
                   const hasDedicatedStream = Boolean(perSeatStreams[seat.id]);
@@ -1292,7 +1266,7 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                   return (
                     <div
                       key={seat.id}
-                      className={`rounded-xl border overflow-hidden flex flex-col justify-between transition-all ${
+                      className={`min-w-0 max-w-full rounded-xl border overflow-hidden flex flex-col justify-between transition-all ${
                         hasAnyLiveVideo
                           ? 'bg-slate-950 border-emerald-500/55 shadow-md'
                           : 'bg-slate-950 border-slate-800 hover:border-slate-700'
@@ -1357,7 +1331,7 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                           }}
                           className="group w-full items-stretch text-left flex-1 flex flex-col cursor-pointer"
                         >
-                          {/* 4:3 Executive Photo Frame -> Transforms Directly into HD Google Meet / Zoom Live Video! */}
+                          {/* 4:3 Executive Photo Frame -> Built-In Independent HD Live Video */}
                           <div className="bf-pos-dish-photo salon-photo-frame relative w-full min-h-[156px] shrink-0 aspect-[4/3] bg-black overflow-hidden">
                             {hasAnyLiveVideo ? (
                               <LiveStreamVideoBox
@@ -1383,7 +1357,7 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                                   {seat.name.slice(0, 1)}
                                 </div>
                                 <div className="mt-2.5 text-xs font-bold text-white/90">
-                                  待轉入 Meet／Zoom 高清畫面
+                                  點擊開啟獨立視訊入座
                                 </div>
                               </div>
                             )}
@@ -1399,17 +1373,17 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                             </div>
                           </div>
 
-                          {/* Card Info (Exact Breakfast POS Card Rhythm) */}
-                          <div className="p-3 space-y-1">
-                            <div className="text-[11px] text-slate-400 flex items-center justify-between gap-2">
+                          {/* Card Info (Per-Card Scrollable Agenda Body, Zero Horizontal Overflow) */}
+                          <div className="p-2.5 sm:p-3 space-y-1 min-w-0 w-full">
+                            <div className="text-[11px] text-slate-400 flex items-center justify-between gap-2 min-w-0">
                               <span className="truncate">
                                 {seat.department} · {seat.title}
                               </span>
                             </div>
-                            <div className="text-base font-extrabold text-slate-100 leading-snug truncate">
+                            <div className="text-sm sm:text-base font-extrabold text-slate-100 leading-snug truncate">
                               {seat.name}
                             </div>
-                            <div className="text-xs text-slate-400 line-clamp-1">
+                            <div className="bf-card-item-scroll max-h-12 text-xs text-slate-400 leading-relaxed break-words pr-0.5">
                               {seat.agendaTopic}
                             </div>
                           </div>
@@ -1417,7 +1391,7 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                       </div>
 
                       {/* Bottom Tactile Action Strip on Each Executive Card */}
-                      <div className="px-2.5 pb-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between gap-1.5">
+                      <div className="px-2 sm:px-2.5 pb-2.5 pt-2 border-t border-slate-800/80 flex items-center justify-between gap-1.5 min-w-0">
                         {crudMode ? (
                           <div className="flex items-center gap-1.5 w-full">
                             <button
@@ -1448,17 +1422,19 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                                 if (hasDedicatedStream) {
                                   stopPerSeatCapture(seat.id);
                                 } else {
-                                  void startDedicatedSeatCapture(seat.id, 'screen');
+                                  void startDedicatedSeatCapture(seat.id, 'camera');
                                 }
                               }}
-                              className={`flex-1 min-h-[36px] px-2 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                              className={`flex-1 min-w-0 min-h-[36px] px-2 rounded-lg text-xs font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer transition-colors ${
                                 hasDedicatedStream
                                   ? 'bg-rose-600 hover:bg-rose-500 text-white'
                                   : 'bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/45 text-emerald-300'
                               }`}
                             >
-                              <Monitor className="w-3.5 h-3.5 shrink-0" />
-                              <span>{hasDedicatedStream ? '結束此席畫面' : '轉入 Meet/Zoom'}</span>
+                              <Camera className="w-3.5 h-3.5 shrink-0" />
+                              <span className="truncate">
+                                {hasDedicatedStream ? '關鏡頭' : '本席鏡頭'}
+                              </span>
                             </button>
                             <button
                               type="button"
@@ -1468,9 +1444,9 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                                 setQuickNoteDraft('');
                                 setQuickTodoTitle('');
                               }}
-                              className="min-h-[36px] px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap"
+                              className="min-h-[36px] px-2 sm:px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer shrink-0 whitespace-nowrap"
                             >
-                              <Plus className="w-3.5 h-3.5 text-amber-400" />
+                              <Plus className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                               <span>派工</span>
                             </button>
                           </>
@@ -1486,7 +1462,7 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
 
         {/* ==================== RIGHT 4-COL: BREAKFAST-POS-STYLE 3-TAB OPERATIONS PANEL ==================== */}
         <aside
-          className={`bf-pos-split-side-4 bg-slate-900 border border-slate-800 rounded-2xl p-3.5 sm:p-4 flex flex-col gap-3 ${
+          className={`bf-pos-split-side-4 w-full max-w-full min-w-0 overflow-x-clip bg-slate-900 border border-slate-800 rounded-2xl p-3 sm:p-4 flex flex-col gap-3 ${
             mobilePanel === 'seats' ? 'hidden lg:flex' : 'flex'
           }`}
         >
@@ -1506,18 +1482,18 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
             <button
               type="button"
               onClick={() => setRightTab('connect')}
-              className={`min-h-[38px] px-2 rounded-lg font-extrabold cursor-pointer whitespace-nowrap transition-colors ${
+              className={`min-h-[38px] min-w-0 truncate px-2 rounded-lg font-extrabold cursor-pointer whitespace-nowrap transition-colors ${
                 rightTab === 'connect'
                   ? 'bg-emerald-500 text-slate-950'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
-              獨立直播/Meet
+              獨立直播室
             </button>
             <button
               type="button"
               onClick={() => setRightTab('add')}
-              className={`min-h-[38px] px-2 rounded-lg font-extrabold cursor-pointer whitespace-nowrap transition-colors ${
+              className={`min-h-[38px] min-w-0 truncate px-2 rounded-lg font-extrabold cursor-pointer whitespace-nowrap transition-colors ${
                 rightTab === 'add'
                   ? 'bg-amber-500 text-slate-950'
                   : 'text-slate-300 hover:text-white'
@@ -1529,26 +1505,26 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
 
           {/* RIGHT TAB 1: AI MINUTES & ERP TODO_T CHECKOUT CART */}
           {rightTab === 'notes' && (
-            <div className="flex-1 flex flex-col gap-3 min-h-[420px]">
+            <div className="flex-1 flex flex-col gap-3 min-h-[420px] min-w-0 max-w-full">
               {/* Meeting Title Quick Edit */}
-              <div className="space-y-1">
+              <div className="space-y-1 min-w-0">
                 <label className="text-xs font-extrabold text-slate-400">本次會議主題</label>
                 <input
                   type="text"
                   value={meetingTitle}
                   onChange={(e) => onChangeMeetingTitle(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-sm font-bold text-slate-100"
+                  className="w-full min-w-0 h-10 px-3 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-400 focus:outline-none text-sm font-bold text-slate-100"
                 />
               </div>
 
               {/* Voice-to-Transcript + Quick Speaker Note Input */}
-              <div className="rounded-xl border border-slate-800 bg-slate-950 p-2.5 space-y-2">
-                <div className="flex items-center justify-between gap-2">
+              <div className="rounded-xl border border-slate-800 bg-slate-950 p-2.5 space-y-2 min-w-0 max-w-full">
+                <div className="flex items-center justify-between gap-2 min-w-0">
                   <select
                     value={rightSpeakerId}
                     onChange={(e) => setRightSpeakerId(e.target.value)}
                     aria-label="選擇發言高管"
-                    className="flex-1 h-9 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-bold text-slate-100"
+                    className="flex-1 min-w-0 h-9 px-2.5 rounded-lg bg-slate-900 border border-slate-700 text-xs font-bold text-slate-100"
                   >
                     {effectiveSeats.map((s) => (
                       <option key={s.id} value={s.id}>
@@ -1580,18 +1556,18 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                       setRightNoteInput('');
                     }
                   }}
-                  className="flex items-center gap-1.5"
+                  className="flex items-center gap-1.5 min-w-0"
                 >
                   <input
                     type="text"
                     value={rightNoteInput}
                     onChange={(e) => setRightNoteInput(e.target.value)}
                     placeholder="輸入決議重點或發言..."
-                    className="flex-1 h-9 px-3 rounded-lg bg-slate-900 border border-slate-700 focus:border-emerald-400 focus:outline-none text-xs text-slate-100"
+                    className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-slate-900 border border-slate-700 focus:border-emerald-400 focus:outline-none text-xs text-slate-100"
                   />
                   <button
                     type="submit"
-                    className="h-9 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold inline-flex items-center cursor-pointer"
+                    className="h-9 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-extrabold inline-flex items-center cursor-pointer shrink-0"
                   >
                     <Send className="w-3.5 h-3.5" />
                   </button>
@@ -1599,9 +1575,9 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
               </div>
 
               {/* Scrollable Feed: AI Minutes + Queued ERP Tasks + Notes */}
-              <div className="flex-1 overflow-y-auto bf-scroll-y space-y-2.5 max-h-[340px] pr-0.5">
+              <div className="bf-card-scroll-area flex-1 bf-scroll-y space-y-2.5 max-h-[380px] pr-1 min-w-0 max-w-full">
                 {aiMinutes && (
-                  <div className="rounded-xl border border-indigo-500/50 bg-slate-950 p-3 space-y-2 text-xs">
+                  <div className="rounded-xl border border-indigo-500/50 bg-slate-950 p-3 space-y-2 text-xs min-w-0 max-w-full">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-extrabold text-indigo-300 inline-flex items-center gap-1.5">
                         <FileText className="w-4 h-4" />
@@ -1616,7 +1592,7 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                         <span>下載 MD</span>
                       </button>
                     </div>
-                    <p className="text-slate-200 leading-relaxed">{aiMinutes.executiveSummary}</p>
+                    <p className="text-slate-200 leading-relaxed break-words">{aiMinutes.executiveSummary}</p>
                     {aiMinutes.actionItems.length > 0 && (
                       <div className="space-y-1 pt-1 border-t border-slate-800">
                         {aiMinutes.actionItems.map((it) => (
@@ -1625,7 +1601,7 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                             className="p-2 rounded-lg bg-slate-900 border border-slate-800 flex items-start justify-between gap-2"
                           >
                             <div className="min-w-0">
-                              <div className="font-bold text-slate-100">
+                              <div className="font-bold text-slate-100 break-words">
                                 [{it.priority}] {it.title}
                               </div>
                               <div className="text-[11px] text-slate-400">
@@ -1655,7 +1631,7 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                         className="rounded-xl bg-slate-950 border border-emerald-500/35 p-2.5 text-xs flex items-start justify-between gap-2"
                       >
                         <div className="min-w-0">
-                          <div className="font-bold text-slate-100">
+                          <div className="font-bold text-slate-100 break-words">
                             [{it.priority}] {it.title}
                           </div>
                           <div className="text-[11px] text-slate-400 mt-0.5">
@@ -1693,13 +1669,13 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                   notes.map((n) => (
                     <div
                       key={n.id}
-                      className="rounded-xl bg-slate-950 border border-slate-800 p-2.5 text-xs space-y-1"
+                      className="rounded-xl bg-slate-950 border border-slate-800 p-2.5 text-xs space-y-1 min-w-0 max-w-full"
                     >
                       <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="font-extrabold text-slate-100">
+                        <span className="font-extrabold text-slate-100 truncate">
                           {n.speakerName} · {n.speakerTitle}
                         </span>
-                        <div className="flex items-center gap-1.5 text-slate-400">
+                        <div className="flex items-center gap-1.5 text-slate-400 shrink-0">
                           <span className="font-mono tabular-nums">{n.timestamp}</span>
                           <button
                             type="button"
@@ -1711,7 +1687,7 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                           </button>
                         </div>
                       </div>
-                      <div className="text-slate-300 leading-relaxed">{n.text}</div>
+                      <div className="text-slate-300 leading-relaxed break-words bf-card-item-scroll max-h-24">{n.text}</div>
                     </div>
                   ))
                 )}
@@ -1725,7 +1701,7 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                   onClick={() => void handleGenerateAiMinutes()}
                   className="w-full min-h-[46px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow"
                 >
-                  <Sparkles className="w-4 h-4" />
+                  <Sparkles className="w-4 h-4 shrink-0" />
                   <span>{generatingAi ? 'Gemini AI 整理決議中...' : 'Gemini AI 一鍵產出高管紀要'}</span>
                 </button>
                 <button
@@ -1734,7 +1710,7 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                   onClick={() => void handleDispatchAllTodosToErp()}
                   className="w-full min-h-[48px] px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-slate-950 text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg"
                 >
-                  <ClipboardCheck className="w-4 h-4" />
+                  <ClipboardCheck className="w-4 h-4 shrink-0" />
                   <span>
                     {dispatchingErp
                       ? '寫入 ERP TODO_T 中...'
@@ -1747,19 +1723,19 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
             </div>
           )}
 
-          {/* RIGHT TAB 2: INDEPENDENT EXECUTIVE AI BOARDROOM LIVE SYSTEM + GOOGLE MEET / ZOOM */}
+          {/* RIGHT TAB 2: PURE 1-12 PERSON INDEPENDENT AI MEETING / FAMILY GATHERING LIVE SYSTEM */}
           {rightTab === 'connect' && (
-            <div className="flex-1 flex flex-col gap-3.5 text-xs">
-              {/* PRIMARY CARD: OUR OWN INDEPENDENT EXECUTIVE AI BOARDROOM LIVE BROADCAST SYSTEM */}
-              <div className="rounded-xl border-2 border-indigo-500/60 bg-slate-950 p-3.5 space-y-3 shadow-lg">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
+            <div className="bf-card-scroll-area bf-scroll-y flex-1 flex flex-col gap-3.5 text-xs min-w-0 max-w-full max-h-[68dvh] sm:max-h-none pr-0.5">
+              {/* PRIMARY CARD: OUR OWN INDEPENDENT 1-12 PERSON EXECUTIVE / FAMILY AI LIVE BROADCAST SYSTEM */}
+              <div className="rounded-xl border-2 border-indigo-500/60 bg-slate-950 p-3.5 space-y-3 shadow-lg min-w-0 max-w-full">
+                <div className="flex items-start justify-between gap-2 min-w-0">
+                  <div className="min-w-0">
                     <div className="text-sm font-extrabold text-white flex items-center gap-2">
-                      <Radio className="w-4 h-4 text-emerald-400" />
-                      <span>獨立企業高管 AI 會議室直播系統</span>
+                      <Radio className="w-4 h-4 text-emerald-400 shrink-0" />
+                      <span className="break-words">1～12 人獨立 AI 視訊會議系統</span>
                     </div>
-                    <p className="text-[11px] text-slate-400 mt-1 leading-relaxed">
-                      我們自有專屬視訊直播引擎（免開 Meet／Zoom、免裝 App），開啟後手機掃碼即入座，高管即時影像自動轉入左側席次卡片！
+                    <p className="text-[11px] text-slate-400 mt-1 leading-relaxed break-words">
+                      純用本系統自有專屬視訊引擎（免裝任何第三方 App），適用商務會議、家族聚會與高管 AI 會議，開啟後手機掃碼即入座，嚴格控管 1～12 人高畫質同步！
                     </p>
                   </div>
                   <button
@@ -1773,13 +1749,13 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                 </div>
 
                 {activeBuiltInRoomId ? (
-                  <div className="rounded-xl bg-emerald-950/40 border border-emerald-500/50 p-3 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
+                  <div className="rounded-xl bg-emerald-950/40 border border-emerald-500/50 p-3 space-y-2.5 min-w-0">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs font-extrabold text-emerald-300">
                         直播中 · 房間號 <code className="font-mono text-white">{activeBuiltInRoomId}</code>
                       </span>
                       <span className="text-[11px] font-bold text-slate-200">
-                        {activeBuiltInParticipantCount ?? 1} 位高管在線
+                        {activeBuiltInParticipantCount ?? 1} / 12 人在線（超出 12 人無法進入）
                       </span>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
@@ -1787,17 +1763,17 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                         <button
                           type="button"
                           onClick={onSwitchToBuiltInStage}
-                          className="min-h-[38px] px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer"
+                          className="min-h-[38px] min-w-0 px-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-extrabold inline-flex items-center justify-center gap-1 cursor-pointer"
                         >
-                          <Tv className="w-3.5 h-3.5" />
-                          <span>切 6 吋舞台</span>
+                          <Tv className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">切 6 吋舞台</span>
                         </button>
                       )}
                       {onLeaveBuiltInRoom && (
                         <button
                           type="button"
                           onClick={onLeaveBuiltInRoom}
-                          className="min-h-[38px] px-3 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold cursor-pointer"
+                          className="min-h-[38px] min-w-0 px-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-extrabold cursor-pointer truncate"
                         >
                           結束獨立直播
                         </button>
@@ -1809,34 +1785,57 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                     type="button"
                     disabled={connectingBuiltIn}
                     onClick={onStartBuiltInRoom}
-                    className="w-full min-h-[46px] px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow"
+                    className="w-full min-h-[46px] px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow text-center"
                   >
-                    <Users className="w-4 h-4 text-emerald-300" />
-                    <span>
+                    <Users className="w-4 h-4 text-emerald-300 shrink-0" />
+                    <span className="leading-snug">
                       {connectingBuiltIn
                         ? '正在啟動獨立高管 AI 直播室...'
-                        : '一鍵啟動「獨立企業高管 AI 會議室直播系統」'}
+                        : '一鍵啟動「1～12 人獨立會議／家族視訊系統」'}
                     </span>
                   </button>
                 )}
 
-                <div className="pt-1 border-t border-slate-800 space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={onOpenQrInvite}
+                    className="min-h-[42px] min-w-0 px-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow"
+                  >
+                    <QrCode className="w-4 h-4 shrink-0" />
+                    <span className="truncate">顯示掃碼邀請</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyLineInvite()}
+                    className="min-h-[42px] min-w-0 px-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-100 font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    {copiedLineInvite ? (
+                      <Check className="w-4 h-4 text-emerald-400 shrink-0" />
+                    ) : (
+                      <Copy className="w-4 h-4 shrink-0" />
+                    )}
+                    <span className="truncate">{copiedLineInvite ? '已複製邀請' : '複製 LINE 邀請'}</span>
+                  </button>
+                </div>
+
+                <div className="pt-1 border-t border-slate-800 space-y-2 min-w-0">
                   <div className="text-[11px] font-bold text-slate-300">
-                    已有獨立會議室代碼？輸入代碼直接加入：
+                    已有獨立會議室代碼？輸入代碼直接加入（限 12 人以內）：
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1.5 min-w-0">
                     <input
                       type="text"
                       value={joinRoomCode}
                       onChange={(e) => onChangeJoinRoomCode(e.target.value)}
                       placeholder="輸入 EXEC-XXXXXX 或 6 碼加入"
-                      className="flex-1 h-10 px-3 rounded-xl bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100 uppercase"
+                      className="flex-1 min-w-0 h-10 px-3 rounded-xl bg-slate-900 border border-slate-700 text-xs font-mono text-slate-100 uppercase"
                     />
                     <button
                       type="button"
                       disabled={connectingBuiltIn || !joinRoomCode.trim()}
                       onClick={() => onJoinBuiltInRoom(joinRoomCode)}
-                      className="h-10 px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold cursor-pointer whitespace-nowrap"
+                      className="h-10 px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-slate-950 font-extrabold cursor-pointer whitespace-nowrap shrink-0"
                     >
                       {connectingBuiltIn ? '連線中...' : '入座'}
                     </button>
@@ -1851,7 +1850,7 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                   </button>
                   {builtInErrorBanner && (
                     <div className="rounded-lg bg-rose-950/60 border border-rose-600/60 px-3 py-2 text-[11px] text-rose-200 flex items-start justify-between gap-2">
-                      <span className="leading-relaxed">{builtInErrorBanner}</span>
+                      <span className="leading-relaxed break-words">{builtInErrorBanner}</span>
                       {onClearBuiltInError && (
                         <button
                           type="button"
@@ -1865,103 +1864,12 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                   )}
                 </div>
               </div>
-
-              {/* SECONDARY CARD: GOOGLE MEET / ZOOM HD CAPTURE BRIDGE */}
-              <div className="rounded-xl border border-emerald-500/40 bg-slate-950 p-3.5 space-y-3">
-                <div className="text-sm font-extrabold text-slate-100 flex items-center gap-2">
-                  <Video className="w-4 h-4 text-emerald-400" />
-                  <span>Google Meet／Zoom 高清會議室連動</span>
-                </div>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  也可先開好 Google Meet 或 Zoom，再點左側「選取 Meet／Zoom 高清畫面」，直接把清晰視訊轉進本點餐式面板！
-                </p>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <a
-                    href="https://meet.google.com/new"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="min-h-[44px] px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 shadow"
-                  >
-                    <ExternalLink className="w-4 h-4" />
-                    <span>開新 Google Meet</span>
-                  </a>
-                  <a
-                    href="https://zoom.us/start/videomeeting"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="min-h-[44px] px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 shadow"
-                  >
-                    <ExternalLink className="w-4 h-4" />
-                    <span>開新 Zoom</span>
-                  </a>
-                </div>
-
-                <div className="space-y-1.5">
-                  <label className="block text-xs font-bold text-slate-300">
-                    本次 Meet / Zoom 會議網址
-                  </label>
-                  <input
-                    type="url"
-                    value={externalMeetUrl}
-                    onChange={(e) => onChangeExternalMeetUrl(e.target.value)}
-                    placeholder="貼上 https://meet.google.com/xxx-xxxx-xxx"
-                    className="w-full h-11 px-3 rounded-xl bg-slate-900 border border-slate-700 focus:border-emerald-400 focus:outline-none text-xs font-mono text-slate-100"
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  {safeMeetUrl ? (
-                    <a
-                      href={safeMeetUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="min-h-[42px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold inline-flex items-center justify-center gap-1.5"
-                    >
-                      <ExternalLink className="w-4 h-4" />
-                      <span className="truncate">{externalMeetLabel || '進入會議'}</span>
-                    </a>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => void handleStartPrimaryMeetZoom()}
-                      className="min-h-[42px] px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <Monitor className="w-4 h-4" />
-                      <span>擷取視訊畫面</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyLineInvite()}
-                    className="min-h-[42px] px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-100 font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    {copiedLineInvite ? (
-                      <Check className="w-4 h-4 text-emerald-400" />
-                    ) : (
-                      <Copy className="w-4 h-4" />
-                    )}
-                    <span>{copiedLineInvite ? '已複製邀請' : '複製 LINE 邀請'}</span>
-                  </button>
-                </div>
-
-                {safeMeetUrl && (
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyMeetUrl()}
-                    className="w-full min-h-[38px] px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                  >
-                    {copiedMeetUrl ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-                    <span>{copiedMeetUrl ? '已複製會議網址' : '複製純會議網址'}</span>
-                  </button>
-                )}
-              </div>
             </div>
           )}
 
           {/* RIGHT TAB 3: QUICK ADD NEW EXECUTIVE SEAT */}
           {rightTab === 'add' && (
-            <form onSubmit={handleAddSeatSubmit} className="flex-1 flex flex-col gap-3 text-xs">
+            <form onSubmit={handleAddSeatSubmit} className="bf-card-scroll-area bf-scroll-y flex-1 flex flex-col gap-3 text-xs min-w-0 max-w-full max-h-[68dvh] sm:max-h-none pr-0.5">
               <div className="text-sm font-extrabold text-slate-100">
                 新增加入會議的高管席次卡片
               </div>
@@ -2079,24 +1987,24 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                   <button
                     type="button"
                     onClick={() => {
-                      void startDedicatedSeatCapture(activeSeatModal.id, 'screen');
+                      void startDedicatedSeatCapture(activeSeatModal.id, 'camera');
                       setActiveSeatModal(null);
                     }}
                     className="min-h-[44px] px-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow"
                   >
-                    <Monitor className="w-4 h-4" />
-                    <span>轉入 Meet／Zoom 畫面</span>
+                    <Camera className="w-4 h-4" />
+                    <span>開啟現場鏡頭</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => {
-                      void startDedicatedSeatCapture(activeSeatModal.id, 'camera');
+                      void startDedicatedSeatCapture(activeSeatModal.id, 'screen');
                       setActiveSeatModal(null);
                     }}
                     className="min-h-[44px] px-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-100 text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                   >
-                    <Camera className="w-4 h-4 text-amber-400" />
-                    <span>切換現場鏡頭</span>
+                    <Monitor className="w-4 h-4 text-emerald-400" />
+                    <span>共享簡報畫面</span>
                   </button>
                 </div>
                 <button

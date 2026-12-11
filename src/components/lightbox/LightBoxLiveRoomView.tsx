@@ -1140,9 +1140,9 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
     Array<{ id: string; color: string; drift: number; rightOffset: number; size: number }>
   >([]);
 
-  // Share QR, Public Live Server & Side Panel State
+  // Share QR, Public Live Server & Side Panel State (default to official public Render / custom domain for mobile)
   const isPrivateDevHost = useMemo(() => isPrivateAiStudioDevHost(), []);
-  const [liveServerMode, setLiveServerMode] = useState<'current' | 'public'>('current');
+  const [liveServerMode, setLiveServerMode] = useState<'current' | 'public'>('public');
   const [publicOriginInput, setPublicOriginInput] = useState<string>(() => loadSavedPublicLiveOrigin());
   const [qrModalOpen, setQrModalOpen] = useState(false);
   const [qrDataUrl, setQrDataUrl] = useState<string>('');

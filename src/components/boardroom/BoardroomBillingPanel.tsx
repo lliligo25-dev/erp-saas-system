@@ -108,11 +108,11 @@ const PLAN_CARDS: Array<{
     id: 'sme_1200',
     name: '中小企業全公司包月',
     priceNtd: 1200,
-    seats: '單場上限 20 位高管',
+    seats: '單場嚴格 1～12 人同步高畫質（超出 12 人無法進入）',
     breakouts: '最多 4 間分組討論室',
     cloudGb: '每月 150 GB 雲端 SFU（超額自動降 P2P）',
     features: [
-      '全公司不限帳號數、免按人頭收費',
+      '適用商務會議／家族聚會／高管 AI 會議（全公司不限帳號）',
       '多人簡報共享 + 即時語音轉逐字稿',
       'Gemini AI 高管會議紀要 + 寫入 ERP 代辦',
       '防外洩動態浮水印 + 等候室鎖門',
@@ -122,7 +122,7 @@ const PLAN_CARDS: Array<{
     id: 'flagship_2900',
     name: '高管旗艦 AI 會議版',
     priceNtd: 2900,
-    seats: '單場上限 50 位高管',
+    seats: '單場嚴格 1～12 人同步高畫質（超出 12 人無法進入）',
     breakouts: '最多 8 間分組討論室',
     cloudGb: '每月 400 GB 雲端三引擎 SFU',
     highlight: true,
@@ -137,7 +137,7 @@ const PLAN_CARDS: Array<{
     id: 'private_8800',
     name: '大型企業私有部署版',
     priceNtd: 8800,
-    seats: '單場上限 100 位高管',
+    seats: '單場嚴格 1～12 人同步高畫質（超出 12 人無法進入）',
     breakouts: '最多 16 間分組討論室',
     cloudGb: '不限雲端流量（支援自架 LiveKit 節點）',
     features: [
@@ -412,7 +412,8 @@ export const BoardroomBillingPanel: React.FC<BoardroomBillingPanelProps> = ({
                   <Users className="w-4 h-4 text-emerald-400" />
                 </div>
                 <div className="mt-2 text-xl font-semibold text-slate-100 tabular-nums">
-                  {snapshot.maxParticipants} <span className="text-xs font-normal text-slate-400">位高管</span>
+                  {Math.min(12, snapshot.maxParticipants || 12)}{' '}
+                  <span className="text-xs font-normal text-slate-400">人上限（第 13 人無法進入）</span>
                 </div>
                 <div className="mt-1 text-xs text-slate-400 tabular-nums">
                   已召開 {snapshot.totalMeetingsHosted} 場 · 累積 {snapshot.totalMeetingMinutes} 分鐘
@@ -581,9 +582,9 @@ export const BoardroomBillingPanel: React.FC<BoardroomBillingPanelProps> = ({
                   onChange={(e) => setSelectedTarget(e.target.value as BoardroomRequestTarget)}
                   className="w-full rounded-lg bg-slate-950 border border-slate-700 px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-indigo-500"
                 >
-                  <option value="sme_1200">中小企業全公司包月 — NT$ 1,200 / 月（20人 · 150GB）</option>
-                  <option value="flagship_2900">高管旗艦 AI 會議版 — NT$ 2,900 / 月（50人 · 400GB）</option>
-                  <option value="private_8800">大型企業私有部署版 — NT$ 8,800 / 月（100人 · 不限流量）</option>
+                  <option value="sme_1200">中小企業全公司包月 — NT$ 1,200 / 月（1～12人 · 150GB）</option>
+                  <option value="flagship_2900">高管旗艦 AI 會議版 — NT$ 2,900 / 月（1～12人 · 400GB）</option>
+                  <option value="private_8800">大型企業私有部署版 — NT$ 8,800 / 月（1～12人 · 不限流量）</option>
                   <option value="addon_200gb">雲端三引擎流量加購包 +200 GB — NT$ 400</option>
                 </select>
               </div>

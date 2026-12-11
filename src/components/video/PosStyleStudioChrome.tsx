@@ -287,7 +287,7 @@ export const PosStyleTopBar: React.FC<PosStyleTopBarProps> = ({ pos, tabs, statu
   } = pos;
 
   return (
-    <header className="sticky top-0 z-40 h-13 sm:h-14 border-b border-slate-800 bg-slate-950/95 backdrop-blur-md px-2 sm:px-3 flex items-center justify-between gap-1.5 sm:gap-2 shrink-0 select-none">
+    <header className="sticky top-0 z-40 w-full max-w-full overflow-x-clip h-13 sm:h-14 border-b border-slate-800 bg-slate-950/95 backdrop-blur-md px-2 sm:px-3 flex items-center justify-between gap-1.5 sm:gap-2 shrink-0 select-none">
       {/* Left Cluster: Always-Visible 24-Color Theme Drawer + One-Tap Large Text Toggle */}
       <div className="flex items-center gap-1.5 shrink-0">
         <button
@@ -332,7 +332,7 @@ export const PosStyleTopBar: React.FC<PosStyleTopBarProps> = ({ pos, tabs, statu
       {/* Center: Compact Single-Row Large Clear Tabs (exact Breakfast POS cadence) */}
       <nav
         aria-label="主功能快速切換"
-        className="flex-1 min-w-0 flex items-center justify-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar py-1"
+        className="flex-1 min-w-0 flex items-center justify-start sm:justify-center gap-1 sm:gap-1.5 overflow-x-auto overscroll-x-contain touch-pan-x no-scrollbar py-1"
       >
         {tabs.map((tab) => {
           const displayLabel = config.tabLabels[tab.id]?.trim() || tab.defaultLabel;

@@ -11,7 +11,10 @@ import {
   type LiveSfuEngine,
   type LiveSfuEnginePreference,
 } from './liveSfuProviders.ts';
-import { executiveBoardroomStore } from './executiveBoardroomStore.ts';
+import {
+  executiveBoardroomStore,
+  HARD_MAX_BOARDROOM_PARTICIPANTS,
+} from './executiveBoardroomStore.ts';
 
 export type BoardroomRole = 'host' | 'cohost' | 'executive';
 
@@ -571,7 +574,10 @@ export function attachExecutiveBoardroomWebSocketServer(server: http.Server): We
           hostToken,
           createdAt: new Date().toISOString(),
           sfuEngine: resolvedEngine,
-          maxParticipants: entitlement.maxParticipants,
+          maxParticipants: Math.min(
+            HARD_MAX_BOARDROOM_PARTICIPANTS,
+            entitlement.maxParticipants || HARD_MAX_BOARDROOM_PARTICIPANTS
+          ),
           roomLocked: Boolean(msg.roomLocked),
           waitingRoomEnabled: Boolean(msg.waitingRoomEnabled),
           watermarkEnabled: msg.watermarkEnabled !== false,
@@ -629,10 +635,12 @@ export function attachExecutiveBoardroomWebSocketServer(server: http.Server): We
           sendJson(ws, { type: 'error', message: '本場高管機密會議已由主席鎖門，禁止新人員加入' });
           return;
         }
-        if (!isHostReconnect && activeCount >= room.maxParticipants) {
+        const effectiveCap = Math.min(HARD_MAX_BOARDROOM_PARTICIPANTS, room.maxParticipants);
+        if (!isHostReconnect && activeCount >= effectiveCap) {
           sendJson(ws, {
             type: 'error',
-            message: `本會議室已達方案人數上限（${room.maxParticipants} 人），請聯繫主席升級方案。`,
+            code: 'ROOM_FULL_12',
+            message: `本系統限 1～${effectiveCap} 人同步會議／家族聚會／高管 AI 會議（目前已滿 ${activeCount}/${effectiveCap} 人），超出 ${effectiveCap} 人無法進入。`,
           });
           return;
         }
@@ -851,6 +859,23 @@ export function attachExecutiveBoardroomWebSocketServer(server: http.Server): We
           sendJson(waitingPeer.socket, {
             type: 'boardroom:denied',
             reason: '會議主席未核准您進入本次機密高管會議',
+          });
+          room.peers.delete(targetId);
+          broadcastState(room);
+          return;
+        }
+
+        const currentActiveCount = Array.from(room.peers.values()).filter((p) => !p.inWaitingRoom).length;
+        const effectiveCap = Math.min(HARD_MAX_BOARDROOM_PARTICIPANTS, room.maxParticipants);
+        if (currentActiveCount >= effectiveCap) {
+          sendJson(ws, {
+            type: 'error',
+            code: 'ROOM_FULL_12',
+            message: `會議室已達 ${effectiveCap} 人上限（${currentActiveCount}/${effectiveCap} 人），超出 ${effectiveCap} 人無法再放行進入。`,
+          });
+          sendJson(waitingPeer.socket, {
+            type: 'boardroom:denied',
+            reason: `本系統限 1～${effectiveCap} 人同步會議／家族聚會／高管 AI 會議，目前人數已滿，超出 ${effectiveCap} 人無法進入。`,
           });
           room.peers.delete(targetId);
           broadcastState(room);

@@ -23,50 +23,52 @@ export interface BoardroomPlanSpec {
   audienceSummary: string;
 }
 
+export const HARD_MAX_BOARDROOM_PARTICIPANTS = 12;
+
 export const BOARDROOM_PLAN_CATALOG: Record<BoardroomPlanTier, BoardroomPlanSpec> = {
   trial_14d: {
     id: 'trial_14d',
     label: '14 天企業高管免費試用',
     monthlyPriceNtd: 0,
-    maxParticipants: 15,
+    maxParticipants: HARD_MAX_BOARDROOM_PARTICIPANTS,
     monthlySfuGbCap: 40,
     supportsBreakoutAi: true,
     supportsWatermark: true,
     supportsWaitingRoom: true,
-    audienceSummary: '新企業首次體驗・全功能開放 14 天（含簡報、分組、AI 逐字稿）',
+    audienceSummary: '限 1～12 人同步視訊（商務會議／家族聚會／高管 AI 會議・超出 12 人無法進入）',
   },
   sme_1200: {
     id: 'sme_1200',
     label: '中小企業整包月租版 (NT$ 1,200/月)',
     monthlyPriceNtd: 1200,
-    maxParticipants: 20,
+    maxParticipants: HARD_MAX_BOARDROOM_PARTICIPANTS,
     monthlySfuGbCap: 150,
     supportsBreakoutAi: true,
     supportsWatermark: true,
     supportsWaitingRoom: true,
-    audienceSummary: '全公司不限帳號・20 人同框・簡報／分組／AI 寫入 ERP・150 GB 雲端額度',
+    audienceSummary: '1～12 人高清同步視訊・簡報／分組／AI 寫入 ERP・150 GB 雲端額度（超出 12 人無法進入）',
   },
   flagship_2900: {
     id: 'flagship_2900',
     label: '企業高管旗艦版 (NT$ 2,900/月)',
     monthlyPriceNtd: 2900,
-    maxParticipants: 50,
+    maxParticipants: HARD_MAX_BOARDROOM_PARTICIPANTS,
     monthlySfuGbCap: 400,
     supportsBreakoutAi: true,
     supportsWatermark: true,
     supportsWaitingRoom: true,
-    audienceSummary: '全公司不限帳號・50 人同框・各分組獨立 AI 匯總・防偷拍浮水印・400 GB 額度',
+    audienceSummary: '1～12 人高清同步視訊・各分組獨立 AI 匯總・防偷拍浮水印・400 GB 額度（超出 12 人無法進入）',
   },
   private_8800: {
     id: 'private_8800',
     label: '大企業私有部署版 (NT$ 8,800/月)',
     monthlyPriceNtd: 8800,
-    maxParticipants: 100,
+    maxParticipants: HARD_MAX_BOARDROOM_PARTICIPANTS,
     monthlySfuGbCap: -1,
     supportsBreakoutAi: true,
     supportsWatermark: true,
     supportsWaitingRoom: true,
-    audienceSummary: '專屬主機架構・百人同框・不限流量額度・客製品牌與私有雲歸檔',
+    audienceSummary: '專屬主機架構・1～12 人最高畫質同步視訊・不限流量額度・私有雲歸檔（超出 12 人無法進入）',
   },
 };
 
@@ -404,9 +406,9 @@ class ExecutiveBoardroomStore {
       return {
         allowed: true,
         effectiveEnginePreference: 'mesh',
-        maxParticipants: Math.min(8, snap.maxParticipants),
+        maxParticipants: Math.min(HARD_MAX_BOARDROOM_PARTICIPANTS, snap.maxParticipants),
         policyNotice:
-          '本月企業雲端會議流量額度已達上限，系統已自動安全切回「內建 P2P 零成本直連」不爆帳（可加購 +200 GB 流量包）。',
+          '本月企業雲端會議流量額度已達上限，系統已自動安全切回「內建 P2P 零成本直連」不爆帳（上限 12 人，可加購 +200 GB 流量包）。',
         snapshot: this.toPublicSnapshot(rec),
       };
     }
@@ -414,7 +416,7 @@ class ExecutiveBoardroomStore {
     return {
       allowed: true,
       effectiveEnginePreference: requestedEngine,
-      maxParticipants: snap.maxParticipants,
+      maxParticipants: Math.min(HARD_MAX_BOARDROOM_PARTICIPANTS, snap.maxParticipants),
       snapshot: this.toPublicSnapshot(rec),
     };
   }
