@@ -426,7 +426,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     }
     setZipFeedback({
       ok: true,
-      message: `已下載最新版完整專案壓縮檔 (erp-saas-system-v4.0.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，含長輩極簡大字視訊專區〔面板放大按鈕＋右側親友清單點選正中間雙向對話＆其餘自動消音〕、正式主機 Render/自訂網域預設、手機面板鎖定防左右偏移＆卡片獨立滾動、全站表單純黑字白底、純內建 1～12 人獨立會議／家族聚會／高管 AI 會議系統〔超出 12 人無法進入〕、24 色主題、TODO_T 派工、YouTube 4K 劇院、早餐店 POS、光匣與雲端星光百貨，內含最新 Code-v4.0.gs)。若使用 GitHub 網頁版拖拉上傳，請改用下方「GitHub 網頁上傳 Part 1 ＆ Part 2」（每包皆小於 100 檔，保證一次上傳成功）。`,
+      message: `已下載最新版完整專案壓縮檔 (erp-saas-system-v4.0.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，含長輩極簡大字視訊專區〔切換後鏡頭幫家人購物直播＋即時回春美顏濾鏡＋免費拍回春／商品清晰照＋面板放大按鈕＋右側親友清單點選正中間雙向對話＆其餘自動消音〕、正式主機 Render/自訂網域預設、手機面板鎖定防左右偏移＆卡片獨立滾動、全站表單純黑字白底、純內建 1～12 人獨立會議／家族聚會／高管 AI 會議系統〔超出 12 人無法進入〕、24 色主題、TODO_T 派工、YouTube 4K 劇院、早餐店 POS、光匣與雲端星光百貨，內含最新 Code-v4.0.gs)。若使用 GitHub 網頁版拖拉上傳，請改用下方「GitHub 網頁上傳 Part 1 ＆ Part 2」（每包皆小於 100 檔，保證一次上傳成功）。`,
     });
   };
 
@@ -448,7 +448,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
       message:
         part === 1
           ? `已下載 GitHub Part 1 (${res.filename}，共 ${res.fileCount ?? 90} 個核心程式檔＋Code-v4.0.gs，低於 GitHub 網頁 100 檔限制)！請解壓後將資料夾內全部檔案拖入 GitHub 倉庫根目錄並 Commit，接著再上傳 Part 2。`
-          : `已下載 GitHub Part 2 (${res.filename}，共 ${res.fileCount ?? 64} 個檔案，含長輩極簡大字視訊專區、右側親友點選雙向對話、後端服務、圖片、獨立高管直播＆點餐面板、YouTube 4K 劇院、互動教學與光匣百貨元件)！請解壓後直接把裡面的 server 與 src 資料夾拖入 GitHub 倉庫根目錄並 Commit，檔案會自動歸位不會覆蓋核心程式。`,
+          : `已下載 GitHub Part 2 (${res.filename}，共 ${res.fileCount ?? 65} 個檔案，含長輩極簡大字視訊專區、切換後鏡頭幫家人購物直播、即時回春美顏與拍美照／商品照、右側親友點選雙向對話、後端服務、圖片、獨立高管直播＆點餐面板、YouTube 4K 劇院、互動教學與光匣百貨元件)！請解壓後直接把裡面的 server 與 src 資料夾拖入 GitHub 倉庫根目錄並 Commit，檔案會自動歸位不會覆蓋核心程式。`,
     });
   };
 
@@ -487,7 +487,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     setZipFeedback({
       ok: true,
       message:
-        '已下載最新版 Code-v4.0.gs（含長輩極簡大字視訊專區＋面板放大調節＋右側親友雙向對話＆其餘消音、正式主機 Render/自訂網域預設、手機鎖定防偏移、表單純黑字白底、純內建 1～12 人獨立會議／家族聚會／高管 AI 會議系統、TODO_T 派工、YouTube 4K 劇院、早餐店 POS、光匣與雲端星光百貨督導 · 已通過全文語法檢驗）！請貼入 Google Apps Script 並建立新版本部署。',
+        '已下載最新版 Code-v4.0.gs（含長輩極簡大字視訊專區＋切換後鏡頭幫家人購物直播＋即時回春美顏與拍美照＋面板放大調節＋右側親友雙向對話＆其餘消音、正式主機 Render/自訂網域預設、手機鎖定防偏移、表單純黑字白底、純內建 1～12 人獨立會議／家族聚會／高管 AI 會議系統、TODO_T 派工、YouTube 4K 劇院、早餐店 POS、光匣與雲端星光百貨督導 · 已通過全文語法檢驗）！請貼入 Google Apps Script 並建立新版本部署。',
     });
   };
 
@@ -928,7 +928,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                         <span>
                           {githubPartDownloading === 2
                             ? '打包 Part 2...'
-                            : 'GitHub 網頁上傳 Part 2 (長輩視訊＋高管直播劇院圖片服務・64檔)'}
+                            : 'GitHub 網頁上傳 Part 2 (長輩回春視訊＋高管直播劇院圖片服務・65檔)'}
                         </span>
                       </button>
                       <button
