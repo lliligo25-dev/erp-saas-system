@@ -1135,6 +1135,10 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
     () => buildCinemaStageRemoteFilter(cinemaStageMode, videoTunerState),
     [cinemaStageMode, videoTunerState]
   );
+  const [cameraFacingMode, setCameraFacingMode] = useState<'user' | 'environment'>('user');
+  const [switchingCamera, setSwitchingCamera] = useState(false);
+  const [cameraSwitchNotice, setCameraSwitchNotice] = useState<string | null>(null);
+  const cameraSwitchNoticeTimerRef = useRef<number | null>(null);
 
   // Refs for WebSocket, P2P, SFU, Speech
   const wsRef = useRef<WebSocket | null>(null);
@@ -1304,6 +1308,9 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
     setScreenSharing(false);
     setMicMuted(false);
     setCamOff(false);
+    setCameraFacingMode('user');
+    setSwitchingCamera(false);
+    setCameraSwitchNotice(null);
     setPinnedPeerId(null);
     setDirectTaskReceipts([]);
     setActiveRoomOrigin(null);
@@ -2302,6 +2309,165 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
     );
   };
 
+  const showCameraSwitchFeedback = useCallback((msg: string) => {
+    setCameraSwitchNotice(msg);
+    setNoticeBanner(msg);
+    if (cameraSwitchNoticeTimerRef.current) {
+      window.clearTimeout(cameraSwitchNoticeTimerRef.current);
+    }
+    cameraSwitchNoticeTimerRef.current = window.setTimeout(() => {
+      setCameraSwitchNotice(null);
+    }, 5000);
+  }, []);
+
+  const handleToggleCameraFacing = async () => {
+    if (switchingCamera) return;
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      showCameraSwitchFeedback('目前瀏覽器不支援切換鏡頭功能');
+      return;
+    }
+
+    const prevFacing = cameraFacingMode;
+    const nextFacing: 'user' | 'environment' =
+      prevFacing === 'user' ? 'environment' : 'user';
+    const currentTrack =
+      cameraTrackRef.current || localStreamRef.current?.getVideoTracks()?.[0] || null;
+    const currentDeviceId =
+      currentTrack && typeof currentTrack.getSettings === 'function'
+        ? currentTrack.getSettings().deviceId
+        : undefined;
+
+    setSwitchingCamera(true);
+    try {
+      let videoInputs: MediaDeviceInfo[] = [];
+      try {
+        const allDevices = await navigator.mediaDevices.enumerateDevices();
+        videoInputs = allDevices.filter((d) => d.kind === 'videoinput');
+      } catch {
+        // ignore enumeration error on strict privacy browsers
+      }
+
+      const acquireCamera = async (
+        constraints: MediaTrackConstraints
+      ): Promise<MediaStream | null> => {
+        try {
+          return await navigator.mediaDevices.getUserMedia({
+            video: constraints,
+            audio: false,
+          });
+        } catch {
+          return null;
+        }
+      };
+
+      const targetWidth = nextFacing === 'environment' ? 1920 : videoTunerState.width || 1280;
+      const targetHeight = nextFacing === 'environment' ? 1080 : videoTunerState.height || 720;
+
+      // Attempt 1: Exact facingMode (works on phones & tablets with front+rear cameras)
+      let nextStream = await acquireCamera({
+        facingMode: { exact: nextFacing },
+        width: { ideal: targetWidth },
+        height: { ideal: targetHeight },
+        frameRate: { ideal: 30 },
+      });
+
+      // Attempt 2: Some Android phones require stopping the active camera track first before opening the opposite lens
+      if (!nextStream && currentTrack) {
+        try {
+          currentTrack.stop();
+        } catch {
+          // ignore
+        }
+        nextStream = await acquireCamera({
+          facingMode: { exact: nextFacing },
+          width: { ideal: targetWidth },
+          height: { ideal: targetHeight },
+          frameRate: { ideal: 30 },
+        });
+      }
+
+      // Attempt 3: Multi-camera desktop/tablet fallback — pick a different videoinput deviceId
+      if (!nextStream && videoInputs.length >= 2) {
+        const otherCam =
+          videoInputs.find((d) => d.deviceId && d.deviceId !== currentDeviceId) ||
+          videoInputs[0];
+        if (otherCam?.deviceId) {
+          nextStream = await acquireCamera({
+            deviceId: { exact: otherCam.deviceId },
+            width: { ideal: targetWidth },
+            height: { ideal: targetHeight },
+            frameRate: { ideal: 30 },
+          });
+        }
+      }
+
+      // If switching failed (e.g., single-camera desktop PC), cleanly restore the original camera
+      if (!nextStream) {
+        if (!currentTrack || currentTrack.readyState === 'ended') {
+          const restored = await acquireCamera({
+            ...(currentDeviceId ? { deviceId: { ideal: currentDeviceId } } : {}),
+            facingMode: { ideal: prevFacing },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          });
+          const restoredTrack = restored?.getVideoTracks()[0];
+          if (restoredTrack) {
+            restoredTrack.enabled = !camOff;
+            cameraTrackRef.current = restoredTrack;
+            if (!screenSharing) {
+              await replaceOutboundVideoTrack(restoredTrack);
+            }
+          }
+        }
+        showCameraSwitchFeedback(
+          videoInputs.length <= 1
+            ? '目前裝置僅偵測到 1 顆鏡頭（用手機開啟即可一鍵切換後鏡頭幫家人拍商品）'
+            : '無法切換至另一顆鏡頭，請確認鏡頭未被其他程式佔用'
+        );
+        return;
+      }
+
+      const newTrack = nextStream.getVideoTracks()[0];
+      if (!newTrack) return;
+
+      // Ensure camera is turned ON so family immediately sees the shopping view
+      newTrack.enabled = true;
+      if (camOff) {
+        setCamOff(false);
+        sendWs({ type: 'media:state', camOff: false });
+      }
+
+      const oldCamTrack = cameraTrackRef.current;
+      cameraTrackRef.current = newTrack;
+
+      if (!screenSharing) {
+        await replaceOutboundVideoTrack(newTrack, {
+          maxBitrate: nextFacing === 'environment' ? 3_200_000 : videoTunerState.maxBitrate,
+          maxFramerate: 30,
+          degradationPreference: 'maintain-resolution',
+          contentHint: nextFacing === 'environment' ? 'detail' : videoTunerState.contentHint,
+        });
+      }
+
+      if (oldCamTrack && oldCamTrack !== newTrack) {
+        try {
+          oldCamTrack.stop();
+        } catch {
+          // ignore
+        }
+      }
+
+      setCameraFacingMode(nextFacing);
+      showCameraSwitchFeedback(
+        nextFacing === 'environment'
+          ? '已切換為後鏡頭（幫家人購物直播模式：自動關閉柔焦，商品文字價格最清晰）'
+          : '已切回自拍前鏡頭（自動恢復即時回春美顏）'
+      );
+    } finally {
+      setSwitchingCamera(false);
+    }
+  };
+
   const handleToggleBoardroomCinemaStage = async (enable: boolean) => {
     setCinemaStageMode(enable);
     setCinemaShowRail(false);
@@ -3253,8 +3419,12 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
           camOff={camOff}
           speakerMuted={speakerMuted}
           isHost={isHost}
+          cameraFacingMode={cameraFacingMode}
+          switchingCamera={switchingCamera}
+          cameraSwitchNotice={cameraSwitchNotice}
           onToggleMic={toggleMic}
           onToggleCam={toggleCam}
+          onToggleCameraFacing={handleToggleCameraFacing}
           onToggleSpeakerMuted={() => setSpeakerMuted((v) => !v)}
           onOpenQrInvite={() => setQrInviteOpen(true)}
           onSwitchToProMode={() => setSeniorSimpleMode(false)}

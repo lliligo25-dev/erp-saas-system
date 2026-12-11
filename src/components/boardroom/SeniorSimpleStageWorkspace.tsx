@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Camera,
   Hand,
   Maximize2,
   Mic,
@@ -7,7 +8,10 @@ import {
   Minimize2,
   PhoneOff,
   QrCode,
+  ShoppingBag,
   SlidersHorizontal,
+  Sparkles,
+  SwitchCamera,
   Users,
   Video,
   VideoOff,
@@ -16,6 +20,13 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import {
+  combineVideoFilters,
+  SeniorYouthPhotoModal,
+  YOUTH_BEAUTY_ORDER,
+  YOUTH_BEAUTY_PRESETS,
+  type YouthBeautyPresetId,
+} from './SeniorYouthBeautyStudio';
 
 export interface SeniorStageParticipant {
   peerId: string;
@@ -42,8 +53,12 @@ export interface SeniorSimpleStageWorkspaceProps {
   camOff: boolean;
   speakerMuted: boolean;
   isHost: boolean;
+  cameraFacingMode?: 'user' | 'environment';
+  switchingCamera?: boolean;
+  cameraSwitchNotice?: string | null;
   onToggleMic: () => void;
   onToggleCam: () => void;
+  onToggleCameraFacing?: () => Promise<void> | void;
   onToggleSpeakerMuted: () => void;
   onOpenQrInvite: () => void;
   onSwitchToProMode: () => void;
@@ -92,6 +107,7 @@ const SeniorVideoSurface: React.FC<{
   handRaised: boolean;
   isLocal?: boolean;
   videoFilter?: string;
+  beautyPreset?: YouthBeautyPresetId;
   compactCard?: boolean;
   silencedBadge?: string | null;
 }> = ({
@@ -106,11 +122,18 @@ const SeniorVideoSurface: React.FC<{
   handRaised,
   isLocal,
   videoFilter,
+  beautyPreset = 'off',
   compactCard,
   silencedBadge,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const softVideoRef = useRef<HTMLVideoElement | null>(null);
   const [hasLiveVideo, setHasLiveVideo] = useState(false);
+
+  const beautySpec = YOUTH_BEAUTY_PRESETS[beautyPreset] || YOUTH_BEAUTY_PRESETS.off;
+  const combinedFilter = combineVideoFilters(videoFilter, beautyPreset);
+  const enableSoftSkinLayer =
+    !compactCard && !screenSharing && hasLiveVideo && beautySpec.softLayerOpacity > 0;
 
   useEffect(() => {
     const el = videoRef.current;
@@ -157,6 +180,18 @@ const SeniorVideoSurface: React.FC<{
     };
   }, [stream, muted, speakerVolume, camOff, screenSharing]);
 
+  useEffect(() => {
+    const softEl = softVideoRef.current;
+    if (!softEl) return;
+    if (!enableSoftSkinLayer || !stream) {
+      softEl.srcObject = null;
+      return;
+    }
+    softEl.srcObject = stream;
+    softEl.muted = true;
+    softEl.play().catch(() => {});
+  }, [enableSoftSkinLayer, stream]);
+
   return (
     <div className="relative w-full h-full overflow-hidden bg-black">
       <video
@@ -164,11 +199,40 @@ const SeniorVideoSurface: React.FC<{
         autoPlay
         playsInline
         muted={muted}
-        style={videoFilter && !screenSharing ? { filter: videoFilter } : undefined}
+        style={combinedFilter && !screenSharing ? { filter: combinedFilter } : undefined}
         className={`absolute inset-0 w-full h-full transform-gpu ${
           screenSharing ? 'object-contain object-center bg-black' : 'object-cover object-center'
         } ${hasLiveVideo ? 'opacity-100' : 'opacity-0'}`}
       />
+
+      {/* Real-time dual-layer frequency-separation soft-skin smoothing layer */}
+      {enableSoftSkinLayer && (
+        <video
+          ref={softVideoRef}
+          autoPlay
+          playsInline
+          muted
+          aria-hidden="true"
+          style={{
+            filter: `blur(${beautySpec.softLayerBlurPx}px) brightness(1.08) saturate(1.12)`,
+            opacity: beautySpec.softLayerOpacity,
+          }}
+          className="pointer-events-none absolute inset-0 w-full h-full object-cover object-center mix-blend-soft-light transform-gpu"
+        />
+      )}
+
+      {/* Subtle warm rosy complexion studio fill-light */}
+      {!screenSharing && hasLiveVideo && beautySpec.warmGlowOpacity > 0 && (
+        <div
+          aria-hidden="true"
+          style={{
+            opacity: beautySpec.warmGlowOpacity,
+            background:
+              'radial-gradient(ellipse 68% 60% at 50% 42%, rgba(255, 224, 210, 0.72) 0%, rgba(255, 236, 222, 0.25) 55%, rgba(255, 255, 255, 0) 100%)',
+          }}
+          className="pointer-events-none absolute inset-0 mix-blend-screen"
+        />
+      )}
 
       {!hasLiveVideo && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-3 text-center bg-slate-950">
@@ -245,8 +309,12 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
   micMuted,
   camOff,
   speakerMuted,
+  cameraFacingMode = 'user',
+  switchingCamera = false,
+  cameraSwitchNotice = null,
   onToggleMic,
   onToggleCam,
+  onToggleCameraFacing,
   onToggleSpeakerMuted,
   onOpenQrInvite,
   onSwitchToProMode,
@@ -256,7 +324,15 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
   const [activeDialoguePeerId, setActiveDialoguePeerId] = useState<string | null>(null);
   // Strict default: unselected relatives/friends are muted (其他未邀請者為消音)
   const [muteUnselectedOthers, setMuteUnselectedOthers] = useState(true);
+  const [youthBeautyPreset, setYouthBeautyPreset] = useState<YouthBeautyPresetId>('natural');
+  const [applyBeautyToAll, setApplyBeautyToAll] = useState(true);
+  const [photoModalOpen, setPhotoModalOpen] = useState(false);
   const [confirmLeaveStep, setConfirmLeaveStep] = useState(false);
+
+  const isRearCamera = cameraFacingMode === 'environment';
+  // Rear shopping camera keeps products & price labels 100% razor-sharp (auto-bypass soft skin blur)
+  const localEffectiveBeauty: YouthBeautyPresetId = isRearCamera ? 'off' : youthBeautyPreset;
+  const remoteBeautyPreset: YouthBeautyPresetId = applyBeautyToAll ? youthBeautyPreset : 'off';
 
   useEffect(() => {
     if (!confirmLeaveStep) return;
@@ -363,6 +439,35 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
 
         {/* Center Adjustable Video Stage Frame */}
         <div className="flex-1 w-full min-w-0 flex flex-col items-center justify-center px-2.5 sm:px-5 py-3 gap-3">
+          {/* Active Rear-Camera Shopping Mode Banner */}
+          {isRearCamera && (
+            <div className="w-full max-w-3xl rounded-2xl bg-sky-950/75 border border-sky-400/70 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-sm sm:text-base font-extrabold text-sky-100 flex items-center gap-2">
+                <ShoppingBag className="w-5 h-5 text-amber-300 shrink-0" />
+                <span>
+                  後鏡頭幫家人購物直播中 · 商品字樣與價格自動保持最高清晰度
+                </span>
+              </div>
+              {onToggleCameraFacing && (
+                <button
+                  type="button"
+                  disabled={switchingCamera}
+                  onClick={() => void onToggleCameraFacing()}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-sm font-extrabold cursor-pointer whitespace-nowrap disabled:opacity-50"
+                >
+                  切回自拍鏡頭
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Camera Switch Inline Feedback (e.g., single-webcam notice or switched toast) */}
+          {cameraSwitchNotice && !isRearCamera && (
+            <div className="w-full max-w-3xl rounded-2xl bg-slate-900 border border-amber-400/50 px-4 py-2 text-sm font-bold text-amber-200 text-center">
+              {cameraSwitchNotice}
+            </div>
+          )}
+
           {/* Active 2-way Dialogue Banner (only when talking 1-on-1 with a selected relative/friend) */}
           {activeDialoguePeer && (
             <div className="w-full max-w-3xl rounded-2xl bg-emerald-950/55 border border-emerald-500/60 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
@@ -412,6 +517,7 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
                       screenSharing={activeDialoguePeer.screenSharing}
                       handRaised={activeDialoguePeer.handRaised}
                       videoFilter={remoteVideoFilter}
+                      beautyPreset={remoteBeautyPreset}
                     />
                     {me && (
                       <SeniorVideoSurface
@@ -419,13 +525,20 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
                         muted
                         speakerVolume={speakerVolume}
                         displayName={me.displayName}
-                        subtitle={micMuted ? '我的麥克風已靜音' : '我正在雙向對話'}
+                        subtitle={
+                          isRearCamera
+                            ? '後鏡頭拍商品中（供家人即時挑選）'
+                            : micMuted
+                            ? '我的麥克風已靜音'
+                            : '我正在雙向對話'
+                        }
                         micMuted={micMuted}
                         camOff={camOff}
                         screenSharing={me.screenSharing}
                         handRaised={me.handRaised}
                         isLocal
                         videoFilter={localVideoFilter}
+                        beautyPreset={localEffectiveBeauty}
                       />
                     )}
                   </div>
@@ -449,6 +562,7 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
                       screenSharing={activeDialoguePeer.screenSharing}
                       handRaised={activeDialoguePeer.handRaised}
                       videoFilter={remoteVideoFilter}
+                      beautyPreset={remoteBeautyPreset}
                     />
                     {me && (
                       <div className="absolute top-3 right-3 z-20 w-24 h-32 sm:w-28 sm:h-36 rounded-2xl overflow-hidden border-2 border-emerald-400/90 shadow-xl bg-black">
@@ -463,6 +577,7 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
                           handRaised={me.handRaised}
                           isLocal
                           videoFilter={localVideoFilter}
+                          beautyPreset={localEffectiveBeauty}
                           compactCard
                         />
                       </div>
@@ -478,7 +593,9 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
                     speakerVolume={speakerVolume}
                     displayName={me.displayName}
                     subtitle={
-                      remoteFriends.length > 0
+                      isRearCamera
+                        ? '後鏡頭拍商品直播中（請家人看畫面挑選）'
+                        : remoteFriends.length > 0
                         ? '請點選右側親友卡片進入正中間雙向對話'
                         : '等待親友掃碼或輸入房號加入'
                     }
@@ -488,6 +605,7 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
                     handRaised={me.handRaised}
                     isLocal
                     videoFilter={localVideoFilter}
+                    beautyPreset={localEffectiveBeauty}
                   />
                 )
               )}
@@ -538,10 +656,83 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
               )}
             </button>
           </div>
+
+          {/* LIVE YOUTH BEAUTY FILTER & FREE REJUVENATION PHOTO BAR */}
+          <div className="w-full max-w-2xl rounded-2xl border border-slate-800 bg-slate-900/95 p-2 flex flex-wrap items-center justify-center gap-2">
+            <div className="inline-flex items-center gap-1.5 px-2 text-sm sm:text-base font-extrabold text-amber-300 whitespace-nowrap">
+              <Sparkles className="w-4 h-4 shrink-0" />
+              <span>回春美顏</span>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-center gap-1.5">
+              {YOUTH_BEAUTY_ORDER.map((presetId) => {
+                const preset = YOUTH_BEAUTY_PRESETS[presetId];
+                const active = youthBeautyPreset === presetId;
+                return (
+                  <button
+                    key={presetId}
+                    type="button"
+                    onClick={() => setYouthBeautyPreset(presetId)}
+                    className={`min-h-[44px] px-3 rounded-xl border text-sm sm:text-base font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
+                      active
+                        ? 'bg-amber-400 border-amber-200 text-slate-950 shadow'
+                        : 'bg-slate-950 hover:bg-slate-800 border-slate-700 text-slate-200'
+                    }`}
+                  >
+                    {preset.shortLabel}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setApplyBeautyToAll((v) => !v)}
+              className="min-h-[44px] px-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 text-sm font-bold cursor-pointer whitespace-nowrap"
+            >
+              {applyBeautyToAll ? '套用：雙方美顏' : '套用：僅我自己'}
+            </button>
+          </div>
         </div>
 
-        {/* Always-Visible 4 Giant Bottom Controls */}
-        <div className="w-full max-w-2xl mx-auto px-2.5 pt-2 pb-3 bg-slate-950 border-t border-slate-800/90">
+        {/* Always-Visible Thumb Zone: Rear Shopping Camera + Photo + 4 Giant Bottom Controls */}
+        <div className="w-full max-w-2xl mx-auto px-2.5 pt-2 pb-3 bg-slate-950 border-t border-slate-800/90 space-y-2">
+          {/* Primary Camera Action Row: Rear Shopping Camera Switch + Instant Photo */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {onToggleCameraFacing && (
+              <button
+                type="button"
+                disabled={switchingCamera}
+                onClick={() => void onToggleCameraFacing()}
+                className={`min-h-[54px] px-4 py-2 rounded-2xl border-2 text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg active:scale-[0.98] transition-all disabled:opacity-60 ${
+                  isRearCamera
+                    ? 'bg-amber-400 hover:bg-amber-300 border-amber-200 text-slate-950'
+                    : 'bg-sky-600 hover:bg-sky-500 border-sky-400 text-white'
+                }`}
+              >
+                <SwitchCamera className="w-5 h-5 shrink-0" />
+                <span className="truncate">
+                  {switchingCamera
+                    ? '正在切換鏡頭...'
+                    : isRearCamera
+                    ? '後鏡頭購物中 · 點此切回自拍'
+                    : '切換後鏡頭（幫家人購物直播）'}
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setPhotoModalOpen(true)}
+              className="min-h-[54px] px-4 py-2 rounded-2xl border-2 border-rose-400 bg-rose-600 hover:bg-rose-500 text-white text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg active:scale-[0.98] transition-all"
+            >
+              <Camera className="w-5 h-5 shrink-0" />
+              <span className="truncate">
+                {isRearCamera ? '拍商品清晰照給家人' : '拍回春美照（免費存相簿）'}
+              </span>
+            </button>
+          </div>
+
           <div className="grid grid-cols-4 gap-2">
             <button
               type="button"
@@ -729,6 +920,7 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
                         screenSharing={friend.screenSharing}
                         handRaised={friend.handRaised}
                         videoFilter={remoteVideoFilter}
+                        beautyPreset={remoteBeautyPreset}
                         compactCard
                         silencedBadge={
                           !isSelected && muteUnselectedOthers ? '未邀對話 · 已消音' : null
@@ -784,6 +976,19 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
           )}
         </div>
       </aside>
+
+      {/* Free Local Multi-Pass Portrait Rejuvenation / Product Confirmation Photo Modal */}
+      <SeniorYouthPhotoModal
+        open={photoModalOpen}
+        onClose={() => setPhotoModalOpen(false)}
+        localStream={localStream}
+        myName={me?.displayName || '我'}
+        partnerStream={
+          activeDialoguePeer ? remoteStreams[activeDialoguePeer.peerId] || null : null
+        }
+        partnerName={activeDialoguePeer?.displayName || null}
+        isRearShoppingCamera={isRearCamera}
+      />
     </div>
   );
 };
