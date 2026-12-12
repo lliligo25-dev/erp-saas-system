@@ -3,11 +3,14 @@ import {
   Camera,
   Hand,
   Maximize2,
+  Menu,
   Mic,
   MicOff,
   Minimize2,
+  MoveDiagonal2,
   PhoneOff,
   QrCode,
+  RotateCcw,
   ShoppingBag,
   SlidersHorizontal,
   Sparkles,
@@ -17,6 +20,7 @@ import {
   VideoOff,
   Volume2,
   VolumeX,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -93,6 +97,239 @@ const PANEL_SIZE_META: Record<
     frameClass: 'w-full h-[min(72dvh,700px)] rounded-[20px]',
     innerRadiusClass: 'rounded-[15px]',
   },
+};
+
+interface IndependentBoxDims {
+  width: number;
+  height: number;
+  isFull: boolean;
+}
+
+const DEFAULT_PARTNER_DESKTOP_BOX: IndependentBoxDims = {
+  width: 470,
+  height: 500,
+  isFull: false,
+};
+
+const DEFAULT_SELF_DESKTOP_BOX: IndependentBoxDims = {
+  width: 420,
+  height: 460,
+  isFull: false,
+};
+
+const BOX_MIN_W = 260;
+const BOX_MAX_W = 920;
+const BOX_MIN_H = 240;
+const BOX_MAX_H = 740;
+const BOX_STEP_W = 70;
+const BOX_STEP_H = 60;
+
+function clampBoxNumber(v: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, Math.round(v)));
+}
+
+function useIsDesktopViewport(): boolean {
+  const [isDesktop, setIsDesktop] = useState<boolean>(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
+    return window.matchMedia('(min-width: 768px)').matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(min-width: 768px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  return isDesktop;
+}
+
+const ResizableSeniorVideoBox: React.FC<{
+  boxTitle: string;
+  accent: 'emerald' | 'sky';
+  dims: IndependentBoxDims;
+  onChangeDims: React.Dispatch<React.SetStateAction<IndependentBoxDims>>;
+  children: React.ReactNode;
+}> = ({ boxTitle, accent, dims, onChangeDims, children }) => {
+  const dragStartRef = useRef<{
+    startX: number;
+    startY: number;
+    startW: number;
+    startH: number;
+  } | null>(null);
+  const [dragging, setDragging] = useState(false);
+
+  const canShrink = dims.isFull || dims.width > BOX_MIN_W || dims.height > BOX_MIN_H;
+  const canGrow = !dims.isFull && (dims.width < BOX_MAX_W || dims.height < BOX_MAX_H);
+
+  const handleShrink = () => {
+    onChangeDims((prev) => ({
+      width: clampBoxNumber((prev.isFull ? 640 : prev.width) - BOX_STEP_W, BOX_MIN_W, BOX_MAX_W),
+      height: clampBoxNumber(prev.height - BOX_STEP_H, BOX_MIN_H, BOX_MAX_H),
+      isFull: false,
+    }));
+  };
+
+  const handleGrow = () => {
+    onChangeDims((prev) => ({
+      width: clampBoxNumber(prev.width + BOX_STEP_W, BOX_MIN_W, BOX_MAX_W),
+      height: clampBoxNumber(prev.height + BOX_STEP_H, BOX_MIN_H, BOX_MAX_H),
+      isFull: false,
+    }));
+  };
+
+  const handleToggleFull = () => {
+    onChangeDims((prev) => ({
+      ...prev,
+      isFull: !prev.isFull,
+      height: !prev.isFull ? Math.max(prev.height, 560) : prev.height,
+    }));
+  };
+
+  const handleResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const target = e.currentTarget;
+    target.setPointerCapture(e.pointerId);
+    const parentEl = target.closest('[data-resizable-box]') as HTMLElement | null;
+    const measuredW = parentEl ? parentEl.getBoundingClientRect().width : dims.width;
+    dragStartRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      startW: measuredW,
+      startH: dims.height,
+    };
+    setDragging(true);
+  };
+
+  const handleResizePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = dragStartRef.current;
+    if (!drag) return;
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    onChangeDims({
+      width: clampBoxNumber(drag.startW + dx, BOX_MIN_W, BOX_MAX_W),
+      height: clampBoxNumber(drag.startH + dy, BOX_MIN_H, BOX_MAX_H),
+      isFull: false,
+    });
+  };
+
+  const handleResizePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragStartRef.current) return;
+    dragStartRef.current = null;
+    setDragging(false);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
+
+  const borderOuter =
+    accent === 'emerald' ? 'border-emerald-400/90' : 'border-sky-400/90';
+  const borderInner =
+    accent === 'emerald' ? 'border-emerald-300/35' : 'border-sky-300/35';
+  const headerAccent =
+    accent === 'emerald' ? 'text-emerald-300' : 'text-sky-300';
+  const growBtnAccent =
+    accent === 'emerald'
+      ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+      : 'bg-sky-500 hover:bg-sky-400 text-slate-950';
+
+  return (
+    <div
+      data-resizable-box
+      style={{
+        width: dims.isFull ? '100%' : `${dims.width}px`,
+        maxWidth: '100%',
+      }}
+      className={`flex flex-col gap-2 shrink-0 ${dragging ? 'select-none' : ''}`}
+    >
+      {/* Independent Box Top Label */}
+      <div className="flex items-center justify-between gap-2 px-1">
+        <span className={`text-sm font-extrabold truncate ${headerAccent}`}>
+          {boxTitle}
+        </span>
+        <span className="text-xs font-bold text-slate-400 tabular-nums whitespace-nowrap">
+          {dims.isFull ? '滿寬模式' : `${dims.width} × ${dims.height}`} · 可拖拉右下角
+        </span>
+      </div>
+
+      {/* Independent Video Frame */}
+      <div
+        style={{ height: `${dims.height}px` }}
+        className={`relative w-full border-2 ${borderOuter} rounded-[24px] p-[3px] bg-black shadow-[0_16px_42px_rgba(0,0,0,0.8)] ${
+          dragging ? '' : 'transition-[width,height] duration-150'
+        }`}
+      >
+        <div
+          className={`relative w-full h-full rounded-[19px] border ${borderInner} ring-1 ring-inset ring-white/20 overflow-hidden bg-black`}
+        >
+          {children}
+        </div>
+
+        {/* Desktop Corner Drag-to-Resize Handle */}
+        <div
+          role="slider"
+          aria-label={`拖拉調整${boxTitle}大小`}
+          aria-valuemin={BOX_MIN_W}
+          aria-valuemax={BOX_MAX_W}
+          aria-valuenow={dims.width}
+          title="按住拖拉調整此對話框大小"
+          onPointerDown={handleResizePointerDown}
+          onPointerMove={handleResizePointerMove}
+          onPointerUp={handleResizePointerUp}
+          onPointerCancel={handleResizePointerUp}
+          className="absolute bottom-1.5 right-1.5 z-30 w-9 h-9 rounded-xl bg-black/75 hover:bg-emerald-500/90 border border-white/40 text-white hover:text-slate-950 flex items-center justify-center cursor-nwse-resize shadow-lg transition-colors touch-none"
+        >
+          <MoveDiagonal2 className="w-4 h-4" />
+        </div>
+      </div>
+
+      {/* Independent Per-Box Size Buttons */}
+      <div className="w-full rounded-xl border border-slate-800 bg-slate-900/95 p-1.5 flex flex-wrap items-center justify-center gap-1.5">
+        <button
+          type="button"
+          disabled={!canShrink}
+          onClick={handleShrink}
+          className="min-h-[42px] px-3 rounded-lg bg-slate-950 hover:bg-slate-800 disabled:opacity-35 border border-slate-700 text-white text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform whitespace-nowrap"
+        >
+          <ZoomOut className="w-4 h-4 text-sky-400 shrink-0" />
+          <span>縮小</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={!canGrow}
+          onClick={handleGrow}
+          className={`min-h-[42px] px-3 rounded-lg disabled:opacity-35 text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow active:scale-95 transition-transform whitespace-nowrap ${growBtnAccent}`}
+        >
+          <ZoomIn className="w-4 h-4 shrink-0" />
+          <span>放大</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleToggleFull}
+          className="min-h-[42px] px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition-transform whitespace-nowrap"
+        >
+          {dims.isFull ? (
+            <>
+              <Minimize2 className="w-4 h-4 shrink-0" />
+              <span>還原</span>
+            </>
+          ) : (
+            <>
+              <Maximize2 className="w-4 h-4 shrink-0" />
+              <span>最大</span>
+            </>
+          )}
+        </button>
+      </div>
+    </div>
+  );
 };
 
 const SeniorVideoSurface: React.FC<{
@@ -320,14 +557,75 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
   onSwitchToProMode,
   onLeaveOrEndRoom,
 }) => {
+  const isDesktopViewport = useIsDesktopViewport();
   const [panelSize, setPanelSize] = useState<SeniorPanelSize>('medium');
+  const [partnerBoxDims, setPartnerBoxDims] = useState<IndependentBoxDims>(
+    DEFAULT_PARTNER_DESKTOP_BOX
+  );
+  const [selfBoxDims, setSelfBoxDims] = useState<IndependentBoxDims>(
+    DEFAULT_SELF_DESKTOP_BOX
+  );
   const [activeDialoguePeerId, setActiveDialoguePeerId] = useState<string | null>(null);
   // Strict default: unselected relatives/friends are muted (其他未邀請者為消音)
   const [muteUnselectedOthers, setMuteUnselectedOthers] = useState(true);
   const [youthBeautyPreset, setYouthBeautyPreset] = useState<YouthBeautyPresetId>('natural');
   const [applyBeautyToAll, setApplyBeautyToAll] = useState(true);
   const [photoModalOpen, setPhotoModalOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [mobileCustomDims, setMobileCustomDims] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
+  const [mobileDragging, setMobileDragging] = useState(false);
+  const mobileDragStartRef = useRef<{
+    startX: number;
+    startY: number;
+    startW: number;
+    startH: number;
+  } | null>(null);
   const [confirmLeaveStep, setConfirmLeaveStep] = useState(false);
+
+  const handleResetDesktopBoxes = () => {
+    setPartnerBoxDims(DEFAULT_PARTNER_DESKTOP_BOX);
+    setSelfBoxDims(DEFAULT_SELF_DESKTOP_BOX);
+  };
+
+  const handleMobileResizePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const target = e.currentTarget;
+    target.setPointerCapture(e.pointerId);
+    const frameEl = target.closest('[data-mobile-video-box]') as HTMLElement | null;
+    const rect = frameEl ? frameEl.getBoundingClientRect() : null;
+    mobileDragStartRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      startW: rect ? rect.width : 340,
+      startH: rect ? rect.height : 460,
+    };
+    setMobileDragging(true);
+  };
+
+  const handleMobileResizePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const drag = mobileDragStartRef.current;
+    if (!drag) return;
+    const maxW = typeof window !== 'undefined' ? Math.max(280, window.innerWidth - 20) : 420;
+    const maxH = typeof window !== 'undefined' ? Math.max(360, Math.round(window.innerHeight * 0.8)) : 680;
+    const nextW = clampBoxNumber(drag.startW + (e.clientX - drag.startX), 240, maxW);
+    const nextH = clampBoxNumber(drag.startH + (e.clientY - drag.startY), 240, maxH);
+    setMobileCustomDims({ width: nextW, height: nextH });
+  };
+
+  const handleMobileResizePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!mobileDragStartRef.current) return;
+    mobileDragStartRef.current = null;
+    setMobileDragging(false);
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+  };
 
   const isRearCamera = cameraFacingMode === 'environment';
   // Rear shopping camera keeps products & price labels 100% razor-sharp (auto-bypass soft skin blur)
@@ -371,18 +669,21 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
   const sizeSpec = PANEL_SIZE_META[panelSize];
 
   const handleZoomIn = () => {
+    setMobileCustomDims(null);
     if (canZoomIn) {
       setPanelSize(PANEL_SIZE_ORDER[currentSizeIndex + 1]);
     }
   };
 
   const handleZoomOut = () => {
+    setMobileCustomDims(null);
     if (canZoomOut) {
       setPanelSize(PANEL_SIZE_ORDER[currentSizeIndex - 1]);
     }
   };
 
   const handleToggleFullSize = () => {
+    setMobileCustomDims(null);
     setPanelSize((prev) => (prev === 'full' ? 'compact' : 'full'));
   };
 
@@ -418,22 +719,36 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={onOpenQrInvite}
-              className="min-h-[44px] px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm sm:text-base font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow whitespace-nowrap"
-            >
-              <QrCode className="w-4 h-4 shrink-0" />
-              <span>邀請親友</span>
-            </button>
-            <button
-              type="button"
-              onClick={onSwitchToProMode}
-              className="min-h-[44px] px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <SlidersHorizontal className="w-4 h-4 text-amber-400 shrink-0" />
-              <span>專業版</span>
-            </button>
+            {isDesktopViewport ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onOpenQrInvite}
+                  className="min-h-[44px] px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm sm:text-base font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow whitespace-nowrap"
+                >
+                  <QrCode className="w-4 h-4 shrink-0" />
+                  <span>邀請親友</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onSwitchToProMode}
+                  className="min-h-[44px] px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <SlidersHorizontal className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>專業版</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(true)}
+                aria-label="開啟功能與調整大小選單"
+                className="min-h-[44px] px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer shadow whitespace-nowrap active:scale-95 transition-transform"
+              >
+                <Menu className="w-5 h-5 shrink-0" />
+                <span>功能選單</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -470,7 +785,7 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
 
           {/* Active 2-way Dialogue Banner (only when talking 1-on-1 with a selected relative/friend) */}
           {activeDialoguePeer && (
-            <div className="w-full max-w-3xl rounded-2xl bg-emerald-950/55 border border-emerald-500/60 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="w-full max-w-4xl rounded-2xl bg-emerald-950/55 border border-emerald-500/60 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
               <div className="text-sm sm:text-base font-extrabold text-emerald-200">
                 雙向對話中：{activeDialoguePeer.displayName} ⇄ {me?.displayName || '我'}
                 {muteUnselectedOthers && remoteFriends.length > 1 && (
@@ -479,114 +794,71 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
                   </span>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() => setActiveDialoguePeerId(null)}
-                className="min-h-[40px] px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-emerald-400/50 text-white text-sm font-extrabold cursor-pointer whitespace-nowrap"
-              >
-                結束單獨對話
-              </button>
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {isDesktopViewport && (
+                  <button
+                    type="button"
+                    onClick={handleResetDesktopBoxes}
+                    className="min-h-[40px] px-3 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-600 text-slate-100 text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <RotateCcw className="w-4 h-4 text-sky-400 shrink-0" />
+                    <span>兩框恢復並排</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setActiveDialoguePeerId(null)}
+                  className="min-h-[40px] px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-emerald-400/50 text-white text-sm font-extrabold cursor-pointer whitespace-nowrap"
+                >
+                  結束單獨對話
+                </button>
+              </div>
             </div>
           )}
 
-          {/* Adjustable Green-Framed Phone / Stage Container */}
-          <div
-            className={`${sizeSpec.frameClass} max-w-full border-2 border-emerald-400/90 p-[3px] bg-black shadow-[0_18px_50px_rgba(0,0,0,0.85)] transition-all duration-200`}
-          >
-            <div
-              className={`relative w-full h-full ${sizeSpec.innerRadiusClass} border border-emerald-300/35 ring-1 ring-inset ring-white/20 overflow-hidden bg-black`}
-            >
-              {activeDialoguePeer ? (
-                showSideBySideDialogue ? (
-                  /* Desktop Enlarged Two-Way Dialogue: Crisp Side-by-Side Face-to-Face */
-                  <div className="w-full h-full grid grid-cols-1 sm:grid-cols-2 gap-0.5 bg-slate-900">
-                    <SeniorVideoSurface
-                      stream={remoteStreams[activeDialoguePeer.peerId] || null}
-                      muted={speakerMuted}
-                      speakerVolume={speakerVolume}
-                      displayName={activeDialoguePeer.displayName}
-                      subtitle={
-                        speakerMuted
-                          ? '您已關閉喇叭聲音'
-                          : activeDialoguePeer.micMuted
-                          ? '對方已靜音'
-                          : '雙向對話收音中'
-                      }
-                      micMuted={activeDialoguePeer.micMuted}
-                      camOff={activeDialoguePeer.camOff}
-                      screenSharing={activeDialoguePeer.screenSharing}
-                      handRaised={activeDialoguePeer.handRaised}
-                      videoFilter={remoteVideoFilter}
-                      beautyPreset={remoteBeautyPreset}
-                    />
-                    {me && (
-                      <SeniorVideoSurface
-                        stream={localStream}
-                        muted
-                        speakerVolume={speakerVolume}
-                        displayName={me.displayName}
-                        subtitle={
-                          isRearCamera
-                            ? '後鏡頭拍商品中（供家人即時挑選）'
-                            : micMuted
-                            ? '我的麥克風已靜音'
-                            : '我正在雙向對話'
-                        }
-                        micMuted={micMuted}
-                        camOff={camOff}
-                        screenSharing={me.screenSharing}
-                        handRaised={me.handRaised}
-                        isLocal
-                        videoFilter={localVideoFilter}
-                        beautyPreset={localEffectiveBeauty}
-                      />
-                    )}
-                  </div>
-                ) : (
-                  /* Compact 6-inch Two-Way Dialogue: Full-Bleed Partner + Self Corner Window */
-                  <div className="relative w-full h-full">
-                    <SeniorVideoSurface
-                      stream={remoteStreams[activeDialoguePeer.peerId] || null}
-                      muted={speakerMuted}
-                      speakerVolume={speakerVolume}
-                      displayName={activeDialoguePeer.displayName}
-                      subtitle={
-                        speakerMuted
-                          ? '您已關閉喇叭聲音'
-                          : activeDialoguePeer.micMuted
-                          ? '對方已靜音'
-                          : '雙向對話收音中'
-                      }
-                      micMuted={activeDialoguePeer.micMuted}
-                      camOff={activeDialoguePeer.camOff}
-                      screenSharing={activeDialoguePeer.screenSharing}
-                      handRaised={activeDialoguePeer.handRaised}
-                      videoFilter={remoteVideoFilter}
-                      beautyPreset={remoteBeautyPreset}
-                    />
-                    {me && (
-                      <div className="absolute top-3 right-3 z-20 w-24 h-32 sm:w-28 sm:h-36 rounded-2xl overflow-hidden border-2 border-emerald-400/90 shadow-xl bg-black">
-                        <SeniorVideoSurface
-                          stream={localStream}
-                          muted
-                          speakerVolume={speakerVolume}
-                          displayName={me.displayName}
-                          micMuted={micMuted}
-                          camOff={camOff}
-                          screenSharing={me.screenSharing}
-                          handRaised={me.handRaised}
-                          isLocal
-                          videoFilter={localVideoFilter}
-                          beautyPreset={localEffectiveBeauty}
-                          compactCard
-                        />
-                      </div>
-                    )}
-                  </div>
-                )
-              ) : (
-                /* No Friend Selected Yet: Show Local Host/Self Full-Bleed Clearly */
-                me && (
+          {isDesktopViewport ? (
+            /* ==================== DESKTOP MODE: SEPARATE INDEPENDENT RESIZABLE BOXES ==================== */
+            <div className="w-full max-w-full flex flex-wrap items-start justify-center gap-5">
+              {activeDialoguePeer && (
+                <ResizableSeniorVideoBox
+                  boxTitle={`親友獨立對話框 · ${activeDialoguePeer.displayName}`}
+                  accent="emerald"
+                  dims={partnerBoxDims}
+                  onChangeDims={setPartnerBoxDims}
+                >
+                  <SeniorVideoSurface
+                    stream={remoteStreams[activeDialoguePeer.peerId] || null}
+                    muted={speakerMuted}
+                    speakerVolume={speakerVolume}
+                    displayName={activeDialoguePeer.displayName}
+                    subtitle={
+                      speakerMuted
+                        ? '您已關閉喇叭聲音'
+                        : activeDialoguePeer.micMuted
+                        ? '對方已靜音'
+                        : '雙向對話收音中'
+                    }
+                    micMuted={activeDialoguePeer.micMuted}
+                    camOff={activeDialoguePeer.camOff}
+                    screenSharing={activeDialoguePeer.screenSharing}
+                    handRaised={activeDialoguePeer.handRaised}
+                    videoFilter={remoteVideoFilter}
+                    beautyPreset={remoteBeautyPreset}
+                  />
+                </ResizableSeniorVideoBox>
+              )}
+
+              {me && (
+                <ResizableSeniorVideoBox
+                  boxTitle={
+                    isRearCamera
+                      ? `我的後鏡頭購物框 · ${me.displayName}`
+                      : `我的獨立對話框 · ${me.displayName}`
+                  }
+                  accent={activeDialoguePeer ? 'sky' : 'emerald'}
+                  dims={selfBoxDims}
+                  onChangeDims={setSelfBoxDims}
+                >
                   <SeniorVideoSurface
                     stream={localStream}
                     muted
@@ -594,9 +866,13 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
                     displayName={me.displayName}
                     subtitle={
                       isRearCamera
-                        ? '後鏡頭拍商品直播中（請家人看畫面挑選）'
+                        ? '後鏡頭拍商品中（供家人即時挑選）'
+                        : activeDialoguePeer
+                        ? micMuted
+                          ? '我的麥克風已靜音'
+                          : '我正在雙向對話'
                         : remoteFriends.length > 0
-                        ? '請點選右側親友卡片進入正中間雙向對話'
+                        ? '請點選右側親友卡片開啟獨立雙向對話框'
                         : '等待親友掃碼或輸入房號加入'
                     }
                     micMuted={micMuted}
@@ -607,213 +883,331 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
                     videoFilter={localVideoFilter}
                     beautyPreset={localEffectiveBeauty}
                   />
-                )
+                </ResizableSeniorVideoBox>
               )}
             </div>
-          </div>
-
-          {/* VIDEO PANEL SIZE ADJUSTMENT BAR RIGHT BELOW VIDEO (放大 / 縮小按鈕可調) */}
-          <div className="w-full max-w-2xl rounded-2xl border border-slate-800 bg-slate-900/95 p-2 flex flex-wrap items-center justify-center gap-2">
-            <button
-              type="button"
-              disabled={!canZoomOut}
-              onClick={handleZoomOut}
-              className="min-h-[48px] px-4 rounded-xl bg-slate-950 hover:bg-slate-800 disabled:opacity-35 border border-slate-700 text-white text-base font-extrabold inline-flex items-center gap-2 cursor-pointer active:scale-95 transition-transform"
-            >
-              <ZoomOut className="w-5 h-5 text-sky-400 shrink-0" />
-              <span>縮小畫面</span>
-            </button>
-
-            <span className="px-3 text-sm sm:text-base font-extrabold text-emerald-300 tabular-nums whitespace-nowrap">
-              {sizeSpec.label}
-            </span>
-
-            <button
-              type="button"
-              disabled={!canZoomIn}
-              onClick={handleZoomIn}
-              className="min-h-[48px] px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-35 text-slate-950 text-base font-extrabold inline-flex items-center gap-2 cursor-pointer shadow active:scale-95 transition-transform"
-            >
-              <ZoomIn className="w-5 h-5 shrink-0" />
-              <span>放大畫面</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleToggleFullSize}
-              className="min-h-[48px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-base font-extrabold inline-flex items-center gap-2 cursor-pointer active:scale-95 transition-transform"
-            >
-              {panelSize === 'full' ? (
-                <>
-                  <Minimize2 className="w-5 h-5 shrink-0" />
-                  <span>恢復 6 吋</span>
-                </>
-              ) : (
-                <>
-                  <Maximize2 className="w-5 h-5 shrink-0" />
-                  <span>滿版最大</span>
-                </>
-              )}
-            </button>
-          </div>
-
-          {/* LIVE YOUTH BEAUTY FILTER & FREE REJUVENATION PHOTO BAR */}
-          <div className="w-full max-w-2xl rounded-2xl border border-slate-800 bg-slate-900/95 p-2 flex flex-wrap items-center justify-center gap-2">
-            <div className="inline-flex items-center gap-1.5 px-2 text-sm sm:text-base font-extrabold text-amber-300 whitespace-nowrap">
-              <Sparkles className="w-4 h-4 shrink-0" />
-              <span>回春美顏</span>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-center gap-1.5">
-              {YOUTH_BEAUTY_ORDER.map((presetId) => {
-                const preset = YOUTH_BEAUTY_PRESETS[presetId];
-                const active = youthBeautyPreset === presetId;
-                return (
-                  <button
-                    key={presetId}
-                    type="button"
-                    onClick={() => setYouthBeautyPreset(presetId)}
-                    className={`min-h-[44px] px-3 rounded-xl border text-sm sm:text-base font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
-                      active
-                        ? 'bg-amber-400 border-amber-200 text-slate-950 shadow'
-                        : 'bg-slate-950 hover:bg-slate-800 border-slate-700 text-slate-200'
-                    }`}
-                  >
-                    {preset.shortLabel}
-                  </button>
-                );
-              })}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setApplyBeautyToAll((v) => !v)}
-              className="min-h-[44px] px-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 text-sm font-bold cursor-pointer whitespace-nowrap"
-            >
-              {applyBeautyToAll ? '套用：雙方美顏' : '套用：僅我自己'}
-            </button>
-          </div>
-        </div>
-
-        {/* Always-Visible Thumb Zone: Rear Shopping Camera + Photo + 4 Giant Bottom Controls */}
-        <div className="w-full max-w-2xl mx-auto px-2.5 pt-2 pb-3 bg-slate-950 border-t border-slate-800/90 space-y-2">
-          {/* Primary Camera Action Row: Rear Shopping Camera Switch + Instant Photo */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {onToggleCameraFacing && (
-              <button
-                type="button"
-                disabled={switchingCamera}
-                onClick={() => void onToggleCameraFacing()}
-                className={`min-h-[54px] px-4 py-2 rounded-2xl border-2 text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg active:scale-[0.98] transition-all disabled:opacity-60 ${
-                  isRearCamera
-                    ? 'bg-amber-400 hover:bg-amber-300 border-amber-200 text-slate-950'
-                    : 'bg-sky-600 hover:bg-sky-500 border-sky-400 text-white'
+          ) : (
+            /* ==================== MOBILE MODE: ULTRA-CLEAN RESIZABLE BOX (ALL BUTTONS IN ☰ DIALOG) ==================== */
+            <div className="w-full max-w-full flex flex-col items-center gap-2">
+              <div
+                data-mobile-video-box
+                style={
+                  mobileCustomDims
+                    ? {
+                        width: `${mobileCustomDims.width}px`,
+                        height: `${mobileCustomDims.height}px`,
+                        maxWidth: '100%',
+                      }
+                    : undefined
+                }
+                className={`${
+                  mobileCustomDims ? 'rounded-[24px]' : sizeSpec.frameClass
+                } relative max-w-full border-2 border-emerald-400/90 p-[3px] bg-black shadow-[0_18px_50px_rgba(0,0,0,0.85)] ${
+                  mobileDragging ? 'select-none' : 'transition-all duration-200'
                 }`}
               >
-                <SwitchCamera className="w-5 h-5 shrink-0" />
+                <div
+                  className={`relative w-full h-full ${
+                    mobileCustomDims ? 'rounded-[19px]' : sizeSpec.innerRadiusClass
+                  } border border-emerald-300/35 ring-1 ring-inset ring-white/20 overflow-hidden bg-black`}
+                >
+                  {activeDialoguePeer ? (
+                    showSideBySideDialogue ? (
+                      <div className="w-full h-full grid grid-cols-1 gap-0.5 bg-slate-900">
+                        <SeniorVideoSurface
+                          stream={remoteStreams[activeDialoguePeer.peerId] || null}
+                          muted={speakerMuted}
+                          speakerVolume={speakerVolume}
+                          displayName={activeDialoguePeer.displayName}
+                          subtitle={
+                            speakerMuted
+                              ? '您已關閉喇叭聲音'
+                              : activeDialoguePeer.micMuted
+                              ? '對方已靜音'
+                              : '雙向對話收音中'
+                          }
+                          micMuted={activeDialoguePeer.micMuted}
+                          camOff={activeDialoguePeer.camOff}
+                          screenSharing={activeDialoguePeer.screenSharing}
+                          handRaised={activeDialoguePeer.handRaised}
+                          videoFilter={remoteVideoFilter}
+                          beautyPreset={remoteBeautyPreset}
+                        />
+                        {me && (
+                          <SeniorVideoSurface
+                            stream={localStream}
+                            muted
+                            speakerVolume={speakerVolume}
+                            displayName={me.displayName}
+                            subtitle={
+                              isRearCamera
+                                ? '後鏡頭拍商品中（供家人即時挑選）'
+                                : micMuted
+                                ? '我的麥克風已靜音'
+                                : '我正在雙向對話'
+                            }
+                            micMuted={micMuted}
+                            camOff={camOff}
+                            screenSharing={me.screenSharing}
+                            handRaised={me.handRaised}
+                            isLocal
+                            videoFilter={localVideoFilter}
+                            beautyPreset={localEffectiveBeauty}
+                          />
+                        )}
+                      </div>
+                    ) : (
+                      <div className="relative w-full h-full">
+                        <SeniorVideoSurface
+                          stream={remoteStreams[activeDialoguePeer.peerId] || null}
+                          muted={speakerMuted}
+                          speakerVolume={speakerVolume}
+                          displayName={activeDialoguePeer.displayName}
+                          subtitle={
+                            speakerMuted
+                              ? '您已關閉喇叭聲音'
+                              : activeDialoguePeer.micMuted
+                              ? '對方已靜音'
+                              : '雙向對話收音中'
+                          }
+                          micMuted={activeDialoguePeer.micMuted}
+                          camOff={activeDialoguePeer.camOff}
+                          screenSharing={activeDialoguePeer.screenSharing}
+                          handRaised={activeDialoguePeer.handRaised}
+                          videoFilter={remoteVideoFilter}
+                          beautyPreset={remoteBeautyPreset}
+                        />
+                        {me && (
+                          <div className="absolute top-3 right-3 z-20 w-24 h-32 rounded-2xl overflow-hidden border-2 border-emerald-400/90 shadow-xl bg-black">
+                            <SeniorVideoSurface
+                              stream={localStream}
+                              muted
+                              speakerVolume={speakerVolume}
+                              displayName={me.displayName}
+                              micMuted={micMuted}
+                              camOff={camOff}
+                              screenSharing={me.screenSharing}
+                              handRaised={me.handRaised}
+                              isLocal
+                              videoFilter={localVideoFilter}
+                              beautyPreset={localEffectiveBeauty}
+                              compactCard
+                            />
+                          </div>
+                        )}
+                      </div>
+                    )
+                  ) : (
+                    me && (
+                      <SeniorVideoSurface
+                        stream={localStream}
+                        muted
+                        speakerVolume={speakerVolume}
+                        displayName={me.displayName}
+                        subtitle={
+                          isRearCamera
+                            ? '後鏡頭拍商品直播中（請家人看畫面挑選）'
+                            : remoteFriends.length > 0
+                            ? '請滑到下方點選親友卡片開始雙向對話'
+                            : '點右上「☰ 功能選單」邀請親友或調整畫面'
+                        }
+                        micMuted={micMuted}
+                        camOff={camOff}
+                        screenSharing={me.screenSharing}
+                        handRaised={me.handRaised}
+                        isLocal
+                        videoFilter={localVideoFilter}
+                        beautyPreset={localEffectiveBeauty}
+                      />
+                    )
+                  )}
+                </div>
+
+                {/* Mobile Touch-Drag Corner Resize Handle */}
+                <div
+                  role="slider"
+                  aria-label="按住拖拉調整手機對話框大小"
+                  aria-valuemin={240}
+                  aria-valuemax={680}
+                  aria-valuenow={mobileCustomDims?.height ?? 480}
+                  title="按住拖拉調整對話框大小"
+                  onPointerDown={handleMobileResizePointerDown}
+                  onPointerMove={handleMobileResizePointerMove}
+                  onPointerUp={handleMobileResizePointerUp}
+                  onPointerCancel={handleMobileResizePointerUp}
+                  className="absolute bottom-1.5 right-1.5 z-30 w-10 h-10 rounded-xl bg-black/75 active:bg-emerald-500 border border-white/45 text-white active:text-slate-950 flex items-center justify-center shadow-lg touch-none"
+                >
+                  <MoveDiagonal2 className="w-5 h-5" />
+                </div>
+              </div>
+
+              <div className="text-xs font-bold text-slate-400 text-center">
+                可拖拉右下角調框大小 · 所有按鈕請點右上「☰ 功能選單」
+              </div>
+            </div>
+          )}
+
+          {/* DESKTOP ONLY: LIVE YOUTH BEAUTY FILTER BAR */}
+          {isDesktopViewport && (
+            <div className="w-full max-w-2xl rounded-2xl border border-slate-800 bg-slate-900/95 p-2 flex flex-wrap items-center justify-center gap-2">
+              <div className="inline-flex items-center gap-1.5 px-2 text-sm sm:text-base font-extrabold text-amber-300 whitespace-nowrap">
+                <Sparkles className="w-4 h-4 shrink-0" />
+                <span>回春美顏</span>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-1.5">
+                {YOUTH_BEAUTY_ORDER.map((presetId) => {
+                  const preset = YOUTH_BEAUTY_PRESETS[presetId];
+                  const active = youthBeautyPreset === presetId;
+                  return (
+                    <button
+                      key={presetId}
+                      type="button"
+                      onClick={() => setYouthBeautyPreset(presetId)}
+                      className={`min-h-[44px] px-3 rounded-xl border text-sm sm:text-base font-extrabold cursor-pointer transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-amber-400 border-amber-200 text-slate-950 shadow'
+                          : 'bg-slate-950 hover:bg-slate-800 border-slate-700 text-slate-200'
+                      }`}
+                    >
+                      {preset.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setApplyBeautyToAll((v) => !v)}
+                className="min-h-[44px] px-3 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 text-sm font-bold cursor-pointer whitespace-nowrap"
+              >
+                {applyBeautyToAll ? '套用：雙方美顏' : '套用：僅我自己'}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* DESKTOP ONLY: Always-Visible Bottom Thumb Zone (Hidden on Mobile inside ☰ Dialog) */}
+        {isDesktopViewport && (
+          <div className="w-full max-w-2xl mx-auto px-2.5 pt-2 pb-3 bg-slate-950 border-t border-slate-800/90 space-y-2">
+            {/* Primary Camera Action Row: Rear Shopping Camera Switch + Instant Photo */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {onToggleCameraFacing && (
+                <button
+                  type="button"
+                  disabled={switchingCamera}
+                  onClick={() => void onToggleCameraFacing()}
+                  className={`min-h-[54px] px-4 py-2 rounded-2xl border-2 text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg active:scale-[0.98] transition-all disabled:opacity-60 ${
+                    isRearCamera
+                      ? 'bg-amber-400 hover:bg-amber-300 border-amber-200 text-slate-950'
+                      : 'bg-sky-600 hover:bg-sky-500 border-sky-400 text-white'
+                  }`}
+                >
+                  <SwitchCamera className="w-5 h-5 shrink-0" />
+                  <span className="truncate">
+                    {switchingCamera
+                      ? '正在切換鏡頭...'
+                      : isRearCamera
+                      ? '後鏡頭購物中 · 點此切回自拍'
+                      : '切換後鏡頭（幫家人購物直播）'}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setPhotoModalOpen(true)}
+                className="min-h-[54px] px-4 py-2 rounded-2xl border-2 border-rose-400 bg-rose-600 hover:bg-rose-500 text-white text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg active:scale-[0.98] transition-all"
+              >
+                <Camera className="w-5 h-5 shrink-0" />
                 <span className="truncate">
-                  {switchingCamera
-                    ? '正在切換鏡頭...'
-                    : isRearCamera
-                    ? '後鏡頭購物中 · 點此切回自拍'
-                    : '切換後鏡頭（幫家人購物直播）'}
+                  {isRearCamera ? '拍商品清晰照給家人' : '拍回春美照（免費存相簿）'}
                 </span>
               </button>
-            )}
+            </div>
 
-            <button
-              type="button"
-              onClick={() => setPhotoModalOpen(true)}
-              className="min-h-[54px] px-4 py-2 rounded-2xl border-2 border-rose-400 bg-rose-600 hover:bg-rose-500 text-white text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg active:scale-[0.98] transition-all"
-            >
-              <Camera className="w-5 h-5 shrink-0" />
-              <span className="truncate">
-                {isRearCamera ? '拍商品清晰照給家人' : '拍回春美照（免費存相簿）'}
-              </span>
-            </button>
+            <div className="grid grid-cols-4 gap-2">
+              <button
+                type="button"
+                onClick={onToggleMic}
+                className={`min-h-[66px] px-1.5 py-2 rounded-2xl border-2 flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-95 transition-transform ${
+                  micMuted
+                    ? 'bg-rose-600 border-rose-400 text-white shadow-lg'
+                    : 'bg-slate-900 hover:bg-slate-800 border-emerald-500/70 text-white'
+                }`}
+              >
+                {micMuted ? (
+                  <MicOff className="w-6 h-6 shrink-0" />
+                ) : (
+                  <Mic className="w-6 h-6 text-emerald-400 shrink-0" />
+                )}
+                <span className="text-sm sm:text-base font-extrabold leading-none whitespace-nowrap">
+                  {micMuted ? '已靜音' : '說話中'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleCam}
+                className={`min-h-[66px] px-1.5 py-2 rounded-2xl border-2 flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-95 transition-transform ${
+                  camOff
+                    ? 'bg-rose-600 border-rose-400 text-white shadow-lg'
+                    : 'bg-slate-900 hover:bg-slate-800 border-emerald-500/70 text-white'
+                }`}
+              >
+                {camOff ? (
+                  <VideoOff className="w-6 h-6 shrink-0" />
+                ) : (
+                  <Video className="w-6 h-6 text-emerald-400 shrink-0" />
+                )}
+                <span className="text-sm sm:text-base font-extrabold leading-none whitespace-nowrap">
+                  {camOff ? '鏡頭關' : '鏡頭開'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onToggleSpeakerMuted}
+                className={`min-h-[66px] px-1.5 py-2 rounded-2xl border-2 flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-95 transition-transform ${
+                  speakerMuted
+                    ? 'bg-amber-500 border-amber-300 text-slate-950 shadow-lg'
+                    : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-white'
+                }`}
+              >
+                {speakerMuted ? (
+                  <VolumeX className="w-6 h-6 shrink-0" />
+                ) : (
+                  <Volume2 className="w-6 h-6 text-sky-400 shrink-0" />
+                )}
+                <span className="text-sm sm:text-base font-extrabold leading-none whitespace-nowrap">
+                  {speakerMuted ? '無聲音' : '聽得到'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (!confirmLeaveStep) {
+                    setConfirmLeaveStep(true);
+                    return;
+                  }
+                  setConfirmLeaveStep(false);
+                  void onLeaveOrEndRoom();
+                }}
+                className={`min-h-[66px] px-1.5 py-2 rounded-2xl border-2 flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-95 transition-transform shadow-lg ${
+                  confirmLeaveStep
+                    ? 'bg-amber-400 border-amber-200 text-slate-950'
+                    : 'bg-rose-600 hover:bg-rose-500 border-rose-400 text-white'
+                }`}
+              >
+                <PhoneOff className="w-6 h-6 shrink-0" />
+                <span className="text-sm sm:text-base font-extrabold leading-none whitespace-nowrap">
+                  {confirmLeaveStep ? '再按離開' : '掛斷'}
+                </span>
+              </button>
+            </div>
           </div>
-
-          <div className="grid grid-cols-4 gap-2">
-            <button
-              type="button"
-              onClick={onToggleMic}
-              className={`min-h-[66px] px-1.5 py-2 rounded-2xl border-2 flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-95 transition-transform ${
-                micMuted
-                  ? 'bg-rose-600 border-rose-400 text-white shadow-lg'
-                  : 'bg-slate-900 hover:bg-slate-800 border-emerald-500/70 text-white'
-              }`}
-            >
-              {micMuted ? (
-                <MicOff className="w-6 h-6 shrink-0" />
-              ) : (
-                <Mic className="w-6 h-6 text-emerald-400 shrink-0" />
-              )}
-              <span className="text-sm sm:text-base font-extrabold leading-none whitespace-nowrap">
-                {micMuted ? '已靜音' : '說話中'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleCam}
-              className={`min-h-[66px] px-1.5 py-2 rounded-2xl border-2 flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-95 transition-transform ${
-                camOff
-                  ? 'bg-rose-600 border-rose-400 text-white shadow-lg'
-                  : 'bg-slate-900 hover:bg-slate-800 border-emerald-500/70 text-white'
-              }`}
-            >
-              {camOff ? (
-                <VideoOff className="w-6 h-6 shrink-0" />
-              ) : (
-                <Video className="w-6 h-6 text-emerald-400 shrink-0" />
-              )}
-              <span className="text-sm sm:text-base font-extrabold leading-none whitespace-nowrap">
-                {camOff ? '鏡頭關' : '鏡頭開'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleSpeakerMuted}
-              className={`min-h-[66px] px-1.5 py-2 rounded-2xl border-2 flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-95 transition-transform ${
-                speakerMuted
-                  ? 'bg-amber-500 border-amber-300 text-slate-950 shadow-lg'
-                  : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-white'
-              }`}
-            >
-              {speakerMuted ? (
-                <VolumeX className="w-6 h-6 shrink-0" />
-              ) : (
-                <Volume2 className="w-6 h-6 text-sky-400 shrink-0" />
-              )}
-              <span className="text-sm sm:text-base font-extrabold leading-none whitespace-nowrap">
-                {speakerMuted ? '無聲音' : '聽得到'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (!confirmLeaveStep) {
-                  setConfirmLeaveStep(true);
-                  return;
-                }
-                setConfirmLeaveStep(false);
-                void onLeaveOrEndRoom();
-              }}
-              className={`min-h-[66px] px-1.5 py-2 rounded-2xl border-2 flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-95 transition-transform shadow-lg ${
-                confirmLeaveStep
-                  ? 'bg-amber-400 border-amber-200 text-slate-950'
-                  : 'bg-rose-600 hover:bg-rose-500 border-rose-400 text-white'
-              }`}
-            >
-              <PhoneOff className="w-6 h-6 shrink-0" />
-              <span className="text-sm sm:text-base font-extrabold leading-none whitespace-nowrap">
-                {confirmLeaveStep ? '再按離開' : '掛斷'}
-              </span>
-            </button>
-          </div>
-        </div>
+        )}
       </section>
 
       {/* ==================== RIGHT COLUMN: INVITED FRIENDS & FAMILY CARD LIST ==================== */}
@@ -976,6 +1370,277 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
           )}
         </div>
       </aside>
+
+      {/* MOBILE HAMBURGER (☰) CONTROLS & RESIZE DIALOG */}
+      {!isDesktopViewport && mobileMenuOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="手機功能與調整對話框大小選單"
+          className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end justify-center p-2"
+          onClick={() => setMobileMenuOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-lg rounded-3xl border border-slate-700 bg-slate-900 shadow-2xl overflow-hidden flex flex-col max-h-[86dvh]"
+          >
+            {/* Dialog Header */}
+            <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2 text-lg font-extrabold text-white">
+                <Menu className="w-5 h-5 text-emerald-400 shrink-0" />
+                <span>功能選單與調整大小</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="關閉功能選單"
+                className="min-h-[44px] min-w-[44px] rounded-2xl bg-slate-800 hover:bg-slate-700 text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-6 h-6" />
+              </button>
+            </div>
+
+            {/* Scrollable Body */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-5">
+              {/* 1. Video Box Size Controls */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-base font-extrabold text-white">對話框大小調整</span>
+                  <span className="text-sm font-extrabold text-emerald-300 tabular-nums">
+                    {mobileCustomDims
+                      ? `自訂 ${mobileCustomDims.width} × ${mobileCustomDims.height}`
+                      : sizeSpec.label}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    disabled={!mobileCustomDims && !canZoomOut}
+                    onClick={handleZoomOut}
+                    className="min-h-[48px] px-2 rounded-xl bg-slate-950 hover:bg-slate-800 disabled:opacity-35 border border-slate-700 text-white text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <ZoomOut className="w-4 h-4 text-sky-400 shrink-0" />
+                    <span>縮小畫面</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!mobileCustomDims && !canZoomIn}
+                    onClick={handleZoomIn}
+                    className="min-h-[48px] px-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-35 text-slate-950 text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow"
+                  >
+                    <ZoomIn className="w-4 h-4 shrink-0" />
+                    <span>放大畫面</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleToggleFullSize}
+                    className="min-h-[48px] px-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    {panelSize === 'full' && !mobileCustomDims ? (
+                      <>
+                        <Minimize2 className="w-4 h-4 shrink-0" />
+                        <span>恢復 6 吋</span>
+                      </>
+                    ) : (
+                      <>
+                        <Maximize2 className="w-4 h-4 shrink-0" />
+                        <span>滿版最大</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* 2. Call Controls */}
+              <div className="space-y-2.5 pt-3 border-t border-slate-800">
+                <div className="text-base font-extrabold text-white">通話控制</div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={onToggleMic}
+                    className={`min-h-[54px] px-3 rounded-2xl border-2 text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer ${
+                      micMuted
+                        ? 'bg-rose-600 border-rose-400 text-white'
+                        : 'bg-slate-950 border-emerald-500/70 text-white'
+                    }`}
+                  >
+                    {micMuted ? <MicOff className="w-5 h-5" /> : <Mic className="w-5 h-5 text-emerald-400" />}
+                    <span>{micMuted ? '已靜音（點此開麥）' : '說話中（點此靜音）'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onToggleCam}
+                    className={`min-h-[54px] px-3 rounded-2xl border-2 text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer ${
+                      camOff
+                        ? 'bg-rose-600 border-rose-400 text-white'
+                        : 'bg-slate-950 border-emerald-500/70 text-white'
+                    }`}
+                  >
+                    {camOff ? <VideoOff className="w-5 h-5" /> : <Video className="w-5 h-5 text-emerald-400" />}
+                    <span>{camOff ? '鏡頭已關' : '鏡頭開啟中'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={onToggleSpeakerMuted}
+                    className={`min-h-[54px] px-3 rounded-2xl border-2 text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer ${
+                      speakerMuted
+                        ? 'bg-amber-500 border-amber-300 text-slate-950'
+                        : 'bg-slate-950 border-slate-700 text-white'
+                    }`}
+                  >
+                    {speakerMuted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5 text-sky-400" />}
+                    <span>{speakerMuted ? '喇叭已靜音' : '喇叭聽得到'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!confirmLeaveStep) {
+                        setConfirmLeaveStep(true);
+                        return;
+                      }
+                      setConfirmLeaveStep(false);
+                      setMobileMenuOpen(false);
+                      void onLeaveOrEndRoom();
+                    }}
+                    className={`min-h-[54px] px-3 rounded-2xl border-2 text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer ${
+                      confirmLeaveStep
+                        ? 'bg-amber-400 border-amber-200 text-slate-950'
+                        : 'bg-rose-600 border-rose-400 text-white'
+                    }`}
+                  >
+                    <PhoneOff className="w-5 h-5" />
+                    <span>{confirmLeaveStep ? '再按一次離開' : '掛斷離開'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 3. Shopping Rear Camera & Photo */}
+              <div className="space-y-2.5 pt-3 border-t border-slate-800">
+                <div className="text-base font-extrabold text-white">購物鏡頭與拍照</div>
+                <div className="grid grid-cols-1 gap-2">
+                  {onToggleCameraFacing && (
+                    <button
+                      type="button"
+                      disabled={switchingCamera}
+                      onClick={() => {
+                        void onToggleCameraFacing();
+                        setMobileMenuOpen(false);
+                      }}
+                      className={`min-h-[52px] px-4 rounded-2xl border-2 text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60 ${
+                        isRearCamera
+                          ? 'bg-amber-400 border-amber-200 text-slate-950'
+                          : 'bg-sky-600 border-sky-400 text-white'
+                      }`}
+                    >
+                      <SwitchCamera className="w-5 h-5 shrink-0" />
+                      <span>
+                        {switchingCamera
+                          ? '正在切換鏡頭...'
+                          : isRearCamera
+                          ? '後鏡頭購物中 · 點此切回自拍'
+                          : '切換後鏡頭（幫家人購物直播）'}
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      setPhotoModalOpen(true);
+                    }}
+                    className="min-h-[52px] px-4 rounded-2xl border-2 border-rose-400 bg-rose-600 hover:bg-rose-500 text-white text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Camera className="w-5 h-5 shrink-0" />
+                    <span>
+                      {isRearCamera ? '拍商品清晰照給家人' : '拍回春美照（免費存相簿）'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 4. Live Rejuvenation Beauty Filter */}
+              <div className="space-y-2.5 pt-3 border-t border-slate-800">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-base font-extrabold text-amber-300 inline-flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <span>即時回春美顏</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setApplyBeautyToAll((v) => !v)}
+                    className="min-h-[38px] px-3 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 text-xs font-bold cursor-pointer"
+                  >
+                    {applyBeautyToAll ? '套用：雙方美顏' : '套用：僅我自己'}
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  {YOUTH_BEAUTY_ORDER.map((presetId) => {
+                    const preset = YOUTH_BEAUTY_PRESETS[presetId];
+                    const active = youthBeautyPreset === presetId;
+                    return (
+                      <button
+                        key={presetId}
+                        type="button"
+                        onClick={() => setYouthBeautyPreset(presetId)}
+                        className={`min-h-[46px] px-3 rounded-xl border text-base font-extrabold cursor-pointer ${
+                          active
+                            ? 'bg-amber-400 border-amber-200 text-slate-950 shadow'
+                            : 'bg-slate-950 border-slate-700 text-slate-200'
+                        }`}
+                      >
+                        {preset.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 5. Invite & Mode Switch */}
+              <div className="space-y-2.5 pt-3 border-t border-slate-800">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onOpenQrInvite();
+                    }}
+                    className="min-h-[48px] px-3 rounded-xl bg-emerald-500 text-slate-950 text-base font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <QrCode className="w-5 h-5 shrink-0" />
+                    <span>邀請親友</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onSwitchToProMode();
+                    }}
+                    className="min-h-[48px] px-3 rounded-xl bg-slate-950 border border-slate-700 text-slate-200 text-base font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <SlidersHorizontal className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span>切換專業版</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Footer Close CTA */}
+            <div className="p-3 border-t border-slate-800 shrink-0">
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="w-full min-h-[50px] rounded-2xl bg-slate-800 hover:bg-slate-700 text-white text-base font-extrabold cursor-pointer"
+              >
+                完成並回到視訊畫面
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Free Local Multi-Pass Portrait Rejuvenation / Product Confirmation Photo Modal */}
       <SeniorYouthPhotoModal
