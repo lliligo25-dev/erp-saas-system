@@ -2285,7 +2285,7 @@ export const GasCodeAndApiView: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs text-slate-400">
               最新檔案：<code className="text-indigo-300 font-mono">Code-v4.0.gs</code>{' '}
-              （已清除舊版，含長輩極簡大字視訊專區〔切換後鏡頭幫家人購物直播＋即時回春美顏濾鏡＋免費拍回春／商品清晰照＋面板放大按鈕＋右側親友清單點選正中間雙向對話＆其餘消音〕、正式主機預設、手機面板防偏移滾動、全站表單純黑字白底、純內建 1～12 人獨立會議／家族聚會／高管 AI 會議系統〔超出 12 人無法進入〕、24 色主題、TODO_T 派工、YouTube 4K 劇院、早餐店 POS 與雲端星光百貨督導台）
+              （已清除舊版，含長輩極簡大字視訊專區〔桌機雙向獨立可調大小對話框＋手機版按鈕收進三條線選單＆可調框大小＋切換後鏡頭幫家人購物直播＋即時回春美顏濾鏡＋免費拍回春／商品清晰照＋右側親友清單點選雙向對話＆其餘消音〕、正式主機預設、手機面板防偏移滾動、全站表單純黑字白底、純內建 1～12 人獨立會議／家族聚會／高管 AI 會議系統〔超出 12 人無法進入〕、24 色主題、TODO_T 派工、YouTube 4K 劇院、早餐店 POS 與雲端星光百貨督導台）
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <button
