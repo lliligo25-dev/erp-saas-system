@@ -25,6 +25,7 @@ import {
   Eye,
   EyeOff,
   FileText,
+  Film,
   Globe,
   Hand,
   Layers,
@@ -59,6 +60,14 @@ import {
 } from 'lucide-react';
 import { SeniorSimpleBoardroomLobby } from './SeniorSimpleBoardroomLobby';
 import { SeniorSimpleStageWorkspace } from './SeniorSimpleStageWorkspace';
+import { SessionRecordButton } from '../video/SessionRecordButton';
+import { SessionReplayCenter } from '../video/SessionReplayCenter';
+import {
+  listSessionRecordings,
+  subscribeSessionRecordings,
+  useSessionRecorder,
+  type RecordingVideoSource,
+} from '../../services/sessionRecordingStore';
 import {
   CloudflareRealtimeSfuTransport,
   fetchSfuProvidersStatus,
@@ -811,7 +820,10 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
   onExit,
   onOpenBreakfastSystem,
 }) => {
-  const [activeTab, setActiveTab] = useState<'lobby' | 'archives' | 'billing'>('lobby');
+  const [activeTab, setActiveTab] = useState<'lobby' | 'replays' | 'archives' | 'billing'>('lobby');
+  const [replayModalOpen, setReplayModalOpen] = useState(false);
+  const [replayInitialId, setReplayInitialId] = useState<string | null>(null);
+  const [recordingCount, setRecordingCount] = useState(0);
   const [subscription, setSubscription] = useState<BoardroomSubscriptionSnapshot | null>(null);
   const [isHqAdmin, setIsHqAdmin] = useState(Boolean(propIsHqAdmin));
   const [canDispatchErpTodo, setCanDispatchErpTodo] = useState(false);
@@ -829,6 +841,7 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
         lobby: '高管面板',
         stage: '6吋舞台',
         catalog: '卡片牆',
+        replays: '錄影回放',
         archives: 'AI紀要',
         billing: '月租方案',
         invite: '掃碼邀請',
@@ -1150,6 +1163,7 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
   const peerConnectionsRef = useRef<Map<string, RTCPeerConnection>>(new Map());
   const pendingIceCandidatesRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const localStreamRef = useRef<MediaStream | null>(null);
+  const remoteStreamsRef = useRef<Record<string, MediaStream>>({});
   const voiceDspRef = useRef<VoiceCleanDspSession | null>(null);
   const voiceDspConfigRef = useRef<VoiceDspConfig>(voiceDspConfig);
   const cameraTrackRef = useRef<MediaStreamTrack | null>(null);
@@ -1165,6 +1179,66 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
   useEffect(() => {
     roomRef.current = room;
   }, [room]);
+
+  useEffect(() => {
+    remoteStreamsRef.current = remoteStreams;
+  }, [remoteStreams]);
+
+  useEffect(() => {
+    const refreshCount = () => {
+      void listSessionRecordings().then((rows) => setRecordingCount(rows.length));
+    };
+    refreshCount();
+    return subscribeSessionRecordings(refreshCount);
+  }, []);
+
+  const getBoardroomRecordingSources = useCallback((): RecordingVideoSource[] => {
+    const sources: RecordingVideoSource[] = [];
+    const curRoom = roomRef.current;
+    const myId = myPeerIdRef.current;
+    const remotes = remoteStreamsRef.current;
+
+    // Prioritize remote participants first so partners appear prominently
+    for (const [peerId, stream] of Object.entries(remotes)) {
+      if (!stream) continue;
+      const p = curRoom?.participants.find((item) => item.peerId === peerId);
+      sources.push({
+        id: `remote-${peerId}`,
+        label: p?.displayName || '與會夥伴',
+        stream,
+        mirror: false,
+      });
+    }
+
+    if (localStreamRef.current) {
+      const meObj = curRoom?.participants.find((item) => item.peerId === myId);
+      sources.push({
+        id: 'local-self',
+        label: meObj?.displayName ? `${meObj.displayName} (我)` : `${hostName || '我'} (我)`,
+        stream: localStreamRef.current,
+        mirror: cameraFacingMode === 'user' && !screenSharing,
+      });
+    }
+    return sources;
+  }, [hostName, cameraFacingMode, screenSharing]);
+
+  const sessionRecorder = useSessionRecorder(getBoardroomRecordingSources);
+  const sessionRecorderRef = useRef(sessionRecorder);
+  sessionRecorderRef.current = sessionRecorder;
+
+  const handleStartBoardroomRecording = useCallback(() => {
+    const curRoom = roomRef.current;
+    const participantNames = curRoom
+      ? curRoom.participants.map((p) => p.displayName).filter(Boolean)
+      : [hostName || '主持人'];
+    void sessionRecorder.startRecording({
+      title: curRoom?.title || meetingTitle || (seniorSimpleMode ? '親友視訊通話' : '高管視訊會議'),
+      sourceType: seniorSimpleMode ? 'senior_call' : 'boardroom',
+      roomId: curRoom?.roomId || 'ROOM',
+      hostName: hostName || '主持人',
+      participantNames,
+    });
+  }, [sessionRecorder, meetingTitle, seniorSimpleMode, hostName]);
 
   useEffect(() => {
     myPeerIdRef.current = myPeerId;
@@ -1264,6 +1338,9 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
   }, []);
 
   const cleanupMeetingResources = useCallback(async () => {
+    if (sessionRecorderRef.current.isRecording) {
+      await sessionRecorderRef.current.stopAndSaveRecording().catch(() => null);
+    }
     stopSpeechRecognition();
     if (wsHeartbeatTimerRef.current !== null) {
       window.clearInterval(wsHeartbeatTimerRef.current);
@@ -3095,6 +3172,17 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
             onClick: () => setStageViewMode('stage'),
           },
           {
+            id: 'replays',
+            defaultLabel: '錄影回放',
+            icon: <Film className="w-4 h-4" />,
+            badge: recordingCount || undefined,
+            active: replayModalOpen,
+            onClick: () => {
+              setReplayInitialId(null);
+              setReplayModalOpen(true);
+            },
+          },
+          {
             id: 'invite',
             defaultLabel: '邀請親友',
             icon: <QrCode className="w-4 h-4" />,
@@ -3116,6 +3204,14 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
             icon: <Video className="w-4 h-4" />,
             active: activeTab === 'lobby',
             onClick: () => setActiveTab('lobby'),
+          },
+          {
+            id: 'replays',
+            defaultLabel: '錄影回放',
+            icon: <Film className="w-4 h-4" />,
+            badge: recordingCount || undefined,
+            active: activeTab === 'replays',
+            onClick: () => setActiveTab('replays'),
           },
           {
             id: 'invite',
@@ -3174,40 +3270,59 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
             });
           },
         },
-        {
-          id: 'invite',
-          defaultLabel: '邀請QR',
-          icon: <QrCode className="w-4 h-4" />,
-          active: qrInviteOpen,
-          onClick: () => setQrInviteOpen(true),
-        },
-        {
-          id: 'senior',
-          defaultLabel: '長輩簡易版',
-          icon: <Users className="w-4 h-4" />,
-          active: false,
-          onClick: () => {
-            setSeniorSimpleMode(true);
-            setStageViewMode('stage');
+          {
+            id: 'replays',
+            defaultLabel: '錄影回放',
+            icon: <Film className="w-4 h-4" />,
+            badge: recordingCount || undefined,
+            active: replayModalOpen,
+            onClick: () => {
+              setReplayInitialId(null);
+              setReplayModalOpen(true);
+            },
           },
-        },
-      ]
-    : [
-        {
-          id: 'lobby',
-          defaultLabel: '高管面板',
-          icon: <LayoutGrid className="w-4 h-4" />,
-          active: activeTab === 'lobby',
-          onClick: () => setActiveTab('lobby'),
-        },
-        {
-          id: 'archives',
-          defaultLabel: 'AI紀要',
-          icon: <FileText className="w-4 h-4" />,
-          badge: archives.length || undefined,
-          active: activeTab === 'archives',
-          onClick: () => setActiveTab('archives'),
-        },
+          {
+            id: 'invite',
+            defaultLabel: '邀請QR',
+            icon: <QrCode className="w-4 h-4" />,
+            active: qrInviteOpen,
+            onClick: () => setQrInviteOpen(true),
+          },
+          {
+            id: 'senior',
+            defaultLabel: '長輩簡易版',
+            icon: <Users className="w-4 h-4" />,
+            active: false,
+            onClick: () => {
+              setSeniorSimpleMode(true);
+              setStageViewMode('stage');
+            },
+          },
+        ]
+      : [
+          {
+            id: 'lobby',
+            defaultLabel: '高管面板',
+            icon: <LayoutGrid className="w-4 h-4" />,
+            active: activeTab === 'lobby',
+            onClick: () => setActiveTab('lobby'),
+          },
+          {
+            id: 'replays',
+            defaultLabel: '錄影回放',
+            icon: <Film className="w-4 h-4" />,
+            badge: recordingCount || undefined,
+            active: activeTab === 'replays',
+            onClick: () => setActiveTab('replays'),
+          },
+          {
+            id: 'archives',
+            defaultLabel: 'AI紀要',
+            icon: <FileText className="w-4 h-4" />,
+            badge: archives.length || undefined,
+            active: activeTab === 'archives',
+            onClick: () => setActiveTab('archives'),
+          },
         {
           id: 'billing',
           defaultLabel: '月租方案',
@@ -3429,6 +3544,18 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
           onOpenQrInvite={() => setQrInviteOpen(true)}
           onSwitchToProMode={() => setSeniorSimpleMode(false)}
           onLeaveOrEndRoom={handleLeaveOrEndBuiltInRoom}
+          isRecording={sessionRecorder.isRecording}
+          isRecordingPaused={sessionRecorder.isPaused}
+          recordingSeconds={sessionRecorder.elapsedSec}
+          recordingSaving={sessionRecorder.saving}
+          recordingCount={recordingCount}
+          onStartRecording={handleStartBoardroomRecording}
+          onPauseOrResumeRecording={sessionRecorder.pauseOrResumeRecording}
+          onStopRecording={() => void sessionRecorder.stopAndSaveRecording()}
+          onOpenReplayCenter={() => {
+            setReplayInitialId(null);
+            setReplayModalOpen(true);
+          }}
         />
       )}
 
@@ -3471,6 +3598,18 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
             onToggleLargeText={() => boardroomPos.setLargeText(!boardroomPos.largeText)}
             onTogglePaletteDock={() => boardroomPos.setPaletteOpen((v) => !v)}
             onArchivesUpdated={() => void loadArchives()}
+            isRecording={sessionRecorder.isRecording}
+            isRecordingPaused={sessionRecorder.isPaused}
+            recordingSeconds={sessionRecorder.elapsedSec}
+            recordingSaving={sessionRecorder.saving}
+            recordingCount={recordingCount}
+            onStartRecording={handleStartBoardroomRecording}
+            onPauseOrResumeRecording={sessionRecorder.pauseOrResumeRecording}
+            onStopRecording={() => void sessionRecorder.stopAndSaveRecording()}
+            onOpenReplayCenter={() => {
+              setReplayInitialId(null);
+              setReplayModalOpen(true);
+            }}
           />
         </main>
       )}
@@ -4368,6 +4507,29 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
                   <span>{me.handRaised ? '放下舉手' : '舉手'}</span>
                 </button>
 
+                <SessionRecordButton
+                  isRecording={sessionRecorder.isRecording}
+                  isPaused={sessionRecorder.isPaused}
+                  elapsedSec={sessionRecorder.elapsedSec}
+                  saving={sessionRecorder.saving}
+                  variant="toolbar"
+                  onStart={handleStartBoardroomRecording}
+                  onPauseOrResume={sessionRecorder.pauseOrResumeRecording}
+                  onStop={() => void sessionRecorder.stopAndSaveRecording()}
+                />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReplayInitialId(null);
+                    setReplayModalOpen(true);
+                  }}
+                  className="h-9 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-semibold text-emerald-200 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Film className="w-4 h-4 text-emerald-400" />
+                  <span>回放館{recordingCount > 0 ? ` (${recordingCount})` : ''}</span>
+                </button>
+
                 <select
                   aria-label="即時切換會議視訊畫質"
                   value={videoQuality}
@@ -5015,6 +5177,8 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
               onOpenThemeDrawer={() => boardroomPos.setLeftDrawerOpen(true)}
               onToggleLargeText={() => boardroomPos.setLargeText(!boardroomPos.largeText)}
               onSwitchToProMode={() => setSeniorSimpleMode(false)}
+              recordingCount={recordingCount}
+              onOpenReplayCenter={() => setActiveTab('replays')}
             />
           ) : (
           <>
@@ -5244,6 +5408,8 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
             onToggleLargeText={() => boardroomPos.setLargeText(!boardroomPos.largeText)}
             onTogglePaletteDock={() => boardroomPos.setPaletteOpen((v) => !v)}
             onArchivesUpdated={() => void loadArchives()}
+            recordingCount={recordingCount}
+            onOpenReplayCenter={() => setActiveTab('replays')}
           />
           )}
 
@@ -5693,6 +5859,17 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
         </main>
       )}
 
+      {/* REPLAY ARCHIVE TAB */}
+      {!room && !waitingState && activeTab === 'replays' && (
+        <main className="flex-1 w-full">
+          <SessionReplayCenter
+            mode="embedded"
+            defaultFilter={seniorSimpleMode ? 'senior_call' : 'all'}
+            largeText={seniorSimpleMode || boardroomPos.largeText}
+          />
+        </main>
+      )}
+
       {/* ARCHIVES TAB */}
       {!room && !waitingState && activeTab === 'archives' && (
         <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-4">
@@ -6080,6 +6257,74 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
         getTelemetry={() => voiceDspRef.current?.getTelemetry() || null}
         onChangeConfig={handleUpdateBoardroomVoiceDsp}
         onSwitchMicrophone={handleSwitchBoardroomMicrophone}
+      />
+
+      {/* Recording Saved / Error Notification Banner */}
+      {(sessionRecorder.lastSaved || sessionRecorder.error) && (
+        <div className="fixed bottom-4 right-4 z-[85] max-w-md rounded-xl border bg-[#0F172A] shadow-2xl p-3.5 text-xs sm:text-sm text-slate-100 space-y-2 border-emerald-500/60">
+          {sessionRecorder.error ? (
+            <div className="flex items-start justify-between gap-2 text-rose-200">
+              <span>{sessionRecorder.error}</span>
+              <button
+                type="button"
+                onClick={sessionRecorder.clearError}
+                className="text-rose-300 hover:text-white cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            sessionRecorder.lastSaved && (
+              <div className="space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="font-semibold text-emerald-300">
+                    錄影已免費存檔：{sessionRecorder.lastSaved.title}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={sessionRecorder.clearLastSaved}
+                    className="text-slate-400 hover:text-white cursor-pointer shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const savedId = sessionRecorder.lastSaved?.id || null;
+                      sessionRecorder.clearLastSaved();
+                      setReplayInitialId(savedId);
+                      setReplayModalOpen(true);
+                    }}
+                    className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    立即觀看回放
+                  </button>
+                  <button
+                    type="button"
+                    onClick={sessionRecorder.clearLastSaved}
+                    className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs cursor-pointer"
+                  >
+                    稍後再看
+                  </button>
+                </div>
+              </div>
+            )
+          )}
+        </div>
+      )}
+
+      <SessionReplayCenter
+        mode="modal"
+        open={replayModalOpen}
+        onClose={() => {
+          setReplayModalOpen(false);
+          setReplayInitialId(null);
+        }}
+        defaultFilter={seniorSimpleMode ? 'senior_call' : 'all'}
+        initialPlayId={replayInitialId}
+        largeText={seniorSimpleMode || boardroomPos.largeText}
       />
 
       <PosStyleDrawersAndModals

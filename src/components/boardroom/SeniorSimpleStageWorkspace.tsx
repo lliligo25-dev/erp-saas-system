@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
+  Film,
   Hand,
   Maximize2,
   Menu,
@@ -31,6 +32,8 @@ import {
   YOUTH_BEAUTY_PRESETS,
   type YouthBeautyPresetId,
 } from './SeniorYouthBeautyStudio';
+import { SessionRecordButton } from '../video/SessionRecordButton';
+import { formatRecDuration } from '../../services/sessionRecordingStore';
 
 export interface SeniorStageParticipant {
   peerId: string;
@@ -67,6 +70,15 @@ export interface SeniorSimpleStageWorkspaceProps {
   onOpenQrInvite: () => void;
   onSwitchToProMode: () => void;
   onLeaveOrEndRoom: () => Promise<void> | void;
+  isRecording?: boolean;
+  isRecordingPaused?: boolean;
+  recordingSeconds?: number;
+  recordingSaving?: boolean;
+  recordingCount?: number;
+  onStartRecording?: () => void;
+  onPauseOrResumeRecording?: () => void;
+  onStopRecording?: () => void;
+  onOpenReplayCenter?: () => void;
 }
 
 type SeniorPanelSize = 'compact' | 'medium' | 'large' | 'full';
@@ -556,6 +568,15 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
   onOpenQrInvite,
   onSwitchToProMode,
   onLeaveOrEndRoom,
+  isRecording = false,
+  isRecordingPaused = false,
+  recordingSeconds = 0,
+  recordingSaving = false,
+  recordingCount = 0,
+  onStartRecording,
+  onPauseOrResumeRecording,
+  onStopRecording,
+  onOpenReplayCenter,
 }) => {
   const isDesktopViewport = useIsDesktopViewport();
   const [panelSize, setPanelSize] = useState<SeniorPanelSize>('medium');
@@ -721,6 +742,18 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
           <div className="flex items-center gap-2 shrink-0">
             {isDesktopViewport ? (
               <>
+                {onOpenReplayCenter && (
+                  <button
+                    type="button"
+                    onClick={onOpenReplayCenter}
+                    className="min-h-[44px] px-3.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-100 text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  >
+                    <Film className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>
+                      錄影回放{recordingCount > 0 ? ` (${recordingCount})` : ''}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={onOpenQrInvite}
@@ -751,6 +784,29 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
             )}
           </div>
         </div>
+
+        {/* Unmissable Active Recording Strip (visible on both Desktop & Mobile while recording) */}
+        {isRecording && onStopRecording && (
+          <div className="px-3 sm:px-5 py-2 bg-rose-950/90 border-b border-rose-500/70 flex flex-wrap items-center justify-between gap-2">
+            <div className="inline-flex items-center gap-2 text-sm sm:text-base font-extrabold text-rose-100">
+              <span
+                className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                  isRecordingPaused ? 'bg-amber-400' : 'bg-rose-500 animate-pulse'
+                }`}
+              />
+              <span className="font-mono tabular-nums">
+                {isRecordingPaused ? '已暫停錄影' : '現場錄影中'} {formatRecDuration(recordingSeconds)}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onStopRecording}
+              className="min-h-[38px] px-3.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-sm font-extrabold cursor-pointer whitespace-nowrap"
+            >
+              停止並存入回放
+            </button>
+          </div>
+        )}
 
         {/* Center Adjustable Video Stage Frame */}
         <div className="flex-1 w-full min-w-0 flex flex-col items-center justify-center px-2.5 sm:px-5 py-3 gap-3">
@@ -1125,6 +1181,33 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
                 </span>
               </button>
             </div>
+
+            {onStartRecording && onStopRecording && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-slate-900/80 border border-slate-800 px-3 py-2">
+                <SessionRecordButton
+                  isRecording={isRecording}
+                  isPaused={isRecordingPaused}
+                  elapsedSec={recordingSeconds}
+                  saving={recordingSaving}
+                  variant="senior"
+                  onStart={onStartRecording}
+                  onPauseOrResume={onPauseOrResumeRecording}
+                  onStop={onStopRecording}
+                />
+                {onOpenReplayCenter && (
+                  <button
+                    type="button"
+                    onClick={onOpenReplayCenter}
+                    className="min-h-[52px] px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-base font-extrabold inline-flex items-center gap-2 cursor-pointer whitespace-nowrap"
+                  >
+                    <Film className="w-5 h-5 text-emerald-400 shrink-0" />
+                    <span>
+                      看錄影回放{recordingCount > 0 ? ` (${recordingCount})` : ''}
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-4 gap-2">
               <button
@@ -1559,6 +1642,42 @@ export const SeniorSimpleStageWorkspace: React.FC<SeniorSimpleStageWorkspaceProp
                       {isRearCamera ? '拍商品清晰照給家人' : '拍回春美照（免費存相簿）'}
                     </span>
                   </button>
+
+                  {onStartRecording && onStopRecording && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <SessionRecordButton
+                        isRecording={isRecording}
+                        isPaused={isRecordingPaused}
+                        elapsedSec={recordingSeconds}
+                        saving={recordingSaving}
+                        variant="senior"
+                        onStart={() => {
+                          onStartRecording();
+                          setMobileMenuOpen(false);
+                        }}
+                        onPauseOrResume={onPauseOrResumeRecording}
+                        onStop={() => {
+                          onStopRecording();
+                          setMobileMenuOpen(false);
+                        }}
+                      />
+                      {onOpenReplayCenter && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMobileMenuOpen(false);
+                            onOpenReplayCenter();
+                          }}
+                          className="min-h-[52px] flex-1 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+                        >
+                          <Film className="w-5 h-5 text-emerald-400 shrink-0" />
+                          <span>
+                            看回放{recordingCount > 0 ? ` (${recordingCount})` : ''}
+                          </span>
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 

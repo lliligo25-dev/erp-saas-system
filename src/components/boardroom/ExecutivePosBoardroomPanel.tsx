@@ -6,6 +6,7 @@ import {
   Copy,
   Download,
   FileText,
+  Film,
   Grid2x2,
   LayoutGrid,
   Maximize2,
@@ -39,6 +40,7 @@ import {
   useMeetZoomCapture,
   type PosLiveCardMode,
 } from '../video/MeetZoomLiveBridge';
+import { SessionRecordButton } from '../video/SessionRecordButton';
 
 export interface ExecutivePosSeat {
   id: string;
@@ -123,6 +125,15 @@ interface ExecutivePosBoardroomPanelProps {
   onOpenThemeDrawer?: () => void;
   onToggleLargeText?: () => void;
   onTogglePaletteDock?: () => void;
+  isRecording?: boolean;
+  isRecordingPaused?: boolean;
+  recordingSeconds?: number;
+  recordingSaving?: boolean;
+  recordingCount?: number;
+  onStartRecording?: () => void;
+  onPauseOrResumeRecording?: () => void;
+  onStopRecording?: () => void;
+  onOpenReplayCenter?: () => void;
 }
 
 const SEATS_STORAGE_KEY = 'exec_pos_boardroom_seats_v1';
@@ -227,6 +238,15 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
   onOpenThemeDrawer,
   onToggleLargeText,
   onTogglePaletteDock,
+  isRecording = false,
+  isRecordingPaused = false,
+  recordingSeconds = 0,
+  recordingSaving = false,
+  recordingCount = 0,
+  onStartRecording,
+  onPauseOrResumeRecording,
+  onStopRecording,
+  onOpenReplayCenter,
 }) => {
   // Seats persisted like Breakfast POS Menu Items
   const [seats, setSeats] = useState<ExecutivePosSeat[]>(() => {
@@ -900,6 +920,18 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                 <span>懸浮調色盤</span>
               </button>
             )}
+            {onOpenReplayCenter && (
+              <button
+                type="button"
+                onClick={onOpenReplayCenter}
+                className="min-h-[38px] px-3 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-400/60 text-emerald-100 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Film className="w-4 h-4 text-emerald-300 shrink-0" />
+                <span>
+                  錄影回放專區{recordingCount > 0 ? ` (${recordingCount})` : ''}
+                </span>
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -1063,6 +1095,18 @@ export const ExecutivePosBoardroomPanel: React.FC<ExecutivePosBoardroomPanelProp
                       <QrCode className="w-3.5 h-3.5" />
                       <span>掃碼邀高管</span>
                     </button>
+                    {onStartRecording && onStopRecording && (
+                      <SessionRecordButton
+                        isRecording={isRecording}
+                        isPaused={isRecordingPaused}
+                        elapsedSec={recordingSeconds}
+                        saving={recordingSaving}
+                        variant="toolbar"
+                        onStart={onStartRecording}
+                        onPauseOrResume={onPauseOrResumeRecording}
+                        onStop={onStopRecording}
+                      />
+                    )}
                     {onSwitchToBuiltInStage && (
                       <button
                         type="button"

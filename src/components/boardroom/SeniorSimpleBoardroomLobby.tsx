@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Check,
   Copy,
+  Film,
   Headphones,
   Palette,
   PhoneCall,
@@ -46,6 +47,8 @@ export interface SeniorSimpleBoardroomLobbyProps {
   onOpenThemeDrawer: () => void;
   onToggleLargeText: () => void;
   onSwitchToProMode: () => void;
+  recordingCount?: number;
+  onOpenReplayCenter?: () => void;
 }
 
 export const SeniorSimpleBoardroomLobby: React.FC<SeniorSimpleBoardroomLobbyProps> = ({
@@ -71,6 +74,8 @@ export const SeniorSimpleBoardroomLobby: React.FC<SeniorSimpleBoardroomLobbyProp
   onOpenThemeDrawer,
   onToggleLargeText,
   onSwitchToProMode,
+  recordingCount = 0,
+  onOpenReplayCenter,
 }) => {
   const [showCreateAnyway, setShowCreateAnyway] = useState(false);
 
@@ -138,6 +143,19 @@ export const SeniorSimpleBoardroomLobby: React.FC<SeniorSimpleBoardroomLobbyProp
             <span>大字模式：{largeText ? '開' : '關'}</span>
           </button>
         </div>
+
+        {onOpenReplayCenter && (
+          <button
+            type="button"
+            onClick={onOpenReplayCenter}
+            className="w-full min-h-[50px] px-4 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-400/60 text-emerald-100 text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+          >
+            <Film className="w-5 h-5 text-emerald-300 shrink-0" />
+            <span>
+              免費錄影回放專區{recordingCount > 0 ? `（共 ${recordingCount} 部存檔）` : '（點此重播或下載）'}
+            </span>
+          </button>
+        )}
       </div>
 
       {/* Clear Error Alert */}

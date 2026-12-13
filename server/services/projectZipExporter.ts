@@ -287,6 +287,8 @@ const STANDALONE_BREAKFAST_DISK_FILES = [
   'src/components/video/AudioAntiEchoPanel.tsx',
   'src/components/video/PosStyleStudioChrome.tsx',
   'src/components/video/MeetZoomLiveBridge.tsx',
+  'src/components/video/SessionRecordButton.tsx',
+  'src/components/video/SessionReplayCenter.tsx',
   'src/components/tutorials/LiveTutorialAcademyModal.tsx',
   'src/components/tutorials/InteractiveTutorialStage.tsx',
   'src/components/tutorials/tutorialCurriculum.ts',
@@ -295,6 +297,7 @@ const STANDALONE_BREAKFAST_DISK_FILES = [
   'src/services/lightBoxErpRouter.ts',
   'src/services/liveSfuClient.ts',
   'src/services/voiceAudioDsp.ts',
+  'src/services/sessionRecordingStore.ts',
 ];
 
 function buildStandaloneBreakfastGeneratedFiles(): ZipExtraFile[] {

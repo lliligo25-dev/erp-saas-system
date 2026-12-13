@@ -21,6 +21,7 @@ import {
   Copy,
   Eye,
   EyeOff,
+  Film,
   Gauge,
   Globe,
   Heart,
@@ -103,6 +104,15 @@ import {
   LiveTutorialAcademyModal,
   type TutorialAcademyTab,
 } from '../tutorials/LiveTutorialAcademyModal';
+import { SessionRecordButton } from '../video/SessionRecordButton';
+import { SessionReplayCenter } from '../video/SessionReplayCenter';
+import {
+  formatRecDuration,
+  listSessionRecordings,
+  subscribeSessionRecordings,
+  useSessionRecorder,
+  type RecordingVideoSource,
+} from '../../services/sessionRecordingStore';
 import type { TutorialLessonId } from '../tutorials/tutorialCurriculum';
 import {
   CloudflareRealtimeSfuTransport,
@@ -1212,6 +1222,7 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
   const sfuTransportRef = useRef<UnifiedSfuTransport | null>(null);
   const activeSfuEngineRef = useRef<LiveSfuEngine>('mesh');
   const localStreamRef = useRef<MediaStream | null>(null);
+  const remoteStreamsRef = useRef<Record<string, MediaStream>>({});
   const voiceDspRef = useRef<VoiceCleanDspSession | null>(null);
   const voiceDspConfigRef = useRef<VoiceDspConfig>(voiceDspConfig);
   const ownsLocalStreamRef = useRef<boolean>(false);
@@ -1220,6 +1231,75 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
   const myPeerIdRef = useRef<string>('');
   const myRoleRef = useRef<LiveParticipantRole>('viewer');
   const roomStateRef = useRef<PublicLiveRoomSnapshot | null>(null);
+  const [replayModalOpen, setReplayModalOpen] = useState(false);
+  const [replayInitialId, setReplayInitialId] = useState<string | null>(null);
+  const [recordingCount, setRecordingCount] = useState(0);
+
+  useEffect(() => {
+    remoteStreamsRef.current = remoteStreams;
+  }, [remoteStreams]);
+
+  useEffect(() => {
+    const refreshCount = () => {
+      void listSessionRecordings().then((rows) => setRecordingCount(rows.length));
+    };
+    refreshCount();
+    return subscribeSessionRecordings(refreshCount);
+  }, []);
+
+  const getLiveRecordingSources = useCallback((): RecordingVideoSource[] => {
+    const sources: RecordingVideoSource[] = [];
+    const snap = roomStateRef.current;
+    const role = myRoleRef.current;
+    const remotes = remoteStreamsRef.current;
+
+    if (localStreamRef.current && (role === 'host' || role === 'cohost')) {
+      sources.push({
+        id: 'live-local',
+        label:
+          role === 'host'
+            ? `${snap?.hostName || displayName || '主播'} (主播)`
+            : `${displayName || '連麥來賓'} (我)`,
+        stream: localStreamRef.current,
+        mirror: cameraFacing === 'user',
+        isPrimary: role === 'host',
+      });
+    }
+
+    for (const [peerId, stream] of Object.entries(remotes)) {
+      if (!stream) continue;
+      const participant = snap?.participants.find((u) => u.peerId === peerId);
+      const isHostTile = peerId === snap?.hostPeerId;
+      sources.push({
+        id: `live-remote-${peerId}`,
+        label: participant?.displayName || (isHostTile ? snap?.hostName || '主播現場' : '連麥來賓'),
+        stream,
+        mirror: false,
+        isPrimary: isHostTile,
+      });
+    }
+
+    return sources;
+  }, [displayName, cameraFacing]);
+
+  const liveRecorder = useSessionRecorder(getLiveRecordingSources);
+  const liveRecorderRef = useRef(liveRecorder);
+  liveRecorderRef.current = liveRecorder;
+
+  const handleStartLiveRecording = useCallback(() => {
+    const snap = roomStateRef.current;
+    const participants = snap
+      ? snap.participants.map((p) => p.displayName).filter(Boolean)
+      : [displayName || '主播'];
+    const isShoppingRoom = Boolean(mallBoothId) || (snap?.scenario || scenario) === 'live_commerce';
+    void liveRecorder.startRecording({
+      title: snap?.title || roomTitleInput || (isShoppingRoom ? '購物直播間存檔' : '現場直播存檔'),
+      sourceType: isShoppingRoom ? 'shopping_live' : 'live_room',
+      roomId: snap?.roomId || 'LIVE',
+      hostName: snap?.hostName || displayName || '主播',
+      participantNames: participants,
+    });
+  }, [liveRecorder, roomTitleInput, displayName, mallBoothId, scenario]);
   const phaseRef = useRef<'lobby' | 'connecting' | 'live'>(phase);
   const hostTokenRef = useRef<string>('');
   const activeRoomIdRef = useRef<string>('');
@@ -2947,13 +3027,20 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
   };
 
   const handleEndOrLeave = () => {
-    if (myRole === 'host') {
-      sendWs({ type: 'room:end' });
+    const finalizeLeave = () => {
+      if (myRole === 'host') {
+        sendWs({ type: 'room:end' });
+      }
+      manualMobileLayoutRef.current = false;
+      cleanupSession();
+      setRoomState(null);
+      setPhase('lobby');
+    };
+    if (liveRecorderRef.current.isRecording) {
+      void liveRecorderRef.current.stopAndSaveRecording().finally(finalizeLeave);
+    } else {
+      finalizeLeave();
     }
-    manualMobileLayoutRef.current = false;
-    cleanupSession();
-    setRoomState(null);
-    setPhase('lobby');
   };
 
   const activeScenarioMeta = useMemo(
@@ -3275,6 +3362,17 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
       },
     },
     {
+      id: 'replays',
+      defaultLabel: '錄影回放',
+      icon: <Film className="w-4 h-4" />,
+      badge: recordingCount || undefined,
+      active: replayModalOpen,
+      onClick: () => {
+        setReplayInitialId(null);
+        setReplayModalOpen(true);
+      },
+    },
+    {
       id: 'tutorial',
       defaultLabel: '互動教學',
       icon: <BookOpen className="w-4 h-4" />,
@@ -3288,6 +3386,17 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
   ];
 
   const liveExtraActions: PosStyleExtraAction[] = [
+    {
+      id: 'replays',
+      label: `免費錄影回放專區${recordingCount > 0 ? ` (${recordingCount})` : ''}`,
+      desc: '重播直播與會議存檔、下載影片檔',
+      icon: <Film className="w-5 h-5 text-emerald-400" />,
+      tone: 'emerald',
+      onClick: () => {
+        setReplayInitialId(null);
+        setReplayModalOpen(true);
+      },
+    },
     {
       id: 'tuner',
       label: '影像畫質與大銀幕調校',
@@ -4653,6 +4762,32 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                     </button>
                   )}
 
+                  {!isTheaterRoom && (
+                    <SessionRecordButton
+                      isRecording={liveRecorder.isRecording}
+                      isPaused={liveRecorder.isPaused}
+                      elapsedSec={liveRecorder.elapsedSec}
+                      saving={liveRecorder.saving}
+                      variant="compact"
+                      onStart={handleStartLiveRecording}
+                      onPauseOrResume={liveRecorder.pauseOrResumeRecording}
+                      onStop={() => void liveRecorder.stopAndSaveRecording()}
+                    />
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReplayInitialId(null);
+                      setReplayModalOpen(true);
+                    }}
+                    aria-label="開啟錄影回放專區"
+                    title="開啟錄影回放專區"
+                    className="w-9 h-9 rounded-full bg-black/60 backdrop-blur-md border border-emerald-400/65 text-emerald-300 flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+                  >
+                    <Film className="w-4 h-4" />
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => setQrModalOpen(true)}
@@ -4688,6 +4823,30 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                   </button>
                 </div>
               </header>
+            )}
+
+            {/* Persistent Mobile Active Recording Bar (visible even when top HUD is collapsed) */}
+            {liveRecorder.isRecording && (
+              <div className="absolute top-[54px] left-3 right-3 z-40 px-3 py-1.5 rounded-xl bg-rose-950/90 backdrop-blur-md border border-rose-500/80 text-xs font-extrabold text-rose-100 flex items-center justify-between gap-2 shadow-xl">
+                <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      liveRecorder.isPaused ? 'bg-amber-400' : 'bg-rose-500 animate-pulse'
+                    }`}
+                  />
+                  <span>
+                    {liveRecorder.isPaused ? '錄影暫停' : 'REC 錄影中'}{' '}
+                    {formatRecDuration(liveRecorder.elapsedSec)}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void liveRecorder.stopAndSaveRecording()}
+                  className="h-7 px-2.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-extrabold cursor-pointer whitespace-nowrap"
+                >
+                  停止存檔
+                </button>
+              </div>
             )}
 
             {/* 3. Mobile Transient Status Toast */}
@@ -6048,6 +6207,34 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
                     {camOff ? <VideoOff className="w-4 h-4" /> : <Video className="w-4 h-4 text-[#E5A93B]" />}
                     <span>{camOff ? '鏡頭已關' : '鏡頭開啟'}</span>
                   </button>
+                </>
+              )}
+
+              <SessionRecordButton
+                isRecording={liveRecorder.isRecording}
+                isPaused={liveRecorder.isPaused}
+                elapsedSec={liveRecorder.elapsedSec}
+                saving={liveRecorder.saving}
+                variant="toolbar"
+                onStart={handleStartLiveRecording}
+                onPauseOrResume={liveRecorder.pauseOrResumeRecording}
+                onStop={() => void liveRecorder.stopAndSaveRecording()}
+              />
+
+              <button
+                type="button"
+                onClick={() => {
+                  setReplayInitialId(null);
+                  setReplayModalOpen(true);
+                }}
+                className="h-9 px-3 rounded-lg bg-[#0B0C0E] hover:border-emerald-400 border border-[#262B36] text-emerald-300 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+              >
+                <Film className="w-4 h-4 text-emerald-400" />
+                <span>錄影回放{recordingCount > 0 ? ` (${recordingCount})` : ''}</span>
+              </button>
+
+              {showLocalTile && (
+                <>
 
                   <button
                     type="button"
@@ -7137,6 +7324,74 @@ export const LightBoxLiveRoomView: React.FC<LightBoxLiveRoomViewProps> = ({
         onClose={() => setTutorialOpen(false)}
         initialLessonId={tutorialLesson}
         initialTab={tutorialTab}
+      />
+
+      {/* Live Recording Saved / Error Notification Banner */}
+      {(liveRecorder.lastSaved || liveRecorder.error) && (
+        <div className="fixed bottom-4 right-4 z-[85] max-w-md rounded-xl border border-emerald-500/60 bg-[#15181F] shadow-2xl p-3.5 text-xs sm:text-sm text-slate-100 space-y-2">
+          {liveRecorder.error ? (
+            <div className="flex items-start justify-between gap-2 text-rose-200">
+              <span>{liveRecorder.error}</span>
+              <button
+                type="button"
+                onClick={liveRecorder.clearError}
+                className="text-rose-300 hover:text-white cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          ) : (
+            liveRecorder.lastSaved && (
+              <div className="space-y-2">
+                <div className="flex items-start justify-between gap-2">
+                  <span className="font-semibold text-emerald-300">
+                    直播已免費存檔：{liveRecorder.lastSaved.title}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={liveRecorder.clearLastSaved}
+                    className="text-slate-400 hover:text-white cursor-pointer shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const savedId = liveRecorder.lastSaved?.id || null;
+                      liveRecorder.clearLastSaved();
+                      setReplayInitialId(savedId);
+                      setReplayModalOpen(true);
+                    }}
+                    className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold cursor-pointer"
+                  >
+                    立即觀看回放
+                  </button>
+                  <button
+                    type="button"
+                    onClick={liveRecorder.clearLastSaved}
+                    className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs cursor-pointer"
+                  >
+                    稍後再看
+                  </button>
+                </div>
+              </div>
+            )
+          )}
+        </div>
+      )}
+
+      <SessionReplayCenter
+        mode="modal"
+        open={replayModalOpen}
+        onClose={() => {
+          setReplayModalOpen(false);
+          setReplayInitialId(null);
+        }}
+        defaultFilter={mallBoothId || scenario === 'live_commerce' ? 'shopping_live' : 'live_room'}
+        initialPlayId={replayInitialId}
+        largeText={livePos.largeText}
       />
 
       <PosStyleDrawersAndModals
