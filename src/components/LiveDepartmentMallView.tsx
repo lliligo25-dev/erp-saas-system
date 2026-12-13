@@ -13,6 +13,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Film,
   LayoutGrid,
   Play,
   Plus,
@@ -71,6 +72,11 @@ import {
 } from '../services/lightBoxMediaStore';
 import { buildAuthHeaders } from '../services/confidentialApiClient';
 import { OFFICIAL_SHARED_APP_URL } from '../services/rolePortalUrlService';
+import { SessionReplayCenter } from './video/SessionReplayCenter';
+import {
+  listSessionRecordings,
+  subscribeSessionRecordings,
+} from '../services/sessionRecordingStore';
 
 export type MallFloorId = '1F' | '2F' | '3F' | '4F' | 'VIP';
 
@@ -222,10 +228,20 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Workspace Mode: Live Showcase Plaza vs Brand Directory vs Analytics vs HQ Supervision
+  // Workspace Mode: Live Showcase Plaza vs Brand Directory vs Replay Archive vs Analytics vs HQ Supervision
   const [mallViewMode, setMallViewMode] = useState<
-    'showcase' | 'directory' | 'analytics' | 'governance'
+    'showcase' | 'directory' | 'replays' | 'analytics' | 'governance'
   >('showcase');
+  const [recordingCount, setRecordingCount] = useState(0);
+  const [replayModalOpen, setReplayModalOpen] = useState(false);
+
+  useEffect(() => {
+    const refreshRecCount = () => {
+      void listSessionRecordings().then((rows) => setRecordingCount(rows.length));
+    };
+    refreshRecCount();
+    return subscribeSessionRecordings(refreshRecCount);
+  }, []);
   const [independentLiveRooms, setIndependentLiveRooms] = useState<ActiveIndependentLiveRoom[]>([]);
   const [activeIndependentRoom, setActiveIndependentRoom] =
     useState<ActiveIndependentLiveRoom | null>(null);
@@ -886,6 +902,21 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
                     <button
                       type="button"
                       onClick={() => {
+                        setMallViewMode('replays');
+                        document
+                          .getElementById('mall-counter-directory')
+                          ?.scrollIntoView({ behavior: 'smooth' });
+                      }}
+                      className="px-4 py-2.5 rounded-lg bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-400/50 text-emerald-100 text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer inline-flex items-center gap-2"
+                    >
+                      <Film className="w-4 h-4 text-emerald-300" />
+                      <span>
+                        錄影回放專區{recordingCount > 0 ? ` (${recordingCount})` : ''}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
                         setTutorialLesson('qrcode_mall');
                         setTutorialTab('interactive');
                         setTutorialOpen(true);
@@ -933,6 +964,27 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
               >
                 <Store className="w-4 h-4" />
                 <span>樓層專櫃目錄</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMallViewMode('replays')}
+                className={`h-9 px-4 rounded-lg text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
+                  mallViewMode === 'replays'
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'text-[#B8B2A6] hover:text-white'
+                }`}
+              >
+                <Film className="w-4 h-4" />
+                <span>錄影回放專區</span>
+                {recordingCount > 0 && (
+                  <span
+                    className={`font-mono text-[11px] tabular-nums ${
+                      mallViewMode === 'replays' ? 'text-slate-950/80' : 'text-emerald-400'
+                    }`}
+                  >
+                    ({recordingCount})
+                  </span>
+                )}
               </button>
               <button
                 type="button"
@@ -991,7 +1043,11 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
             )}
           </div>
 
-          {mallViewMode === 'governance' ? (
+          {mallViewMode === 'replays' ? (
+            <div className="rounded-2xl border border-white/10 bg-[#121620]">
+              <SessionReplayCenter mode="embedded" defaultFilter="shopping_live" />
+            </div>
+          ) : mallViewMode === 'governance' ? (
             <MallHqSupervisionPanel
               onSilentWatchBooth={(govBooth) => {
                 const matched = booths.find(
@@ -1663,6 +1719,19 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
                       您目前尚未於「光匣相機」錄製商品短片；未來用光匣錄影後，短片會自動出現在此 24H 櫥窗供客人隨時點擊播放。
                     </div>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveBooth(null);
+                      setReplayModalOpen(true);
+                    }}
+                    className="w-full h-10 px-3.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/50 text-emerald-200 text-xs font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <Film className="w-4 h-4 text-emerald-300" />
+                    <span>
+                      開啟購物直播間錄影回放專區{recordingCount > 0 ? ` (${recordingCount} 部)` : ''}
+                    </span>
+                  </button>
                 </div>
               </div>
 
@@ -2181,6 +2250,12 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
         onClose={() => setTutorialOpen(false)}
         initialLessonId={tutorialLesson}
         initialTab={tutorialTab}
+      />
+      <SessionReplayCenter
+        mode="modal"
+        open={replayModalOpen}
+        onClose={() => setReplayModalOpen(false)}
+        defaultFilter="shopping_live"
       />
     </div>
   );
