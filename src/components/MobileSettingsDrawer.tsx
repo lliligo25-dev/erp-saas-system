@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   Monitor,
@@ -22,6 +22,21 @@ import {
   UtensilsCrossed,
   Scissors,
   Camera,
+  Store,
+  Video,
+  Mic,
+  BookOpen,
+  Landmark,
+  Trophy,
+  HeartHandshake,
+  Wallet,
+  SlidersHorizontal,
+  Palette,
+  RotateCcw,
+  Save,
+  Power,
+  Code2,
+  Download,
 } from 'lucide-react';
 import type { AuthSession } from '../types/erp';
 import type { NavItem } from './Header';
@@ -32,6 +47,30 @@ import {
   FontFamilyKey,
   FontPreferences,
 } from '../services/fontPreferences';
+import {
+  DEFAULT_SCROLLBAR_PREFERENCES,
+  SCROLLBAR_COLOR_PRESETS,
+  SCROLLBAR_SIZE_PRESETS,
+  SCROLLBAR_UPDATED_EVENT,
+  ScrollbarPreferences,
+  buildCustomScrollbarColorPrefs,
+  loadScrollbarPreferences,
+  saveScrollbarPreferences,
+} from '../services/scrollbarPreferences';
+import {
+  LAST_LAYOUT_UPDATED_EVENT,
+  LastLayoutSnapshot,
+  clearLastLayoutSnapshot,
+  isAutoRestoreLastLayoutEnabled,
+  loadLastLayoutSnapshot,
+  patchLastLayoutSnapshot,
+  setAutoRestoreLastLayoutEnabled,
+} from '../services/lastLayoutPersistence';
+import {
+  apiDownloadHqGasCode,
+  apiDownloadHqGitHubPartZip,
+  apiDownloadHqProjectZip,
+} from '../services/confidentialApiClient';
 import { loadBreakfastPosCustomTexts } from '../services/breakfastPosEngine';
 
 interface SubNavItem {
@@ -59,6 +98,14 @@ interface MobileSettingsDrawerProps {
   onOpenBreakfastSystem?: () => void;
   onOpenHairSalonSystem?: () => void;
   onOpenLightBoxStudio?: () => void;
+  onOpenLiveMall?: () => void;
+  onOpenBoardroom?: () => void;
+  onOpenStageHost?: (tab?: 'ceremony' | 'gala' | 'karaoke') => void;
+  onOpenAiResearch?: () => void;
+  onOpenCivicOffice?: () => void;
+  onOpenThemedPavilions?: (pavilion?: 'sports' | 'busker' | 'botanical' | 'pet' | 'aquarium') => void;
+  onOpenGreetingCards?: () => void;
+  onOpenFamilyErp?: () => void;
 }
 
 const ROLE_TITLES: Record<AuthSession['role'], string> = {
@@ -100,6 +147,14 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
   onOpenBreakfastSystem,
   onOpenHairSalonSystem,
   onOpenLightBoxStudio,
+  onOpenLiveMall,
+  onOpenBoardroom,
+  onOpenStageHost,
+  onOpenAiResearch,
+  onOpenCivicOffice,
+  onOpenThemedPavilions,
+  onOpenGreetingCards,
+  onOpenFamilyErp,
 }) => {
   useEffect(() => {
     if (!isOpen) return;
@@ -109,6 +164,119 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose]);
+
+  const [scrollbarPrefs, setScrollbarPrefs] = useState<ScrollbarPreferences>(() =>
+    loadScrollbarPreferences()
+  );
+
+  useEffect(() => {
+    const onScrollbarUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<ScrollbarPreferences>).detail;
+      if (detail) {
+        setScrollbarPrefs(detail);
+      }
+    };
+    window.addEventListener(SCROLLBAR_UPDATED_EVENT, onScrollbarUpdated);
+    return () => window.removeEventListener(SCROLLBAR_UPDATED_EVENT, onScrollbarUpdated);
+  }, []);
+
+  const updateScrollbarPrefs = (next: ScrollbarPreferences) => {
+    setScrollbarPrefs(next);
+    saveScrollbarPreferences(next);
+  };
+
+  const [autoRestoreEnabled, setAutoRestoreEnabled] = useState<boolean>(() =>
+    isAutoRestoreLastLayoutEnabled()
+  );
+  const [lastLayoutSnap, setLastLayoutSnap] = useState<LastLayoutSnapshot | null>(() =>
+    loadLastLayoutSnapshot()
+  );
+  const [savedNowNotice, setSavedNowNotice] = useState(false);
+  const [gsDownloading, setGsDownloading] = useState(false);
+  const [drawerZipBusy, setDrawerZipBusy] = useState<'full' | 'p1' | 'p2' | 'p3' | null>(null);
+  const [drawerZipPct, setDrawerZipPct] = useState<number>(0);
+  const [gsStatusMsg, setGsStatusMsg] = useState<string | null>(null);
+
+  const handleDownloadLatestGs = async () => {
+    if (gsDownloading || drawerZipBusy) return;
+    setGsDownloading(true);
+    setGsStatusMsg(null);
+    const res = await apiDownloadHqGasCode();
+    setGsDownloading(false);
+    if (res.ok) {
+      setGsStatusMsg('已下載完整最新 Code-v4.0.gs！');
+    } else {
+      setGsStatusMsg(res.error || '請登入總部授權帳號後下載 Code-v4.0.gs');
+    }
+    window.setTimeout(() => setGsStatusMsg(null), 4500);
+  };
+
+  const handleDownloadDrawerPart = async (part: 1 | 2 | 3) => {
+    if (gsDownloading || drawerZipBusy) return;
+    const key = part === 1 ? 'p1' : part === 2 ? 'p2' : 'p3';
+    setDrawerZipBusy(key);
+    setDrawerZipPct(0);
+    setGsStatusMsg(null);
+    const res = await apiDownloadHqGitHubPartZip(part, (p) => setDrawerZipPct(p.percent));
+    setDrawerZipBusy(null);
+    setDrawerZipPct(0);
+    if (res.ok) {
+      const mbText = res.totalBytes ? `・${(res.totalBytes / 1024 / 1024).toFixed(1)} MB` : '';
+      setGsStatusMsg(`已下載 GitHub Part ${part} (${res.fileCount ?? ''}檔${mbText})！`);
+    } else {
+      setGsStatusMsg(res.error || `下載 GitHub Part ${part} 失敗`);
+    }
+    window.setTimeout(() => setGsStatusMsg(null), 5000);
+  };
+
+  const handleDownloadDrawerFullZip = async () => {
+    if (gsDownloading || drawerZipBusy) return;
+    setDrawerZipBusy('full');
+    setDrawerZipPct(0);
+    setGsStatusMsg(null);
+    const res = await apiDownloadHqProjectZip((p) => setDrawerZipPct(p.percent));
+    setDrawerZipBusy(null);
+    setDrawerZipPct(0);
+    if (res.ok) {
+      const mbText = res.totalBytes ? `・${(res.totalBytes / 1024 / 1024).toFixed(1)} MB` : '';
+      setGsStatusMsg(`已下載完整最新壓縮版 (${res.fileCount ?? ''}檔${mbText})！`);
+    } else {
+      setGsStatusMsg(res.error || '下載完整壓縮版失敗');
+    }
+    window.setTimeout(() => setGsStatusMsg(null), 5000);
+  };
+
+  useEffect(() => {
+    const syncLastLayout = () => {
+      setAutoRestoreEnabled(isAutoRestoreLastLayoutEnabled());
+      setLastLayoutSnap(loadLastLayoutSnapshot());
+    };
+    syncLastLayout();
+    window.addEventListener(LAST_LAYOUT_UPDATED_EVENT, syncLastLayout);
+    return () => window.removeEventListener(LAST_LAYOUT_UPDATED_EVENT, syncLastLayout);
+  }, [isOpen]);
+
+  const handleToggleAutoRestore = () => {
+    const next = !autoRestoreEnabled;
+    setAutoRestoreEnabled(next);
+    setAutoRestoreLastLayoutEnabled(next);
+  };
+
+  const handleSaveLayoutNow = () => {
+    const scrollY = typeof window !== 'undefined' ? Math.max(0, Math.round(window.scrollY || 0)) : 0;
+    const updated = patchLastLayoutSnapshot({
+      viewportMode,
+      scrollY,
+    });
+    setLastLayoutSnap(updated);
+    setSavedNowNotice(true);
+    window.setTimeout(() => setSavedNowNotice(false), 2200);
+  };
+
+  const handleClearSavedLayout = () => {
+    clearLastLayoutSnapshot();
+    setLastLayoutSnap(null);
+  };
 
   const handleNavClick = (tabId: string) => {
     onSelectTab?.(tabId);
@@ -124,7 +292,7 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
 
   return (
     <div
-      className={`fixed inset-0 z-50 transition-opacity duration-200 ${
+      className={`fixed inset-0 z-[70] transition-opacity duration-200 ${
         isOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
       }`}
       aria-hidden={!isOpen}
@@ -349,23 +517,338 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
             </label>
           </div>
 
+          {/* Section 3B: Age-Inclusive Scrollbar Size & Color Controls (老中青適用滾動條調控) */}
+          <div className="space-y-3 pt-2 border-t border-slate-800/80">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <span className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-amber-400" />
+                <span>滾動條大小與顏色（老中青適用）</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => updateScrollbarPrefs({ ...DEFAULT_SCROLLBAR_PREFERENCES })}
+                title="重設滾動條為預設值"
+                className="text-[11px] text-slate-400 hover:text-white inline-flex items-center gap-1 cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>重設</span>
+              </button>
+            </div>
+
+            {/* 4-Stage Age Presets (青年 / 中年 / 舒適 / 長輩) */}
+            <div className="grid grid-cols-2 gap-1.5">
+              {SCROLLBAR_SIZE_PRESETS.map((preset) => {
+                const isActive = scrollbarPrefs.sizePx === preset.sizePx;
+                return (
+                  <button
+                    key={preset.key}
+                    type="button"
+                    onClick={() =>
+                      updateScrollbarPrefs({
+                        ...scrollbarPrefs,
+                        sizePx: preset.sizePx,
+                      })
+                    }
+                    className={`min-h-[40px] px-2.5 py-1.5 rounded-lg text-left transition-colors cursor-pointer border ${
+                      isActive
+                        ? 'bg-emerald-600 border-emerald-400 text-white font-bold shadow-xs'
+                        : 'bg-slate-950/75 hover:bg-slate-800 border-slate-800 text-slate-200'
+                    }`}
+                  >
+                    <div className="text-xs font-bold leading-tight">{preset.shortLabel}</div>
+                    <div
+                      className={`text-[10px] leading-tight mt-0.5 ${
+                        isActive ? 'text-emerald-100' : 'text-slate-400'
+                      }`}
+                    >
+                      {preset.desc}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Fine-Grained Thickness Slider (6px ~ 26px) */}
+            <div className="px-2.5 py-2 rounded-lg bg-slate-950/75 border border-slate-800 space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="text-slate-300 font-medium">滾動條粗細微調</span>
+                <span className="font-mono font-bold text-amber-300 tabular-nums">
+                  {scrollbarPrefs.sizePx} px
+                </span>
+              </div>
+              <input
+                type="range"
+                min={6}
+                max={26}
+                step={1}
+                aria-label="調整滾動條粗細（像素）"
+                value={scrollbarPrefs.sizePx}
+                onChange={(e) =>
+                  updateScrollbarPrefs({
+                    ...scrollbarPrefs,
+                    sizePx: Number(e.target.value) || 12,
+                  })
+                }
+                className="w-full accent-emerald-500 cursor-pointer"
+              />
+              <div className="flex items-center justify-between text-[10px] text-slate-500">
+                <span>細 6px</span>
+                <span>標準 12px</span>
+                <span>寬 18px</span>
+                <span>特寬 26px</span>
+              </div>
+            </div>
+
+            {/* High-Contrast Color Swatches + Custom Color Picker */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs px-0.5">
+                <span className="text-slate-300 flex items-center gap-1.5">
+                  <Palette className="w-3.5 h-3.5 text-sky-400" />
+                  <span>滾動條顏色</span>
+                </span>
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-sky-300 hover:text-sky-200 cursor-pointer">
+                  <span>自訂色</span>
+                  <input
+                    type="color"
+                    aria-label="自訂滾動條顏色"
+                    value={scrollbarPrefs.thumbColor}
+                    onChange={(e) =>
+                      updateScrollbarPrefs(
+                        buildCustomScrollbarColorPrefs(scrollbarPrefs, e.target.value)
+                      )
+                    }
+                    className="w-6 h-6 rounded border border-slate-600 bg-transparent cursor-pointer p-0"
+                  />
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                {SCROLLBAR_COLOR_PRESETS.map((c) => {
+                  const isActive = scrollbarPrefs.colorKey === c.key;
+                  return (
+                    <button
+                      key={c.key}
+                      type="button"
+                      onClick={() =>
+                        updateScrollbarPrefs({
+                          ...scrollbarPrefs,
+                          colorKey: c.key,
+                          thumbColor: c.thumbColor,
+                          thumbHoverColor: c.thumbHoverColor,
+                          trackColor: c.trackColor,
+                        })
+                      }
+                      className={`h-8 px-2 rounded-lg text-xs font-semibold flex items-center gap-2 transition-colors cursor-pointer border ${
+                        isActive
+                          ? 'bg-slate-800 border-white text-white shadow-xs'
+                          : 'bg-slate-950/75 hover:bg-slate-800 border-slate-800 text-slate-300'
+                      }`}
+                    >
+                      <span
+                        className="w-4 h-4 rounded-full border border-white/50 shrink-0"
+                        style={{ backgroundColor: c.thumbColor }}
+                      />
+                      <span className="truncate">{c.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Live Interactive Scrollbar Preview Box */}
+            <div className="rounded-lg bg-slate-950 border border-slate-800 p-2 space-y-1">
+              <div className="text-[10px] font-semibold text-slate-400">
+                即時試拉預覽（拖曳右側滾動條體驗手感）
+              </div>
+              <div className="h-16 overflow-y-auto pr-1 rounded bg-slate-900/90 border border-slate-800 p-2 text-[11px] text-slate-300 leading-relaxed">
+                <p>第 1 行：青年可選 8px 精簡俐落。</p>
+                <p>第 2 行：中年建議 12px～16px 清晰順手。</p>
+                <p>第 3 行：樂齡長輩推薦 22px 搭配暖陽琥珀或黑黃高對比。</p>
+                <p>第 4 行：設定會自動套用至全站所有頁面與浮貼照片卡片！</p>
+              </div>
+            </div>
+          </div>
+
+          {/* Section 3C: 關機自動儲存最後版面・開機自動開啟最後版面 */}
+          <div className="space-y-2.5 pt-2 border-t border-slate-800/80">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <div className="text-[11px] font-semibold text-slate-300 flex items-center gap-1.5">
+                <Power className="w-3.5 h-3.5 text-emerald-400" />
+                <span>關機自動儲存・開機開啟最後版面</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleToggleAutoRestore}
+                className={`h-6 px-2.5 rounded-md text-[11px] font-bold transition-colors cursor-pointer border ${
+                  autoRestoreEnabled
+                    ? 'bg-emerald-600 border-emerald-400 text-white'
+                    : 'bg-slate-800 border-slate-600 text-slate-300'
+                }`}
+              >
+                {autoRestoreEnabled ? '已啟用' : '已關閉'}
+              </button>
+            </div>
+
+            <div className="rounded-lg bg-slate-950/90 border border-slate-800 p-2.5 space-y-2">
+              <div className="text-[11px] text-slate-300 leading-snug">
+                系統於切換頁面或關機／關閉視窗時自動儲存目前版面、所在獨立系統與捲動位置，下次開機直接回到最後版面。
+              </div>
+              <div className="px-2 py-1.5 rounded bg-slate-900 border border-slate-800 text-[11px] text-emerald-300 font-semibold truncate">
+                目前記憶版面：{lastLayoutSnap?.label || '尚未建立（瀏覽中將自動儲存）'}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleSaveLayoutNow}
+                  className="flex-1 h-8 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{savedNowNotice ? '已立即儲存目前版面！' : '立即儲存目前版面'}</span>
+                </button>
+                {lastLayoutSnap && (
+                  <button
+                    type="button"
+                    onClick={handleClearSavedLayout}
+                    title="清除記憶版面並恢復預設開機畫面"
+                    className="h-8 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-[11px] font-semibold inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>重設</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
           {/* Section 4: Industry System & Share/Deploy Quick Actions */}
-          {(onOpenBreakfastSystem || onOpenHairSalonSystem || onOpenLightBoxStudio || onOpenShareModal || onOpenDeployModal) && (
+          {(onOpenFamilyErp || onOpenGreetingCards || onOpenThemedPavilions || onOpenCivicOffice || onOpenAiResearch || onOpenStageHost || onOpenBoardroom || onOpenLiveMall || onOpenBreakfastSystem || onOpenHairSalonSystem || onOpenLightBoxStudio || onOpenShareModal || onOpenDeployModal) && (
             <div className="space-y-2 pt-2 border-t border-slate-800/80">
               <div className="text-[11px] font-semibold text-slate-400 px-1">
-                專屬行業系統與工具
+                獨立專業版模組與工具
               </div>
-              {onOpenLightBoxStudio && (
+              {onOpenFamilyErp && (
                 <button
                   type="button"
                   onClick={() => {
                     onClose();
-                    onOpenLightBoxStudio();
+                    onOpenFamilyErp();
                   }}
-                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 bg-[#15181F] hover:bg-[#1E232D] text-[#F3F4F6] border border-[#E5A93B]/60 transition-colors cursor-pointer"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 bg-[#0D2B24] hover:bg-[#123B31] text-emerald-50 border border-emerald-400/65 transition-colors cursor-pointer"
                 >
-                  <Camera className="w-4 h-4 shrink-0 text-[#E5A93B]" />
-                  <span>光匣｜專業拍照與錄影</span>
+                  <Wallet className="w-4 h-4 shrink-0 text-emerald-300" />
+                  <span>家庭收支明細與進銷存（30天體驗·月租300元）</span>
+                </button>
+              )}
+              {onOpenGreetingCards && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenGreetingCards();
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 bg-[#262015] hover:bg-[#332A1B] text-[#FAF3E0] border border-[#E5B85B]/65 transition-colors cursor-pointer"
+                >
+                  <HeartHandshake className="w-4 h-4 shrink-0 text-[#E5B85B]" />
+                  <span>親友節慶關懷照片圖卡（30天體驗·月租100元）</span>
+                </button>
+              )}
+              {onOpenThemedPavilions && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenThemedPavilions('sports');
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 bg-amber-950/60 hover:bg-amber-900/60 text-amber-100 border border-amber-500/55 transition-colors cursor-pointer"
+                >
+                  <Trophy className="w-4 h-4 shrink-0 text-amber-400" />
+                  <span>五大特色主題直播館（球賽・藝人・植寵水族）</span>
+                </button>
+              )}
+              {onOpenCivicOffice && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenCivicOffice();
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 bg-emerald-950/60 hover:bg-emerald-900/60 text-emerald-100 border border-emerald-500/55 transition-colors cursor-pointer"
+                >
+                  <Landmark className="w-4 h-4 shrink-0 text-emerald-400" />
+                  <span>立委・議員・里長・鄰長｜政務選服系統</span>
+                </button>
+              )}
+              {onOpenAiResearch && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenAiResearch();
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 bg-sky-950/60 hover:bg-sky-900/60 text-sky-100 border border-sky-500/55 transition-colors cursor-pointer"
+                >
+                  <BookOpen className="w-4 h-4 shrink-0 text-sky-400" />
+                  <span>AI 專業專題資料文件搜尋</span>
+                </button>
+              )}
+              {onOpenStageHost && (
+                <div className="space-y-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenStageHost('ceremony');
+                    }}
+                    className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 bg-rose-950/60 hover:bg-rose-900/60 text-rose-100 border border-rose-500/55 transition-colors cursor-pointer"
+                  >
+                    <Mic className="w-4 h-4 shrink-0 text-rose-400" />
+                    <span>婚喪喜慶・晚會主持・卡拉OK系統</span>
+                  </button>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenStageHost('ceremony');
+                      }}
+                      className="min-h-[36px] px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 cursor-pointer"
+                    >
+                      大會主持
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenStageHost('gala');
+                      }}
+                      className="min-h-[36px] px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-900 hover:bg-slate-800 text-amber-200 border border-slate-700 cursor-pointer"
+                    >
+                      晚會摸彩
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onClose();
+                        onOpenStageHost('karaoke');
+                      }}
+                      className="min-h-[36px] px-2 py-1.5 rounded-lg text-[11px] font-semibold bg-slate-900 hover:bg-slate-800 text-cyan-200 border border-slate-700 cursor-pointer"
+                    >
+                      卡拉OK
+                    </button>
+                  </div>
+                </div>
+              )}
+              {onOpenBoardroom && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenBoardroom();
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 bg-indigo-950/60 hover:bg-indigo-900/60 text-indigo-100 border border-indigo-500/55 transition-colors cursor-pointer"
+                >
+                  <Video className="w-4 h-4 shrink-0 text-indigo-400" />
+                  <span>企業高管 AI 會議室｜月租專業版</span>
                 </button>
               )}
               {onOpenBreakfastSystem && (
@@ -378,7 +861,33 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
                   className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 bg-amber-600/20 hover:bg-amber-600/30 text-amber-200 border border-amber-500/50 transition-colors cursor-pointer"
                 >
                   <UtensilsCrossed className="w-4 h-4 shrink-0 text-amber-400" />
-                  <span>{loadBreakfastPosCustomTexts().systemTitle}</span>
+                  <span>{loadBreakfastPosCustomTexts().systemTitle}｜獨立模組專業版</span>
+                </button>
+              )}
+              {onOpenLiveMall && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenLiveMall();
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 bg-[#1B1915] hover:bg-[#26221B] text-[#F4F1EA] border border-[#D4A553]/70 transition-colors cursor-pointer"
+                >
+                  <Store className="w-4 h-4 shrink-0 text-[#D4A553]" />
+                  <span>雲端星光百貨｜線上直播專櫃大廳</span>
+                </button>
+              )}
+              {onOpenLightBoxStudio && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenLightBoxStudio();
+                  }}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg text-xs font-semibold flex items-center gap-2.5 bg-[#15181F] hover:bg-[#1E232D] text-[#F3F4F6] border border-[#E5A93B]/60 transition-colors cursor-pointer"
+                >
+                  <Camera className="w-4 h-4 shrink-0 text-[#E5A93B]" />
+                  <span>光匣｜專業拍照與錄影</span>
                 </button>
               )}
               {onOpenHairSalonSystem && (
@@ -419,6 +928,77 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
                   <Rocket className="w-4 h-4 shrink-0" />
                   <span>部署發布與試算表同步</span>
                 </button>
+              )}
+              {session?.role === 'HQ_STAFF' && (
+                <div className="space-y-1.5 pt-1 border-t border-slate-800/80">
+                  <div className="text-[11px] font-semibold text-cyan-300 px-1">
+                    完整最新代碼壓縮下載（GitHub 分批／整包／.gs）
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={gsDownloading || drawerZipBusy !== null}
+                      onClick={() => handleDownloadDrawerPart(1)}
+                      className="min-h-[40px] px-2.5 py-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 bg-cyan-600 hover:bg-cyan-500 text-white border border-cyan-400/60 cursor-pointer disabled:opacity-60"
+                    >
+                      <Download className={`w-3.5 h-3.5 shrink-0 ${drawerZipBusy === 'p1' ? 'animate-bounce' : ''}`} />
+                      <span>{drawerZipBusy === 'p1' ? '打包中...' : 'GitHub Part 1'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={gsDownloading || drawerZipBusy !== null}
+                      onClick={() => handleDownloadDrawerPart(2)}
+                      className="min-h-[40px] px-2.5 py-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 bg-teal-600 hover:bg-teal-500 text-white border border-teal-400/60 cursor-pointer disabled:opacity-60"
+                    >
+                      <Download className={`w-3.5 h-3.5 shrink-0 ${drawerZipBusy === 'p2' ? 'animate-bounce' : ''}`} />
+                      <span>{drawerZipBusy === 'p2' ? '打包中...' : 'GitHub Part 2'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={gsDownloading || drawerZipBusy !== null}
+                      onClick={() => handleDownloadDrawerPart(3)}
+                      className="min-h-[40px] px-2.5 py-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 bg-violet-600 hover:bg-violet-500 text-white border border-violet-400/60 cursor-pointer disabled:opacity-60"
+                    >
+                      <Download className={`w-3.5 h-3.5 shrink-0 ${drawerZipBusy === 'p3' ? 'animate-bounce' : ''}`} />
+                      <span>
+                        {drawerZipBusy === 'p3'
+                          ? drawerZipPct > 0
+                            ? `下載 ${drawerZipPct}%`
+                            : '打包中...'
+                          : 'GitHub Part 3'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={gsDownloading || drawerZipBusy !== null}
+                      onClick={handleDownloadDrawerFullZip}
+                      className="min-h-[40px] px-2.5 py-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 bg-sky-600 hover:bg-sky-500 text-white border border-sky-400/60 cursor-pointer disabled:opacity-60"
+                    >
+                      <Download className={`w-3.5 h-3.5 shrink-0 ${drawerZipBusy === 'full' ? 'animate-bounce' : ''}`} />
+                      <span>
+                        {drawerZipBusy === 'full'
+                          ? drawerZipPct > 0
+                            ? `下載 ${drawerZipPct}%`
+                            : '打包中...'
+                          : '完整整包 ZIP'}
+                      </span>
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={gsDownloading || drawerZipBusy !== null}
+                    onClick={handleDownloadLatestGs}
+                    className="w-full min-h-[40px] px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400/70 transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    <Code2 className={`w-4 h-4 shrink-0 ${gsDownloading ? 'animate-bounce' : ''}`} />
+                    <span>{gsDownloading ? '正在下載最新 .gs...' : '下載完整最新 Code-v4.0.gs'}</span>
+                  </button>
+                  {gsStatusMsg && (
+                    <div className="px-2.5 py-1.5 rounded bg-slate-950 border border-emerald-500/40 text-[11px] text-emerald-300 font-semibold">
+                      {gsStatusMsg}
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}

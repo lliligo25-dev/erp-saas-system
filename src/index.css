@@ -2,6 +2,11 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
+  html, body, #root {
+    max-width: 100%;
+    overflow-x: clip;
+    overscroll-behavior-x: none;
+  }
   body, .font-sans {
     font-family: var(--ais-font-family, 'Plus Jakarta Sans', 'Noto Sans TC', system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
   }
@@ -11,20 +16,32 @@
   }
 }
 
-/* Custom scrollbars for data tables and tree explorer */
+/* Global customizable scrollbars (老中青大小與顏色動態調控) */
+* {
+  scrollbar-width: var(--ais-scrollbar-moz-width, auto);
+  scrollbar-color: var(--ais-scrollbar-thumb, #059669) var(--ais-scrollbar-track, rgba(5, 150, 105, 0.16));
+}
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: var(--ais-scrollbar-size, 12px);
+  height: var(--ais-scrollbar-size, 12px);
 }
 ::-webkit-scrollbar-track {
-  background: transparent;
+  background: var(--ais-scrollbar-track, rgba(5, 150, 105, 0.16));
+  border-radius: var(--ais-scrollbar-radius, 6px);
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.2);
-  border-radius: 3px;
+  background: var(--ais-scrollbar-thumb, #059669);
+  border-radius: var(--ais-scrollbar-radius, 6px);
+  border: 2px solid transparent;
+  background-clip: padding-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(148, 163, 184, 0.4);
+  background: var(--ais-scrollbar-thumb-hover, #047857);
+  border: 1px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 /* Scoped Viewport Preview Modes (Desktop / Tablet / Laptop / Mobile / Fullscreen) */
@@ -78,20 +95,25 @@
   display: block !important;
 }
 
-/* Smooth horizontal chip/tab scrollbars (touch momentum + crisp thin desktop bar) */
+/* Smooth horizontal chip/tab scrollbars (touch momentum + adaptive user scrollbar preferences) */
 .ais-h-scroll-track {
   -webkit-overflow-scrolling: touch;
   touch-action: pan-x;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+  scrollbar-width: var(--ais-scrollbar-moz-width, thin);
+  scrollbar-color: var(--ais-scrollbar-thumb, #059669) var(--ais-scrollbar-track, rgba(5, 150, 105, 0.16));
 }
 
 .ais-h-scroll-track::-webkit-scrollbar {
-  height: 4px;
+  height: var(--ais-scrollbar-size, 10px);
+}
+
+.ais-h-scroll-track::-webkit-scrollbar-track {
+  background: var(--ais-scrollbar-track, rgba(5, 150, 105, 0.16));
+  border-radius: 9999px;
 }
 
 .ais-h-scroll-track::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.35);
+  background: var(--ais-scrollbar-thumb, #059669);
   border-radius: 9999px;
 }
 
@@ -430,74 +452,50 @@
   }
 }
 
-/* Uniform sleek bounded scrollbars for Breakfast POS blocks (dark & light adaptive) */
+/* Uniform bounded scrollbars for Breakfast POS blocks (syncs with user scrollbar size & color settings) */
 .bf-pos-root .bf-scroll-y,
 .bf-pos-root .bf-scroll-x {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(148, 163, 184, 0.38) rgba(15, 23, 42, 0.22);
+  scrollbar-width: var(--ais-scrollbar-moz-width, auto);
+  scrollbar-color: var(--ais-scrollbar-thumb, #059669) var(--ais-scrollbar-track, rgba(5, 150, 105, 0.16));
 }
 
 .bf-pos-root .bf-scroll-y {
   scrollbar-gutter: stable;
 }
 
-.bf-pos-root .bf-scroll-y::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
-}
-
+.bf-pos-root .bf-scroll-y::-webkit-scrollbar,
 .bf-pos-root .bf-scroll-x::-webkit-scrollbar {
-  height: 6px;
-  width: 6px;
+  width: var(--ais-scrollbar-size, 12px);
+  height: var(--ais-scrollbar-size, 12px);
 }
 
 .bf-pos-root .bf-scroll-y::-webkit-scrollbar-track,
 .bf-pos-root .bf-scroll-x::-webkit-scrollbar-track {
-  background: rgba(15, 23, 42, 0.25);
-  border-radius: 9999px;
+  background: var(--ais-scrollbar-track, rgba(5, 150, 105, 0.16));
+  border-radius: var(--ais-scrollbar-radius, 6px);
 }
 
 .bf-pos-root .bf-scroll-y::-webkit-scrollbar-thumb,
 .bf-pos-root .bf-scroll-x::-webkit-scrollbar-thumb {
-  background: rgba(148, 163, 184, 0.36);
-  border-radius: 9999px;
-  border: 1px solid transparent;
-  background-clip: content-box;
+  background: var(--ais-scrollbar-thumb, #059669);
+  border-radius: var(--ais-scrollbar-radius, 6px);
+  border: 2px solid transparent;
+  background-clip: padding-box;
   transition: background-color 150ms ease;
 }
 
 .bf-pos-root .bf-scroll-y::-webkit-scrollbar-thumb:hover,
 .bf-pos-root .bf-scroll-x::-webkit-scrollbar-thumb:hover {
-  background: rgba(16, 185, 129, 0.68);
+  background: var(--ais-scrollbar-thumb-hover, #047857);
   border: 1px solid transparent;
-  background-clip: content-box;
+  background-clip: padding-box;
 }
 
 .bf-pos-root .bf-scroll-y::-webkit-scrollbar-corner,
 .bf-pos-root .bf-scroll-x::-webkit-scrollbar-corner {
   background: transparent;
-}
-
-.bf-pos-root[data-pos-mode="light"] .bf-scroll-y,
-.bf-pos-root[data-pos-mode="light"] .bf-scroll-x {
-  scrollbar-color: rgba(71, 85, 105, 0.38) rgba(15, 23, 42, 0.08);
-}
-
-.bf-pos-root[data-pos-mode="light"] .bf-scroll-y::-webkit-scrollbar-track,
-.bf-pos-root[data-pos-mode="light"] .bf-scroll-x::-webkit-scrollbar-track {
-  background: rgba(15, 23, 42, 0.08);
-}
-
-.bf-pos-root[data-pos-mode="light"] .bf-scroll-y::-webkit-scrollbar-thumb,
-.bf-pos-root[data-pos-mode="light"] .bf-scroll-x::-webkit-scrollbar-thumb {
-  background: rgba(71, 85, 105, 0.35);
-}
-
-.bf-pos-root[data-pos-mode="light"] .bf-scroll-y::-webkit-scrollbar-thumb:hover,
-.bf-pos-root[data-pos-mode="light"] .bf-scroll-x::-webkit-scrollbar-thumb:hover {
-  background: rgba(5, 150, 105, 0.65);
 }
 
 /* =========================================================================
@@ -512,6 +510,35 @@
 .bf-pos-root {
   container-type: inline-size;
   container-name: bf-pos;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+}
+
+.studio-pos-shell {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+}
+
+/* Smooth independent vertical scrolling for card lists & card walls without horizontal panel drift */
+.bf-card-scroll-area {
+  overflow-y: auto !important;
+  overflow-x: clip !important;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior-x: none;
+  overscroll-behavior-y: contain;
+}
+
+.bf-card-item-scroll {
+  overflow-y: auto;
+  overflow-x: clip;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior-x: none;
 }
 
 /* Unified Fixed Single-Row Top Bar + Exclusive Single-Section Layout across ALL viewports (Desktop / Laptop / Tablet / Mobile) */
@@ -542,7 +569,8 @@
 
 .bf-pos-mobile-topbar-scroll {
   -webkit-overflow-scrolling: touch;
-  touch-action: pan-x;
+  touch-action: pan-x pan-y;
+  overscroll-behavior-x: contain;
   scrollbar-width: none;
   -ms-overflow-style: none;
 }
@@ -606,6 +634,11 @@
   flex: 1 1 auto;
   display: flex !important;
   flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
 }
 
 .bf-pos-bottom-fill-panel:not(.bf-pos-mobile-hidden),
@@ -614,19 +647,37 @@
   display: flex;
   flex-direction: column;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
 }
 
 .bf-pos-bottom-fill-card {
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
 }
 
-.bf-pos-menu-scroll,
+.bf-pos-menu-scroll {
+  overflow-y: auto !important;
+  overflow-x: clip !important;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+  overscroll-behavior-x: none;
+  overscroll-behavior-y: contain;
+}
+
 .bf-pos-mobile-unclamp {
   max-height: none !important;
   min-height: 0 !important;
-  overflow: visible !important;
+  overflow-x: clip !important;
+  overflow-y: visible !important;
   padding-right: 0 !important;
 }
 
@@ -635,14 +686,24 @@
   grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 1.25rem;
   align-items: start;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
 }
 
 .bf-pos-split-main-8 {
   grid-column: span 8 / span 8;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 .bf-pos-split-side-4 {
   grid-column: span 4 / span 4;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 .bf-pos-split-main-7 {
@@ -720,6 +781,12 @@
   .bf-pos-split-side-5,
   .bf-pos-split-half {
     grid-column: 1 / -1;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow-x: clip;
+    touch-action: pan-y;
+    overscroll-behavior-x: none;
   }
   .bf-pos-panel-hidden-compact {
     display: none;
@@ -904,7 +971,231 @@
   }
 }
 
+/* =========================================================================
+   LightBox Live Broadcast & 2-Way Video Call: Container-Query Layout
+   Adapts identically on real smartphones AND simulated mobile preview frames
+   ========================================================================= */
+.lbx-live-root {
+  container-type: inline-size;
+  container-name: lbx-live;
+}
 
+.lbx-live-mobile-stage {
+  display: block;
+}
 
+.lbx-live-desktop-stage {
+  display: none;
+}
 
+.lbx-live-mobile-sheet {
+  display: flex;
+}
 
+.lbx-live-lobby-mobile-only {
+  display: flex;
+}
+
+.lbx-live-lobby-mobile-block {
+  display: block;
+}
+
+.lbx-live-lobby-desktop-only {
+  display: none;
+}
+
+.lbx-live-lobby-desktop-grid {
+  display: none;
+}
+
+.lbx-live-lobby-desktop-inline {
+  display: none;
+}
+
+.lbx-live-qr-backdrop {
+  align-items: flex-end;
+  padding: 0;
+}
+
+.lbx-live-qr-card {
+  width: 100%;
+  border-radius: 1.5rem 1.5rem 0 0;
+  border-width: 2px 0 0 0;
+  padding-bottom: max(20px, env(safe-area-inset-bottom));
+}
+
+.lbx-live-qr-img {
+  width: 12rem;
+  height: 12rem;
+}
+
+@container lbx-live (min-width: 640px) {
+  .lbx-live-lobby-mobile-only,
+  .lbx-live-lobby-mobile-block {
+    display: none !important;
+  }
+  .lbx-live-lobby-desktop-only {
+    display: block;
+  }
+  .lbx-live-lobby-desktop-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lbx-live-lobby-desktop-inline {
+    display: inline-flex;
+  }
+  .lbx-live-qr-backdrop {
+    align-items: center;
+    padding: 1rem;
+  }
+  .lbx-live-qr-card {
+    max-width: 28rem;
+    border-radius: 1rem;
+    border-width: 2px;
+    padding-bottom: 1.25rem;
+  }
+  .lbx-live-qr-img {
+    width: 13rem;
+    height: 13rem;
+  }
+}
+
+@container lbx-live (min-width: 1024px) {
+  .lbx-live-mobile-stage,
+  .lbx-live-mobile-sheet {
+    display: none !important;
+  }
+  .lbx-live-desktop-stage {
+    display: flex;
+  }
+  .lbx-live-lobby-desktop-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* Live Room Floating Heart Burst Animation */
+@keyframes lbx-heart-float {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.55);
+  }
+  15% {
+    opacity: 1;
+    transform: translate3d(var(--heart-drift, 8px), -26px, 0) scale(1.1);
+  }
+  70% {
+    opacity: 0.92;
+    transform: translate3d(calc(var(--heart-drift, 8px) * -0.7), -150px, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--heart-drift, 8px), -230px, 0) scale(0.75);
+  }
+}
+
+.lbx-floating-heart {
+  animation: lbx-heart-float 1.75s cubic-bezier(0.22, 0.72, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lbx-floating-heart {
+    animation-duration: 0.45s;
+  }
+}
+
+/* Studio POS-style adaptive Light Mode & Large-Text Mode for Boardroom & LightBox Live */
+.studio-pos-shell[data-pos-mode='light'] {
+  color-scheme: light;
+}
+
+.studio-pos-shell[data-pos-mode='light'] .studio-pos-surface {
+  background-color: var(--color-slate-900);
+  border-color: var(--color-slate-800);
+  color: var(--color-slate-100);
+}
+
+.studio-pos-shell[data-pos-mode='light'] .studio-pos-canvas {
+  background-color: var(--color-slate-950);
+  color: var(--color-slate-100);
+}
+
+.studio-pos-shell[data-pos-mode='light'] .studio-pos-input {
+  background-color: var(--color-slate-950);
+  border-color: var(--color-slate-700);
+  color: var(--color-slate-100);
+}
+
+.studio-pos-shell[data-pos-mode='light'] .studio-pos-muted {
+  color: var(--color-slate-400);
+}
+
+/* Effortless POS Large-Text Readability on Desktop & Mobile (scales all Tailwind v4 text tokens inside studio-pos-shell) */
+.studio-pos-shell.studio-pos-large-text {
+  --text-xs: 0.9375rem;
+  --text-xs--line-height: 1.45;
+  --text-sm: 1.0625rem;
+  --text-sm--line-height: 1.45;
+  --text-base: 1.1875rem;
+  --text-base--line-height: 1.5;
+  --text-lg: 1.3125rem;
+  --text-lg--line-height: 1.4;
+  --text-xl: 1.5rem;
+  --text-xl--line-height: 1.35;
+}
+
+.studio-pos-shell.studio-pos-large-text .text-\[11px\],
+.studio-pos-shell.studio-pos-large-text .text-\[10px\] {
+  font-size: 0.875rem;
+  line-height: 1.35;
+}
+
+.studio-pos-large-text .studio-pos-lobby label,
+.studio-pos-large-text .studio-pos-lobby p {
+  font-size: 1rem;
+  line-height: 1.55;
+}
+
+.studio-pos-large-text .studio-pos-lobby input[type='text'],
+.studio-pos-large-text .studio-pos-lobby input[type='url'],
+.studio-pos-large-text .studio-pos-lobby select,
+.studio-pos-large-text .studio-pos-lobby textarea {
+  font-size: 1.0625rem;
+  min-height: 46px;
+}
+
+.studio-pos-large-text .studio-pos-cta {
+  min-height: 54px;
+  font-size: 1.125rem;
+  font-weight: 800;
+}
+
+/* Global high-contrast black typography for all form data inputs across all 24 light & dark themes */
+input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file']):not([type='button']):not([type='submit']):not([type='reset']),
+textarea,
+select {
+  background-color: #ffffff !important;
+  color: #000000 !important;
+  caret-color: #000000;
+  color-scheme: light;
+}
+
+input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']):not([type='file'])::placeholder,
+textarea::placeholder {
+  color: #64748b !important;
+  opacity: 1;
+}
+
+select option {
+  background-color: #ffffff;
+  color: #000000;
+}
+
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+textarea:-webkit-autofill,
+select:-webkit-autofill {
+  -webkit-text-fill-color: #000000 !important;
+  box-shadow: 0 0 0 1000px #ffffff inset !important;
+}

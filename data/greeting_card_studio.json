@@ -1,0 +1,153 @@
+{
+  "updatedAt": "2026-12-28T02:20:41.817Z",
+  "subscription": {
+    "planName": "暖心光影｜親朋好友平時節慶關懷專業照片圖卡系統",
+    "monthlyPriceNtd": 100,
+    "freeTrialDays": 30,
+    "status": "trial",
+    "trialStartedAt": "2026-12-28T02:20:41.816Z",
+    "trialEndsAt": "2027-01-27T02:20:41.816Z",
+    "monthlyActivatedAt": null,
+    "nextBillingDate": "2027-01-27T02:20:41.816Z",
+    "subscriberName": "體驗會員",
+    "subscriberPhone": "",
+    "subscriberEmail": "",
+    "autoRenew": false,
+    "billingHistory": [
+      {
+        "id": "BILL-TRIAL-01",
+        "createdAt": "2026-12-28T02:20:41.816Z",
+        "label": "30 天全功能免費體驗開通",
+        "amountNtd": 0,
+        "status": "體驗中",
+        "note": "含無限高畫質無浮水印圖卡下載、個人照片套框、親友關懷通訊錄與節慶提醒"
+      }
+    ]
+  },
+  "contacts": [
+    {
+      "id": "GC-001",
+      "name": "親愛的媽媽",
+      "salutation": "親愛的媽媽",
+      "group": "家人長輩",
+      "occasionLabel": "天冷關懷與早安問候",
+      "occasionDate": "每週三・日",
+      "lineOrPhone": "家族 LINE 群組",
+      "note": "喜歡荷花、茶席與大字清晰的早安圖卡",
+      "lastGreetedAt": null
+    },
+    {
+      "id": "GC-002",
+      "name": "王明德大哥",
+      "salutation": "敬愛的王大哥",
+      "group": "客戶貴人",
+      "occasionLabel": "重要節慶致意",
+      "occasionDate": "冬至／農曆春節",
+      "lineOrPhone": "0912-345-678",
+      "note": "合作多年貴人，偏愛雅緻風景與書法框風格",
+      "lastGreetedAt": null
+    },
+    {
+      "id": "GC-003",
+      "name": "林美華阿姨",
+      "salutation": "親愛的林阿姨",
+      "group": "家人長輩",
+      "occasionLabel": "生日祝福",
+      "occasionDate": "下月 15 日",
+      "lineOrPhone": "LINE：美華阿姨",
+      "note": "最喜歡牡丹花束與溫暖平安祝福語",
+      "lastGreetedAt": null
+    },
+    {
+      "id": "GC-004",
+      "name": "陳志豪同學",
+      "salutation": "志豪好友",
+      "group": "摯友同學",
+      "occasionLabel": "週末愉快問候",
+      "occasionDate": "每逢連假",
+      "lineOrPhone": "大學老友群組",
+      "note": "平常工作忙，適合簡潔有質感的咖啡茶香問候卡",
+      "lastGreetedAt": null
+    },
+    {
+      "id": "GC-005",
+      "name": "仁愛里鄰居好友群",
+      "salutation": "各位親愛的好鄰居",
+      "group": "鄰里社團",
+      "occasionLabel": "二十四節氣與元宵中秋",
+      "occasionDate": "節氣與佳節",
+      "lineOrPhone": "社區交流群組",
+      "note": "適合大方喜氣、色彩柔和的攝影圖卡",
+      "lastGreetedAt": null
+    }
+  ],
+  "savedCards": [
+    {
+      "id": "CARD-SEED-01",
+      "createdAt": "2026-12-28T02:20:41.816Z",
+      "category": "平時日常",
+      "occasion": "早安平安",
+      "backdropKey": "morning_sunlight",
+      "layoutStyle": "editorial",
+      "aspectRatio": "4:3",
+      "fontStyle": "serif",
+      "salutation": "親愛的家人與好友",
+      "headline": "早安平安・順心如意",
+      "message": "晨光微暖，沏一壺好茶，願您今天心情舒朗、事事順遂，平安健康常伴左右。",
+      "signature": "摯友 敬祝",
+      "showDateStamp": true,
+      "textColor": "#FFFDF7",
+      "scrimStrength": 52,
+      "sentCount": 3
+    },
+    {
+      "id": "CARD-SEED-02",
+      "createdAt": "2026-12-28T02:20:41.816Z",
+      "category": "傳統節慶",
+      "occasion": "新春賀歲",
+      "backdropKey": "spring_festival",
+      "layoutStyle": "classic_frame",
+      "aspectRatio": "4:3",
+      "fontStyle": "calligraphy",
+      "salutation": "敬愛的長輩與貴人",
+      "headline": "恭賀新禧・萬事勝意",
+      "message": "歲序更迭，華燈初上。感謝這一年來的照顧與提攜，謹祝闔府平安健康、財源廣進、福滿門庭。",
+      "signature": "晚輩 敬賀",
+      "showDateStamp": true,
+      "textColor": "#FEF3C7",
+      "scrimStrength": 56,
+      "sentCount": 2
+    },
+    {
+      "id": "CARD-SEED-03",
+      "createdAt": "2026-12-28T02:20:41.816Z",
+      "category": "親友溫馨",
+      "occasion": "生日快樂",
+      "backdropKey": "birthday_floral",
+      "layoutStyle": "polaroid",
+      "aspectRatio": "4:3",
+      "fontStyle": "serif",
+      "salutation": "親愛的林阿姨",
+      "headline": "生日快樂・芳華常在",
+      "message": "獻上一束晨曦繁花，願您歲歲安康、天天笑口常開，每個日子都被溫柔與幸福環繞。",
+      "signature": "永遠關心您的朋友",
+      "showDateStamp": true,
+      "textColor": "#1E293B",
+      "scrimStrength": 28,
+      "sentCount": 1
+    }
+  ],
+  "sendLogs": [
+    {
+      "id": "LOG-SEED-01",
+      "sentAt": "2026-12-28T02:20:41.816Z",
+      "contactId": "GC-001",
+      "contactName": "親愛的媽媽",
+      "group": "家人長輩",
+      "occasion": "早安平安",
+      "cardHeadline": "早安平安・順心如意",
+      "channel": "LINE",
+      "messagePreview": "親愛的媽媽，早安！天氣轉涼記得添衣，祝您今日順心安康。"
+    }
+  ]
+}

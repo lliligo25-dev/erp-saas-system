@@ -1,7 +1,7 @@
 /**
  * ============================================================================
  * 產銷合一物流直銷單軌轉雙軌 SaaS ERP 系統 (Google Apps Script 後端 - Code-v4.0.gs)
- * 版本：AI 專用修訂版 4.0（免費 1080p Full HD 高清一鍵錄影存檔與跨裝置回放專區〔手機／桌機／筆電／平板高清回放＋直播・視訊通話・購物直播間全支援〕 · 早餐店 POS 經典清晰產品圖還原 · 長輩極簡大字視訊專區〔桌機雙向獨立可調大小對話框＋手機版按鈕收進三條線選單＆可調框大小＋切換後鏡頭幫家人購物直播＋即時回春美顏濾鏡＋免費拍回春／商品美照＋右側親友卡片清單點選正中間雙向對話＆其餘自動消音〕 · 正式主機 Render/自訂網域預設 · 手機左右面板鎖定不偏移＆卡片獨立滾動 · 全站表單輸入純黑字白底 · 點餐風高管 AI 會議室面板＋純內建 1～12 人獨立會議／家族聚會／高管視訊系統〔超出 12 人無法進入〕 · 6 吋手機綠框＆滿版鋪滿＋1080p 60fps 防殘影 · 24 色主題 · TODO_T 派工 · YouTube 4K 劇院 · 防回音 DSP · 光匣 200/500 · 雲端星光百貨督導台）
+ * 版本：AI 專用修訂版 4.0（2026-12 完整最新版：關機自動儲存最後版面／開機自動開啟最後版面 · 主導覽浮貼 AI 產品已購買／免費體驗／已過期永存可查詢帳本與拖曳／按鈕移動卡片位置 · 全站空白處連點 3 下喚出主導覽浮貼照片卡片 · 老中青適用滾動條大小與顏色全站調控 · 功能與顯示設定／側邊選單／工作區抽屜／搜尋／AI 購買選單操作完成保留本頁面 · 專屬個人月租合購中心〔會員免費體驗 30 天＋NT$ 680／980 同步開通 1～12 人雙向會議與單向直播〕 · 免費 1080p Full HD 錄影存檔與跨裝置回放專區 · 早餐店 POS 經典清晰產品圖 · 長輩極簡大字視訊專區 · 正式主機 Render/自訂網域預設 · 24 色主題 · TODO_T 派工 · YouTube 4K 劇院 · 防回音 DSP · 光匣 200/500 · 雲端星光百貨督導台）
  * ============================================================================
  * 
  * 核心規範依據：
@@ -38,6 +38,8 @@ var GLOBAL_CONFIG = {
   BACKUP_DRIVE_FOLDER_NAME: "AIS_ERP_核心帳務每日午夜備份庫",
   SHEET_BACKUP_MANIFEST: "_SYS_備份與還原紀錄",
   SHEET_MEMBER_WORKSPACE: "會員工作區雲端同步表",
+  SHEET_FLOATING_AI_CARDS: "會員浮貼AI卡片永存帳本",
+  SHEET_LAYOUT_PREFS: "會員版面與顯示設定",
   BACKUP_RETENTION_DAYS: 30,
   TIMEZONE: "Asia/Taipei",
   DATETIME_FORMAT: "yyyy-MM-dd HH:mm:ss",
@@ -179,6 +181,28 @@ function doPost(e) {
       case "restoreBackupSnapshot":
         result = restoreFromDriveBackupSnapshot(requestData);
         break;
+      case "saveFloatingAiCardLedger":
+        result = saveFloatingAiCardLedgerInSheet(requestData.memberMid, requestData.data || requestData);
+        break;
+      case "getFloatingAiCardLedger":
+        result = getFloatingAiCardLedgerFromSheet(requestData.memberMid);
+        break;
+      case "saveFloatingAiCardOrder":
+        result = saveFloatingAiCardOrderInSheet(requestData.memberMid, requestData.order || []);
+        break;
+      case "saveScrollbarPreferences":
+        result = saveUserDisplayAndLayoutStateInSheet(requestData.memberMid, {
+          scrollbarPrefs: requestData.data || requestData.scrollbarPrefs || null
+        });
+        break;
+      case "saveLastLayoutSnapshot":
+        result = saveUserDisplayAndLayoutStateInSheet(requestData.memberMid, {
+          lastLayout: requestData.data || requestData.lastLayout || null
+        });
+        break;
+      case "getUserDisplayAndLayoutState":
+        result = getUserDisplayAndLayoutStateFromSheet(requestData.memberMid);
+        break;
       default:
         result = { success: false, error: "未知的 API 動作 (Unknown action): " + action };
     }
@@ -216,8 +240,12 @@ function doGet(e) {
       result = exportHydrationState();
     } else if (action === "initSheets") {
       result = setupDatabaseSheets();
+    } else if (action === "getFloatingAiCardLedger") {
+      result = getFloatingAiCardLedgerFromSheet(params.memberMid || "");
+    } else if (action === "getUserDisplayAndLayoutState") {
+      result = getUserDisplayAndLayoutStateFromSheet(params.memberMid || "");
     } else {
-      result = { success: true, message: "產銷合一 SaaS ERP GAS API 運作中 (Running)" };
+      result = { success: true, message: "產銷合一 SaaS ERP GAS API 運作中 (Running - v4.0 Latest)" };
     }
     return ContentService.createTextOutput(JSON.stringify(result))
       .setMimeType(ContentService.MimeType.JSON);
@@ -3620,4 +3648,263 @@ function upsertCrmRecordInSheet(data) {
   }
   SpreadsheetApp.flush();
   return { success: true, sysType: sysType, id: id };
+}
+
+// ============================================================================
+// 14. 主導覽浮貼 AI 產品永存帳本（已購買／免費體驗／已過期可查詢）與自訂卡片位置排序
+// ============================================================================
+
+function ensureFloatingAiCardLedgerSheet_(ss) {
+  var sh = ss.getSheetByName(GLOBAL_CONFIG.SHEET_FLOATING_AI_CARDS);
+  if (!sh) {
+    sh = ss.insertSheet(GLOBAL_CONFIG.SHEET_FLOATING_AI_CARDS);
+    sh.appendRow([
+      "會員MID",
+      "卡片ID",
+      "產品名稱",
+      "產品說明",
+      "狀態(purchased/trial/expired)",
+      "購買開通日",
+      "到期日",
+      "方案價格",
+      "永存備註",
+      "模組代碼",
+      "自訂排序順位",
+      "更新時間"
+    ]);
+    sh.getRange(1, 1, 1, 12).setFontWeight("bold").setBackground("#064e3b").setFontColor("#ffffff");
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+/**
+ * 儲存或更新主導覽浮貼 AI 產品永存帳本（過期自動標記為 expired，永久保留可查詢）
+ */
+function saveFloatingAiCardLedgerInSheet(memberMid, payload) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ensureFloatingAiCardLedgerSheet_(ss);
+  var normMid = String(memberMid || (payload && payload.memberMid) || "GLOBAL").trim().toUpperCase();
+  var nowTw = Utilities.formatDate(new Date(), GLOBAL_CONFIG.TIMEZONE, GLOBAL_CONFIG.DATETIME_FORMAT);
+  var entries = [];
+  if (payload && Array.isArray(payload.entries)) {
+    entries = payload.entries;
+  } else if (payload && payload.cardId) {
+    entries = [payload];
+  } else if (payload && payload.ledger && typeof payload.ledger === "object") {
+    var keys = Object.keys(payload.ledger);
+    for (var k = 0; k < keys.length; k++) {
+      entries.push(payload.ledger[keys[k]]);
+    }
+  }
+
+  var orderList = (payload && Array.isArray(payload.order)) ? payload.order : [];
+  var lastRow = sh.getLastRow();
+  var existingRows = lastRow >= 2 ? sh.getRange(2, 1, lastRow - 1, 12).getValues() : [];
+  var rowMap = {};
+  for (var r = 0; r < existingRows.length; r++) {
+    var key = String(existingRows[r][0] || "").trim().toUpperCase() + "::" + String(existingRows[r][1] || "").trim();
+    rowMap[key] = r + 2;
+  }
+
+  var upsertedCount = 0;
+  for (var i = 0; i < entries.length; i++) {
+    var item = entries[i];
+    if (!item || !item.cardId) continue;
+    var cardId = String(item.cardId).trim();
+    var status = String(item.status || "purchased").trim().toLowerCase();
+    if (status !== "purchased" && status !== "trial" && status !== "expired") {
+      status = "purchased";
+    }
+    var expStr = String(item.expiresAt || "").trim();
+    if (expStr && status !== "expired") {
+      var expMs = new Date(expStr.length === 10 ? expStr + "T23:59:59" : expStr).getTime();
+      if (!isNaN(expMs) && expMs < Date.now()) {
+        status = "expired";
+      }
+    }
+    var orderIdx = orderList.indexOf(cardId);
+    var rankVal = orderIdx >= 0 ? orderIdx + 1 : (item.sortOrder || "");
+    var rowData = [
+      normMid,
+      cardId,
+      String(item.title || ""),
+      String(item.desc || ""),
+      status,
+      String(item.purchasedAt || ""),
+      expStr,
+      String(item.priceLabel || ""),
+      String(item.planNote || ""),
+      String(item.moduleKey || item.imageKey || ""),
+      rankVal,
+      nowTw
+    ];
+    var mapKey = normMid + "::" + cardId;
+    if (rowMap[mapKey]) {
+      sh.getRange(rowMap[mapKey], 1, 1, 12).setValues([rowData]);
+    } else {
+      sh.appendRow(rowData);
+      rowMap[mapKey] = sh.getLastRow();
+    }
+    upsertedCount++;
+  }
+
+  SpreadsheetApp.flush();
+  return {
+    success: true,
+    memberMid: normMid,
+    upsertedCount: upsertedCount,
+    updatedAt: nowTw
+  };
+}
+
+/**
+ * 查詢會員所有永存主導覽浮貼 AI 產品卡片（包含已購買、免費體驗中、已過期可查詢）與排序
+ */
+function getFloatingAiCardLedgerFromSheet(memberMid) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ensureFloatingAiCardLedgerSheet_(ss);
+  var normMid = String(memberMid || "GLOBAL").trim().toUpperCase();
+  var lastRow = sh.getLastRow();
+  var entries = [];
+  if (lastRow >= 2) {
+    var rows = sh.getRange(2, 1, lastRow - 1, 12).getValues();
+    for (var i = 0; i < rows.length; i++) {
+      var rMid = String(rows[i][0] || "").trim().toUpperCase();
+      if (rMid !== normMid) continue;
+      var status = String(rows[i][4] || "purchased").trim().toLowerCase();
+      var expStr = String(rows[i][6] || "").trim();
+      if (expStr && status !== "expired") {
+        var expMs = new Date(expStr.length === 10 ? expStr + "T23:59:59" : expStr).getTime();
+        if (!isNaN(expMs) && expMs < Date.now()) {
+          status = "expired";
+        }
+      }
+      entries.push({
+        cardId: String(rows[i][1] || ""),
+        title: String(rows[i][2] || ""),
+        desc: String(rows[i][3] || ""),
+        status: status,
+        purchasedAt: String(rows[i][5] || ""),
+        expiresAt: expStr,
+        priceLabel: String(rows[i][7] || ""),
+        planNote: String(rows[i][8] || ""),
+        moduleKey: String(rows[i][9] || ""),
+        sortOrder: rows[i][10] !== "" ? Number(rows[i][10]) : 999999,
+        updatedAt: String(rows[i][11] || "")
+      });
+    }
+  }
+  entries.sort(function (a, b) { return a.sortOrder - b.sortOrder; });
+  var prefsState = getUserDisplayAndLayoutStateFromSheet(normMid);
+  return {
+    success: true,
+    memberMid: normMid,
+    entries: entries,
+    order: prefsState.cardOrder || []
+  };
+}
+
+function saveFloatingAiCardOrderInSheet(memberMid, orderList) {
+  return saveUserDisplayAndLayoutStateInSheet(memberMid, {
+    cardOrder: Array.isArray(orderList) ? orderList : []
+  });
+}
+
+// ============================================================================
+// 15. 會員版面與顯示設定（老中青滾動條大小顏色、關機自動儲存／開機恢復最後版面、卡片排序）
+// ============================================================================
+
+function ensureLayoutPrefsSheet_(ss) {
+  var sh = ss.getSheetByName(GLOBAL_CONFIG.SHEET_LAYOUT_PREFS);
+  if (!sh) {
+    sh = ss.insertSheet(GLOBAL_CONFIG.SHEET_LAYOUT_PREFS);
+    sh.appendRow([
+      "會員MID",
+      "滾動條設定JSON(老中青大小顏色)",
+      "最後版面快照JSON(關機自動儲存/開機開啟)",
+      "浮貼卡片自訂排序JSON",
+      "最後版面名稱",
+      "更新時間"
+    ]);
+    sh.getRange(1, 1, 1, 6).setFontWeight("bold").setBackground("#1e3a8a").setFontColor("#ffffff");
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+
+function saveUserDisplayAndLayoutStateInSheet(memberMid, patch) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ensureLayoutPrefsSheet_(ss);
+  var normMid = String(memberMid || "GLOBAL").trim().toUpperCase();
+  var nowTw = Utilities.formatDate(new Date(), GLOBAL_CONFIG.TIMEZONE, GLOBAL_CONFIG.DATETIME_FORMAT);
+
+  var lastRow = sh.getLastRow();
+  var targetRow = -1;
+  var existingRow = [normMid, "", "", "", "", nowTw];
+  if (lastRow >= 2) {
+    var rows = sh.getRange(2, 1, lastRow - 1, 6).getValues();
+    for (var i = 0; i < rows.length; i++) {
+      if (String(rows[i][0] || "").trim().toUpperCase() === normMid) {
+        targetRow = i + 2;
+        existingRow = rows[i];
+        break;
+      }
+    }
+  }
+
+  var scrollbarJson = (patch && patch.scrollbarPrefs !== undefined)
+    ? JSON.stringify(patch.scrollbarPrefs)
+    : String(existingRow[1] || "");
+  var lastLayoutJson = (patch && patch.lastLayout !== undefined)
+    ? JSON.stringify(patch.lastLayout)
+    : String(existingRow[2] || "");
+  var cardOrderJson = (patch && patch.cardOrder !== undefined)
+    ? JSON.stringify(patch.cardOrder)
+    : String(existingRow[3] || "");
+  var lastLabel = (patch && patch.lastLayout && patch.lastLayout.label)
+    ? String(patch.lastLayout.label)
+    : String(existingRow[4] || "");
+
+  var rowValues = [normMid, scrollbarJson, lastLayoutJson, cardOrderJson, lastLabel, nowTw];
+  if (targetRow >= 2) {
+    sh.getRange(targetRow, 1, 1, 6).setValues([rowValues]);
+  } else {
+    sh.appendRow(rowValues);
+  }
+  SpreadsheetApp.flush();
+  return {
+    success: true,
+    memberMid: normMid,
+    lastLayoutLabel: lastLabel,
+    updatedAt: nowTw
+  };
+}
+
+function getUserDisplayAndLayoutStateFromSheet(memberMid) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sh = ensureLayoutPrefsSheet_(ss);
+  var normMid = String(memberMid || "GLOBAL").trim().toUpperCase();
+  var lastRow = sh.getLastRow();
+  var result = {
+    success: true,
+    memberMid: normMid,
+    scrollbarPrefs: null,
+    lastLayout: null,
+    cardOrder: [],
+    updatedAt: ""
+  };
+  if (lastRow >= 2) {
+    var rows = sh.getRange(2, 1, lastRow - 1, 6).getValues();
+    for (var i = 0; i < rows.length; i++) {
+      if (String(rows[i][0] || "").trim().toUpperCase() === normMid) {
+        try { if (rows[i][1]) result.scrollbarPrefs = JSON.parse(String(rows[i][1])); } catch (e1) {}
+        try { if (rows[i][2]) result.lastLayout = JSON.parse(String(rows[i][2])); } catch (e2) {}
+        try { if (rows[i][3]) result.cardOrder = JSON.parse(String(rows[i][3])); } catch (e3) {}
+        result.updatedAt = String(rows[i][5] || "");
+        break;
+      }
+    }
+  }
+  return result;
 }

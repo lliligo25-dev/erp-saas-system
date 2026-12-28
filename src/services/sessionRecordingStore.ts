@@ -13,7 +13,8 @@ export type SessionRecordingSourceType =
   | 'boardroom'
   | 'live_room'
   | 'shopping_live'
-  | 'senior_call';
+  | 'senior_call'
+  | 'civic_live';
 
 export interface SessionRecordingRecord {
   id: string;
@@ -64,6 +65,7 @@ export const SOURCE_TYPE_LABELS: Record<SessionRecordingSourceType, string> = {
   live_room: '即時直播間',
   shopping_live: '購物直播間',
   senior_call: '親友視訊通話',
+  civic_live: '政務活動直播',
 };
 
 function notifyRecordingsChanged(): void {

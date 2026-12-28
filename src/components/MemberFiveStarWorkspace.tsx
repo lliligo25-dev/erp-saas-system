@@ -116,6 +116,10 @@ import {
   saveFontPreferences,
 } from '../services/fontPreferences';
 import {
+  loadRestorableBootLayout,
+  patchLastLayoutSnapshot,
+} from '../services/lastLayoutPersistence';
+import {
   ContactMasterRecord,
   ContactTrackingRecord,
   EventMasterRecord,
@@ -197,7 +201,6 @@ import {
 } from '../services/breakfastPosEngine';
 import { SoftwareOrderSystemView } from './SoftwareOrderSystemView';
 import { PersonalTodoBoard } from './PersonalTodoBoard';
-import { MemberPersonalProHome } from './MemberPersonalProHome';
 import {
   MemberMinimalTopBar,
   type MemberMinimalTopBarProps,
@@ -255,6 +258,13 @@ interface MemberFiveStarWorkspaceProps {
   onOpenBreakfastSystem?: () => void;
   onOpenHairSalonSystem?: () => void;
   onOpenLightBoxStudio?: () => void;
+  onOpenBoardroom?: () => void;
+  onOpenStageHost?: (tab?: 'ceremony' | 'gala' | 'karaoke') => void;
+  onOpenAiResearch?: () => void;
+  onOpenCivicOffice?: () => void;
+  onOpenThemedPavilions?: (pavilion?: 'sports' | 'busker' | 'botanical' | 'pet' | 'aquarium') => void;
+  onOpenGreetingCards?: () => void;
+  onOpenFamilyErp?: (tab?: 'ledger' | 'inventory' | 'masters' | 'query' | 'plan') => void;
   onNodesChanged?: () => void;
   onNavigateToRegisterWithClient?: (client: {
     name: string;
@@ -532,6 +542,13 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
   onOpenBreakfastSystem,
   onOpenHairSalonSystem,
   onOpenLightBoxStudio,
+  onOpenBoardroom,
+  onOpenStageHost,
+  onOpenAiResearch,
+  onOpenCivicOffice,
+  onOpenThemedPavilions,
+  onOpenGreetingCards,
+  onOpenFamilyErp,
   onNodesChanged,
   onNavigateToRegisterWithClient,
   unifiedTopBar,
@@ -907,17 +924,36 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
     [memberMid]
   );
 
-  // Navigation & View States
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  // Navigation & View States (開機自動恢復最後離開之工作區模組與版面狀態)
+  const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(
+    () => Boolean(loadRestorableBootLayout()?.workspaceSidebarCollapsed)
+  );
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
-  const [aiQuickMenuOpen, setAiQuickMenuOpen] = useState(false);
-  const [activeSys, setActiveSys] = useState<ActiveSysKey>(() => (initialOrgNodeId ? 'ORG_TREE' : 'HOME'));
+  const [aiQuickMenuOpen, setAiQuickMenuOpen] = useState<boolean>(
+    () => Boolean(loadRestorableBootLayout()?.workspaceAiQuickMenuOpen)
+  );
+  const [activeSys, setActiveSys] = useState<ActiveSysKey>(() => {
+    if (initialOrgNodeId) return 'ORG_TREE';
+    const savedSys = loadRestorableBootLayout()?.workspaceSys;
+    if (savedSys && savedSys !== 'HOME') {
+      return savedSys as ActiveSysKey;
+    }
+    return 'ALL';
+  });
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [dateFilter, setDateFilter] = useState<DateFilterMode>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [fontScalePx, setFontScalePx] = useState<number>(() => loadFontPreferences().sizePx);
   const [fontFamilyKey, setFontFamilyKey] = useState<FontFamilyKey>(() => loadFontPreferences().family);
+
+  useEffect(() => {
+    patchLastLayoutSnapshot({
+      workspaceSys: activeSys,
+      workspaceSidebarCollapsed: sidebarCollapsed,
+      workspaceAiQuickMenuOpen: aiQuickMenuOpen,
+    });
+  }, [activeSys, sidebarCollapsed, aiQuickMenuOpen]);
 
   useEffect(() => {
     const onFontUpdated = (ev: Event) => {
@@ -1746,25 +1782,10 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
       notifyNodesUpdated(memberMid);
       onNodesChanged?.();
     } else if (typeof activeSys === 'string' && activeSys.startsWith(`${baseKey}_`)) {
-      setActiveSys('HOME');
+      setActiveSys('ALL');
     }
     triggerRefresh();
   };
-
-  // Ensure a pack is unlocked without toggling it off (used by Personal/Professional Home cards)
-  const handleEnsurePackUnlocked = useCallback(
-    (baseKey: string) => {
-      if (!baseKey || baseKey === 'BREAKFAST') return;
-      if (unlockedPacks.includes(baseKey)) return;
-      const next = [...unlockedPacks, baseKey];
-      persistUnlockedPacks(next);
-      syncMemberPurchasedProductsToNodes(memberMid);
-      notifyNodesUpdated(memberMid);
-      onNodesChanged?.();
-      triggerRefresh();
-    },
-    [unlockedPacks, persistUnlockedPacks, memberMid, onNodesChanged]
-  );
 
   // Share mode handlers
   const handleToggleShareMode = () => {
@@ -2586,7 +2607,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
           ) : (
             <button
               type="button"
-              onClick={() => handleSwitchSys('HOME')}
+              onClick={() => handleSwitchSys('ALL')}
               className="text-xs sm:text-sm font-bold text-slate-100 hover:text-emerald-400 whitespace-nowrap truncate max-w-[130px] sm:max-w-[180px] transition-colors cursor-pointer"
             >
               {customTexts.workspaceTitle}
@@ -2601,7 +2622,6 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
         >
           {(
             [
-              { id: 'HOME', label: '首頁' },
               { id: 'ALL', label: 'AI選單' },
               {
                 id: 'TODO_BOARD',
@@ -2840,14 +2860,186 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
               setAiQuickMenuOpen(false);
             },
           },
+          ...(onOpenBoardroom
+            ? [
+                {
+                  id: 'ai-menu-executive-boardroom',
+                  category: '企業高管與專業模組',
+                  subTag: '月租專業版',
+                  title: '企業高管 AI 會議室',
+                  desc: '多人簡報、分組討論、即時逐字稿與 Gemini AI 寫入 ERP 代辦',
+                  countLabel: '30天免費體驗',
+                  actionHint: '點擊進入',
+                  imageUrl: resolveAiModuleCoverImage('TODO'),
+                  primaryLabel: '開啟',
+                  highlight: true,
+                  onPrimaryClick: () => {
+                    setAiQuickMenuOpen(false);
+                    onOpenBoardroom();
+                  },
+                } as AiMenuVisualCardItem,
+              ]
+            : []),
+          ...(onOpenFamilyErp
+            ? [
+                {
+                  id: 'ai-menu-family-ledger-erp',
+                  category: '企業高管與專業模組',
+                  subTag: '免費體驗 30 天・月租 300 元',
+                  title: '家庭日常生活收支明細＆進銷存系統（主檔・副檔・查詢）',
+                  desc: '涵蓋食衣住行育樂、醫療、保險、旅行與孝親稅捐全家收支流水帳，搭配生活物資進貨／領用耗用／盤點庫存連動與多維查詢匯出',
+                  countLabel: '30天免費體驗',
+                  actionHint: '點擊進入',
+                  imageUrl: resolveAiModuleCoverImage('TODO'),
+                  primaryLabel: '開啟',
+                  highlight: true,
+                  onPrimaryClick: () => {
+                    setAiQuickMenuOpen(false);
+                    onOpenFamilyErp('ledger');
+                  },
+                } as AiMenuVisualCardItem,
+              ]
+            : []),
+          ...(onOpenGreetingCards
+            ? [
+                {
+                  id: 'ai-menu-greeting-card-studio',
+                  category: '企業高管與專業模組',
+                  subTag: '免費體驗 30 天・月租 100 元',
+                  title: '親朋好友平時節慶關懷專業照片圖卡系統',
+                  desc: '套用精選實拍底圖或上傳個人照片，一鍵製作早安晚安、天冷叮嚀、生日與傳統節慶無浮水印高畫質圖卡並傳送 LINE 親友',
+                  countLabel: '30天免費體驗',
+                  actionHint: '點擊進入',
+                  imageUrl: resolveAiModuleCoverImage('EVENT'),
+                  primaryLabel: '開啟',
+                  highlight: true,
+                  onPrimaryClick: () => {
+                    setAiQuickMenuOpen(false);
+                    onOpenGreetingCards();
+                  },
+                } as AiMenuVisualCardItem,
+              ]
+            : []),
+          ...(onOpenThemedPavilions
+            ? [
+                {
+                  id: 'ai-menu-themed-live-pavilions',
+                  category: '企業高管與專業模組',
+                  subTag: '共用系統引擎・5 大主題館',
+                  title: '五大特色主題直播館｜球賽・藝人・植寵水族認養',
+                  desc: '在地社區球賽冠名贊助與親友加油、街頭藝人掃碼打賞點歌，以及植物園果樹契作、寵物公益認養與水族館生態認養直播',
+                  countLabel: '5 大直播主題館',
+                  actionHint: '點擊進入',
+                  imageUrl: resolveAiModuleCoverImage('EVENT'),
+                  primaryLabel: '開啟',
+                  highlight: true,
+                  onPrimaryClick: () => {
+                    setAiQuickMenuOpen(false);
+                    onOpenThemedPavilions('sports');
+                  },
+                } as AiMenuVisualCardItem,
+              ]
+            : []),
+          ...(onOpenCivicOffice
+            ? [
+                {
+                  id: 'ai-menu-civic-office-hub',
+                  category: '企業高管與專業模組',
+                  subTag: '民代・里鄰長專用',
+                  title: '立委・議員・里長・鄰長｜政務選服輔助系統',
+                  desc: '選民陳情會勘追蹤、紅白帖跑攤管理、活動拍照攝影直播區、里鄰廣播語音播報、獨居長輩關懷與 AI 政務起草',
+                  countLabel: '6 大選服模組',
+                  actionHint: '點擊進入',
+                  imageUrl: resolveAiModuleCoverImage('CRM'),
+                  primaryLabel: '開啟',
+                  highlight: true,
+                  onPrimaryClick: () => {
+                    setAiQuickMenuOpen(false);
+                    onOpenCivicOffice();
+                  },
+                } as AiMenuVisualCardItem,
+              ]
+            : []),
+          ...(onOpenAiResearch
+            ? [
+                {
+                  id: 'ai-menu-ai-research-docs',
+                  category: '企業高管與專業模組',
+                  subTag: '即時查證・研究文件',
+                  title: 'AI 專業專題資料文件搜尋',
+                  desc: '即時網路檢索最新資料、附引證來源、自動生成白皮書／SOP／簡報大綱並匯出 Word',
+                  countLabel: 'AI 專題書庫',
+                  actionHint: '點擊進入',
+                  imageUrl: resolveAiModuleCoverImage('JOURNAL'),
+                  primaryLabel: '開啟',
+                  highlight: true,
+                  onPrimaryClick: () => {
+                    setAiQuickMenuOpen(false);
+                    onOpenAiResearch();
+                  },
+                } as AiMenuVisualCardItem,
+              ]
+            : []),
+          ...(onOpenStageHost
+            ? [
+                {
+                  id: 'ai-menu-ceremony-host',
+                  category: '主持與娛樂舞台系統',
+                  subTag: '婚喪喜慶・大會',
+                  title: '婚喪喜慶・大會主持人系統',
+                  desc: '婚禮喜宴、追思告別式、壽宴與大會流程表、大字提詞機、唱名與音效控台',
+                  countLabel: '4大典禮模式',
+                  actionHint: '點擊進入',
+                  imageUrl: resolveAiModuleCoverImage('EVENTS'),
+                  primaryLabel: '開啟',
+                  highlight: true,
+                  onPrimaryClick: () => {
+                    setAiQuickMenuOpen(false);
+                    onOpenStageHost('ceremony');
+                  },
+                } as AiMenuVisualCardItem,
+                {
+                  id: 'ai-menu-gala-host',
+                  category: '主持與娛樂舞台系統',
+                  subTag: '尾牙春酒・晚會',
+                  title: '晚會主持人專業系統',
+                  desc: '互動摸彩抽獎機、大螢幕開獎投影、分組即時記分板、倒數 3-2-1 與帶動音效',
+                  countLabel: '抽獎・記分板',
+                  actionHint: '點擊進入',
+                  imageUrl: resolveAiModuleCoverImage('MARKETING'),
+                  primaryLabel: '開啟',
+                  highlight: true,
+                  onPrimaryClick: () => {
+                    setAiQuickMenuOpen(false);
+                    onOpenStageHost('gala');
+                  },
+                } as AiMenuVisualCardItem,
+                {
+                  id: 'ai-menu-karaoke-ktv',
+                  category: '主持與娛樂舞台系統',
+                  subTag: 'KTV・掃碼點歌',
+                  title: '卡拉OK點歌系統',
+                  desc: '號碼點歌、國台日粵金曲庫、手機掃碼同步點歌、升降 Key、人聲麥克風回音與全螢幕大電視',
+                  countLabel: '手機掃碼點歌',
+                  actionHint: '點擊進入',
+                  imageUrl: resolveAiModuleCoverImage('LIVESTREAM'),
+                  primaryLabel: '開啟',
+                  highlight: true,
+                  onPrimaryClick: () => {
+                    setAiQuickMenuOpen(false);
+                    onOpenStageHost('karaoke');
+                  },
+                } as AiMenuVisualCardItem,
+              ]
+            : []),
           ...(onOpenBreakfastSystem
             ? [
                 {
                   id: 'ai-menu-breakfast-pos',
-                  category: '餐飲與訂購',
-                  subTag: '餐飲門市',
-                  title: '專屬早餐店 POS 系統',
-                  desc: '掃碼點餐、菜單編輯與廚房出餐',
+                  category: '企業高管與專業模組',
+                  subTag: '獨立模組專業版',
+                  title: '專屬早餐店 POS 系統（專業版）',
+                  desc: '掃碼點餐、菜單編輯、廚房出餐、收銀結帳與原料進銷存',
                   countLabel: '30天體驗',
                   actionHint: '點擊進入',
                   imageUrl: resolveAiModuleCoverImage('BREAKFAST'),
@@ -3075,7 +3267,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
         <div
           onClick={() => setMobileSidebarOpen(false)}
           aria-hidden={!mobileSidebarOpen}
-          className={`fixed inset-0 bg-black/55 backdrop-blur-[2px] z-40 transition-opacity duration-200 ${
+          className={`fixed inset-0 bg-black/55 backdrop-blur-[2px] z-[59] transition-opacity duration-200 ${
             mobileSidebarOpen
               ? 'opacity-100 pointer-events-auto'
               : 'opacity-0 pointer-events-none'
@@ -3085,7 +3277,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
         {/* RIGHT THREE-LINE [☰] CATEGORIZED COLLAPSIBLE DETAIL DRAWER */}
         <aside
           aria-label="右側工作區細節收納抽屜"
-          className={`bg-slate-900 border-l border-slate-800 text-slate-100 flex flex-col shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] fixed inset-y-0 right-0 z-50 w-[310px] max-w-[88vw] shadow-2xl ${
+          className={`bg-slate-900 border-l border-slate-800 text-slate-100 flex flex-col shrink-0 transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] fixed inset-y-0 right-0 z-[60] w-[310px] max-w-[88vw] shadow-2xl ${
             mobileSidebarOpen
               ? 'translate-x-0 pointer-events-auto'
               : 'translate-x-full pointer-events-none'
@@ -3289,18 +3481,6 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
 
               {drawerSections.nav && (
                 <div className="px-2 pb-2 pt-1 space-y-1 border-t border-slate-800/80">
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchSys('HOME')}
-                    className={`w-full flex items-center px-2.5 h-9 gap-2.5 rounded-lg transition-colors cursor-pointer ${
-                      activeSys === 'HOME'
-                        ? 'bg-emerald-600 text-white font-bold'
-                        : 'hover:bg-slate-800/80 text-slate-200 font-semibold'
-                    }`}
-                  >
-                    <Home className="w-4 h-4 shrink-0" />
-                    <span className="text-xs truncate">首頁（私人 / 專業）</span>
-                  </button>
                   {sidebarTopOrder.map((navId, navIdx) => {
                     const isDragTarget = dragOverTopId === navId && draggedTopId !== navId;
                     const isBeingDragged = draggedTopId === navId;
@@ -4107,37 +4287,6 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
 
         {/* ================= MAIN CONTENT AREA ================= */}
         <main className="flex-1 min-w-0 flex flex-col bg-slate-950">
-          {/* ================= PERSONAL / PROFESSIONAL DUAL-CARD HOME ================= */}
-          {activeSys === 'HOME' && (
-            <MemberPersonalProHome
-              memberMid={memberMid}
-              memberName={member?.name || memberMid}
-              unlockedPacks={unlockedPacks}
-              sysCounts={sysCounts}
-              overdueTodoCount={overdueTodoCount}
-              cloudTabCount={cloudVault.sheetTabs.length}
-              crudMode={crudMode}
-              customWelcomeTitle={customTexts.welcomeTitle}
-              customWelcomeSubtitle={customTexts.welcomeSubtitle}
-              onChangeCustomTexts={updateCustomTexts}
-              onEnterModule={(sysKey, ensureBaseKey) => {
-                if (ensureBaseKey) {
-                  handleEnsurePackUnlocked(ensureBaseKey);
-                }
-                handleSwitchSys(sysKey);
-              }}
-              onTogglePersonalPack={handleTogglePack}
-              onEnsurePackUnlocked={handleEnsurePackUnlocked}
-              onOpenAllFeed={() => handleSwitchSys('ALL')}
-              onOpenOrgTree={() => handleSwitchSys('ORG_TREE')}
-              onOpenOrderStore={() => handleSwitchSys('ORDER_STORE')}
-              onOpenCloudSheet={() => setCloudModalOpen(true)}
-              onOpenBreakfastSystem={onOpenBreakfastSystem}
-              onOpenHairSalonSystem={onOpenHairSalonSystem}
-              onOpenSeniorPhotoReceipt={() => setSeniorReceiptOpen(true)}
-            />
-          )}
-
           {/* Filter toolbar is now unified inside each 主檔 / 副檔 framed panel below */}
 
           {/* ================= SCOPED ORG_TREE MATRIX VIEW ================= */}
@@ -7077,11 +7226,309 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
     return workspaceCardContent;
   }
 
+  const floatingModuleCards = orderedSidebarPacks.map((pack) => {
+    const mKey = `${pack.baseKey}_M`;
+    const tKey = `${pack.baseKey}_T`;
+    const mConf = resolveSysConf(mKey);
+    const tConf = resolveSysConf(tKey);
+    return {
+      baseKey: pack.baseKey,
+      title: pack.title,
+      masterKey: mKey,
+      masterLabel: mConf?.name || `${pack.title}主檔`,
+      masterCount: sysCounts[mKey] || 0,
+      detailKey: tKey,
+      detailLabel: tConf?.name || `${pack.title}副檔`,
+      detailCount: sysCounts[tKey] || 0,
+      imageUrl: resolveAiModuleCoverImage(pack.baseKey),
+    };
+  });
+
+  const memberSubs = getMemberModuleSubscriptions(memberMid, member?.trialExpiresAt);
+  const calcRemainDays = (expiresAt?: string): number => {
+    if (!expiresAt) return 30;
+    const diff = new Date(expiresAt).getTime() - Date.now();
+    return Math.max(0, Math.ceil(diff / (24 * 3600 * 1000)));
+  };
+
+  const subscribedCatalogCards = ORDERABLE_SOFTWARE_CATALOG.flatMap((cat) => {
+    if (cat.isBooking) {
+      const bookingStatus = bookingProfile?.status || 'TRIAL_ACTIVE';
+      const isPurchased = bookingStatus === 'ACTIVE_RENEWED';
+      const isExpired = bookingStatus === 'EXPIRED_FROZEN';
+      const expIso = bookingProfile?.expiresAt || member?.trialExpiresAt;
+      const remainDays = calcRemainDays(expIso);
+      const count = sysCounts.BOOKING || 0;
+      return [
+        {
+          id: `sw-${cat.key}`,
+          title: cat.title,
+          desc: cat.masterDesc,
+          badgeLabel: isExpired
+            ? '已過期・永存可查詢'
+            : isPurchased
+              ? '已購買・直達首頁'
+              : '免費體驗中・直達首頁',
+          priceTag: isExpired
+            ? `已過期・${count} 筆可查`
+            : isPurchased
+              ? `正式版・${count} 筆`
+              : `剩 ${remainDays} 天・${count} 筆`,
+          statusType: (isExpired ? 'expired' : isPurchased ? 'purchased' : 'trial') as
+            | 'purchased'
+            | 'trial'
+            | 'expired',
+          imageUrl: resolveAiModuleCoverImage(cat.key),
+          isActive: activeSys === 'BOOKING',
+          expiresAt: expIso,
+          moduleKey: cat.key,
+          recordCount: count,
+          onClick: () => {
+            setAiQuickMenuOpen(false);
+            if (onNavigateToBooking) {
+              onNavigateToBooking();
+            } else {
+              handleSwitchSys('BOOKING');
+            }
+          },
+        },
+      ];
+    }
+
+    const sub = memberSubs[cat.key];
+    if (
+      !sub ||
+      (sub.status !== 'ACTIVE_RENEWED' &&
+        sub.status !== 'TRIAL_ACTIVE' &&
+        sub.status !== 'EXPIRED_FROZEN')
+    ) {
+      return [];
+    }
+    const isPurchased = sub.status === 'ACTIVE_RENEWED';
+    const isExpired = sub.status === 'EXPIRED_FROZEN';
+    const remainDays = calcRemainDays(sub.expiresAt);
+    const mKey = `${cat.key}_M`;
+    const tKey = `${cat.key}_T`;
+    const totalRecords = (sysCounts[mKey] || 0) + (sysCounts[tKey] || 0);
+    const targetSysKey = cat.key === 'TODO' ? 'TODO_BOARD' : mKey;
+    return [
+      {
+        id: `sw-${cat.key}`,
+        title: cat.title,
+        desc: cat.masterDesc,
+        badgeLabel: isExpired
+          ? '已過期・永存可查詢'
+          : isPurchased
+            ? '已購買・直達首頁'
+            : '免費體驗中・直達首頁',
+        priceTag: isExpired
+          ? `已過期・${totalRecords} 筆可查`
+          : isPurchased
+            ? `正式版・${totalRecords} 筆`
+            : `剩 ${remainDays} 天・${totalRecords} 筆`,
+        statusType: (isExpired ? 'expired' : isPurchased ? 'purchased' : 'trial') as
+          | 'purchased'
+          | 'trial'
+          | 'expired',
+        imageUrl: resolveAiModuleCoverImage(cat.key),
+        isActive:
+          activeSys === targetSysKey || activeSys === mKey || activeSys === tKey,
+        purchasedAt: sub.activatedAt,
+        expiresAt: sub.expiresAt,
+        moduleKey: cat.key,
+        recordCount: totalRecords,
+        onClick: () => {
+          setAiQuickMenuOpen(false);
+          handleSwitchSys(targetSysKey);
+        },
+      },
+    ];
+  });
+
+  const breakfastPurchased =
+    member?.breakfastSystemStatus === 'APPROVED' && !member?.breakfastIsTrial;
+
+  const standalonePortalCards = [
+    ...(onOpenFamilyErp
+      ? [
+          {
+            id: 'standalone-family-erp',
+            title: '家庭收支明細＆進銷存系統',
+            desc: '13 大生活分類帳本、日用品進銷存與多維查詢',
+            badgeLabel: '免費體驗中・直達首頁',
+            priceTag: '30天體驗・$300/月',
+            statusType: 'trial' as const,
+            imageUrl: resolveAiModuleCoverImage('GROCERY'),
+            onClick: () => {
+              setAiQuickMenuOpen(false);
+              onOpenFamilyErp('ledger');
+            },
+          },
+        ]
+      : []),
+    ...(onOpenBreakfastSystem
+      ? [
+          {
+            id: 'standalone-breakfast-pos',
+            title: '早餐店 POS 智慧點餐系統',
+            desc: '掃碼點餐、KDS 廚房出餐、結帳日結與原料進銷存',
+            badgeLabel: breakfastPurchased ? '已購買・直達首頁' : '免費體驗中・直達首頁',
+            priceTag: breakfastPurchased ? '正式版・已開通' : '30天體驗・$500/月',
+            statusType: (breakfastPurchased ? 'purchased' : 'trial') as 'purchased' | 'trial',
+            imageUrl: resolveAiModuleCoverImage('BREAKFAST'),
+            onClick: () => {
+              setAiQuickMenuOpen(false);
+              onOpenBreakfastSystem();
+            },
+          },
+        ]
+      : []),
+    ...(onOpenHairSalonSystem
+      ? [
+          {
+            id: 'standalone-hair-salon',
+            title: '美髮沙龍 POS 智慧系統',
+            desc: '髮長加價、現場工位、設計師業績與染膏 BOM',
+            badgeLabel: '免費體驗中・直達首頁',
+            priceTag: '獨立系統首頁',
+            statusType: 'trial' as const,
+            imageUrl: SALON_HERO_COVER_PHOTO,
+            onClick: () => {
+              setAiQuickMenuOpen(false);
+              onOpenHairSalonSystem();
+            },
+          },
+        ]
+      : []),
+    ...(onOpenBoardroom
+      ? [
+          {
+            id: 'standalone-boardroom',
+            title: '企業高管 AI 會議室',
+            desc: '多人簡報、分組討論、即時逐字稿與 AI 紀要直寫 ERP',
+            badgeLabel: '免費體驗中・直達首頁',
+            priceTag: '獨立系統首頁',
+            statusType: 'trial' as const,
+            imageUrl: resolveAiModuleCoverImage('ALL'),
+            onClick: () => {
+              setAiQuickMenuOpen(false);
+              onOpenBoardroom();
+            },
+          },
+        ]
+      : []),
+    ...(onOpenGreetingCards
+      ? [
+          {
+            id: 'standalone-greeting-cards',
+            title: '親朋好友節慶關懷照片圖卡',
+            desc: '早安晚安、生日與傳統節慶無浮水印高畫質圖卡',
+            badgeLabel: '免費體驗中・直達首頁',
+            priceTag: '30天體驗・$100/月',
+            statusType: 'trial' as const,
+            imageUrl: resolveAiModuleCoverImage('EVENT'),
+            onClick: () => {
+              setAiQuickMenuOpen(false);
+              onOpenGreetingCards();
+            },
+          },
+        ]
+      : []),
+    ...(onOpenLightBoxStudio
+      ? [
+          {
+            id: 'standalone-lightbox',
+            title: '光匣｜專業拍照與錄影',
+            desc: '正中裁切比例、樂齡大字語音與時間戳離線媒體庫',
+            badgeLabel: '免費體驗中・直達首頁',
+            priceTag: '獨立系統首頁',
+            statusType: 'trial' as const,
+            imageUrl: resolveAiModuleCoverImage('CONTACT'),
+            onClick: () => {
+              setAiQuickMenuOpen(false);
+              onOpenLightBoxStudio();
+            },
+          },
+        ]
+      : []),
+    ...(onOpenThemedPavilions
+      ? [
+          {
+            id: 'standalone-themed-pavilions',
+            title: '五大特色主題直播館',
+            desc: '球賽冠名加油、街頭藝人打賞與植寵水族認養直播',
+            badgeLabel: '免費體驗中・直達首頁',
+            priceTag: '5 大主題館',
+            statusType: 'trial' as const,
+            imageUrl: resolveAiModuleCoverImage('ELDER'),
+            onClick: () => {
+              setAiQuickMenuOpen(false);
+              onOpenThemedPavilions('sports');
+            },
+          },
+        ]
+      : []),
+    ...(onOpenCivicOffice
+      ? [
+          {
+            id: 'standalone-civic-office',
+            title: '立委・議員・里鄰長選服系統',
+            desc: '選民陳情會勘、紅白帖跑攤、里鄰廣播與長輩關懷',
+            badgeLabel: '免費體驗中・直達首頁',
+            priceTag: '6 大選服模組',
+            statusType: 'trial' as const,
+            imageUrl: resolveAiModuleCoverImage('TCM'),
+            onClick: () => {
+              setAiQuickMenuOpen(false);
+              onOpenCivicOffice();
+            },
+          },
+        ]
+      : []),
+    ...(onOpenAiResearch
+      ? [
+          {
+            id: 'standalone-ai-research',
+            title: 'AI 專業專題資料文件搜尋',
+            desc: '即時網路檢索查證、引證來源與白皮書 Word 匯出',
+            badgeLabel: '免費體驗中・直達首頁',
+            priceTag: 'AI 專題庫',
+            statusType: 'trial' as const,
+            imageUrl: resolveAiModuleCoverImage('ALL'),
+            onClick: () => {
+              setAiQuickMenuOpen(false);
+              onOpenAiResearch();
+            },
+          },
+        ]
+      : []),
+    ...(onOpenStageHost
+      ? [
+          {
+            id: 'standalone-stage-host',
+            title: '婚喪喜慶・晚會主持・卡拉OK',
+            desc: '大字提詞機、互動摸彩抽獎機與手機掃碼點歌',
+            badgeLabel: '免費體驗中・直達首頁',
+            priceTag: '舞台娛樂',
+            statusType: 'trial' as const,
+            imageUrl: resolveAiModuleCoverImage('EVENT'),
+            onClick: () => {
+              setAiQuickMenuOpen(false);
+              onOpenStageHost('ceremony');
+            },
+          },
+        ]
+      : []),
+  ];
+
+  const floatingAiProductCards = [...standalonePortalCards, ...subscribedCatalogCards];
+
   return (
     <>
       <MemberMinimalTopBar
         {...unifiedTopBar}
         workspaceBar={{
+          memberMid,
           activeSys,
           totalCount: sysCounts.ALL || 0,
           todoCount: sysCounts.TODO_T || 0,
@@ -7094,13 +7541,50 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
           canCreate: !(activeModulePerm && !activeModulePerm.canCreate),
           rightDrawerOpen: mobileSidebarOpen,
           aiMenuOpen: aiQuickMenuOpen,
+          moduleCards: floatingModuleCards,
+          aiProductCards: floatingAiProductCards,
           onSelectSys: handleUnifiedSelectSys,
+          onSelectModuleKey: (sysKey) => {
+            setAiQuickMenuOpen(false);
+            handleSwitchSys(sysKey);
+          },
           onToggleAiMenu: () => setAiQuickMenuOpen((v) => !v),
           onOpenCloud: () => setCloudModalOpen(true),
           onToggleSearch: () => setMobileSearchOpen((v) => !v),
           onToggleShareMode: handleToggleShareMode,
           onCreateRecord: () => openDrawerCreate(),
           onToggleRightDrawer: () => setMobileSidebarOpen((v) => !v),
+          onNotify: showToast,
+          onAfterPurchaseOrSync: () => {
+            setUnlockedPacks(getMemberUnlockedPacks(memberMid));
+            triggerRefresh();
+            onNodesChanged?.();
+          },
+          renderOrderStore: () => (
+            <SoftwareOrderSystemView
+              memberMid={memberMid}
+              theme="dark"
+              onOpenModule={(key) => {
+                if (key === 'BOOKING') {
+                  handleSwitchSys('BOOKING');
+                } else if (SYS_CONFIG[`${key}_M`]) {
+                  handleSwitchSys(`${key}_M`);
+                }
+              }}
+              onOrderCompleted={() => {
+                setUnlockedPacks(getMemberUnlockedPacks(memberMid));
+                syncMemberPurchasedProductsToNodes(memberMid);
+                notifyNodesUpdated(memberMid);
+                triggerRefresh();
+                onNodesChanged?.();
+              }}
+              onInspectBinaryNode={(nodeId) => {
+                setOrgInspectNodeId(nodeId);
+                setActiveSys('ORG_TREE');
+              }}
+              onOpenBreakfastSystem={onOpenBreakfastSystem}
+            />
+          ),
         }}
       />
       <main

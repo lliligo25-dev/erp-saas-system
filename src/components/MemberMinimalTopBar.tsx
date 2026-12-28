@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Menu,
   X,
@@ -38,6 +38,13 @@ import {
   BREAKFAST_POS_THEMES,
   type BreakfastPosThemeId,
 } from '../services/breakfastPosEngine';
+import { resolveAiModuleCoverImage } from './MemberAiMenuCardGrid';
+import { FloatingAiProductCardsPanel } from './FloatingAiProductCardsPanel';
+import type { FloatingAiProductCardData } from '../services/floatingAiCardStore';
+import {
+  loadRestorableBootLayout,
+  patchLastLayoutSnapshot,
+} from '../services/lastLayoutPersistence';
 
 export interface MemberMinimalTabItem {
   id: string;
@@ -92,7 +99,22 @@ const MEMBER_TABS: MemberMinimalTabItem[] = [
   },
 ];
 
+export interface MemberFloatingModuleCardItem {
+  baseKey: string;
+  title: string;
+  masterKey: string;
+  masterLabel: string;
+  masterCount: number;
+  detailKey: string;
+  detailLabel: string;
+  detailCount: number;
+  imageUrl: string;
+}
+
+export type MemberFloatingAiProductCardItem = FloatingAiProductCardData;
+
 export interface MemberWorkspaceUnifiedBar {
+  memberMid?: string;
   activeSys: string;
   totalCount: number;
   todoCount: number;
@@ -105,15 +127,21 @@ export interface MemberWorkspaceUnifiedBar {
   canCreate: boolean;
   rightDrawerOpen: boolean;
   aiMenuOpen: boolean;
+  moduleCards?: MemberFloatingModuleCardItem[];
+  aiProductCards?: MemberFloatingAiProductCardItem[];
   onSelectSys: (
     sys: 'HOME' | 'ALL' | 'TODO_BOARD' | 'BOOKING' | 'ORG_TREE' | 'ORDER_STORE'
   ) => void;
+  onSelectModuleKey?: (sysKey: string) => void;
   onToggleAiMenu: () => void;
   onOpenCloud: () => void;
   onToggleSearch: () => void;
   onToggleShareMode: () => void;
   onCreateRecord: () => void;
   onToggleRightDrawer: () => void;
+  onNotify?: (msg: string) => void;
+  onAfterPurchaseOrSync?: () => void;
+  renderOrderStore?: () => React.ReactNode;
 }
 
 export interface MemberMinimalTopBarProps {
@@ -151,6 +179,48 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
   workspaceBar,
 }) => {
   const [leftDrawerOpen, setLeftDrawerOpen] = useState(false);
+  const [floatingNavOpen, setFloatingNavOpen] = useState(() => {
+    if (!workspaceBar) return false;
+    try {
+      if (window.sessionStorage.getItem('erp_fivestar_skip_initial_floating_v1') === '1') {
+        window.sessionStorage.removeItem('erp_fivestar_skip_initial_floating_v1');
+        return false;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    const saved = loadRestorableBootLayout();
+    if (saved && typeof saved.floatingNavOpen === 'boolean') {
+      return saved.floatingNavOpen;
+    }
+    return true;
+  });
+  const [floatingCardTab, setFloatingCardTab] = useState<'ai_store' | 'core' | 'master' | 'detail'>(
+    () => {
+      const savedTab = loadRestorableBootLayout()?.floatingCardTab;
+      if (
+        savedTab === 'ai_store' ||
+        savedTab === 'core' ||
+        savedTab === 'master' ||
+        savedTab === 'detail'
+      ) {
+        return savedTab;
+      }
+      return 'ai_store';
+    }
+  );
+
+  useEffect(() => {
+    if (!workspaceBar) return;
+    patchLastLayoutSnapshot({
+      floatingNavOpen,
+      floatingCardTab,
+    });
+  }, [Boolean(workspaceBar), floatingNavOpen, floatingCardTab]);
+  const [floatingSearchOpen, setFloatingSearchOpen] = useState(false);
+  const [floatingSearchTerm, setFloatingSearchTerm] = useState('');
+  const [floatingOrderStoreOpen, setFloatingOrderStoreOpen] = useState(false);
+  const blankTapTimestampsRef = useRef<number[]>([]);
   const [openSections, setOpenSections] = useState({
     nav: true,
     theme: false,
@@ -167,6 +237,90 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
   const darkThemes = BREAKFAST_POS_THEMES.filter((t) => !t.isLight);
   const lightThemes = BREAKFAST_POS_THEMES.filter((t) => t.isLight);
 
+  const hasWorkspaceBar = Boolean(workspaceBar);
+  const rightDrawerOpen = Boolean(workspaceBar?.rightDrawerOpen);
+  const onNotifyRef = useRef(workspaceBar?.onNotify);
+  onNotifyRef.current = workspaceBar?.onNotify;
+
+  // Esc key closes inner overlays first, then floating photo-card navigation panel
+  useEffect(() => {
+    if (!floatingNavOpen) return;
+    const handleKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        if (floatingOrderStoreOpen) {
+          setFloatingOrderStoreOpen(false);
+          return;
+        }
+        if (leftDrawerOpen || rightDrawerOpen) return;
+        setFloatingNavOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [floatingNavOpen, floatingOrderStoreOpen, leftDrawerOpen, rightDrawerOpen]);
+
+  // Triple-click / triple-tap on any blank area toggles the hidden floating photo-card panel
+  useEffect(() => {
+    if (!hasWorkspaceBar) return;
+    const handleGlobalClick = (ev: MouseEvent) => {
+      if (leftDrawerOpen || rightDrawerOpen) return;
+      const targetEl = ev.target as HTMLElement | null;
+      if (
+        targetEl &&
+        targetEl.closest(
+          'button, a, input, select, textarea, label, [role="button"], [role="dialog"], [data-no-triple-tap="true"]'
+        )
+      ) {
+        return;
+      }
+      const now = Date.now();
+      const recent = blankTapTimestampsRef.current.filter((ts) => now - ts <= 1000);
+      recent.push(now);
+      if (recent.length >= 3) {
+        blankTapTimestampsRef.current = [];
+        try {
+          window.getSelection()?.removeAllRanges();
+        } catch {
+          // Ignore selection clear errors
+        }
+        setFloatingNavOpen((prev) => {
+          const next = !prev;
+          onNotifyRef.current?.(
+            next
+              ? '已喚出主導覽浮貼 AI 產品已購買／免費體驗照片卡片（點選直達該獨立系統首頁，按 Esc 或點背景可隱藏）'
+              : '已收合隱藏主導覽浮貼照片卡片'
+          );
+          return next;
+        });
+      } else {
+        blankTapTimestampsRef.current = recent;
+      }
+    };
+    window.addEventListener('click', handleGlobalClick);
+    return () => window.removeEventListener('click', handleGlobalClick);
+  }, [hasWorkspaceBar, leftDrawerOpen, rightDrawerOpen]);
+
+  const moduleCards = workspaceBar?.moduleCards || [];
+  const aiProductCards = workspaceBar?.aiProductCards || [];
+  const normalizedFloatingQuery = floatingSearchTerm.trim().toLowerCase();
+  const filteredModuleCards = useMemo(() => {
+    if (!normalizedFloatingQuery) return moduleCards;
+    return moduleCards.filter(
+      (mod) =>
+        mod.title.toLowerCase().includes(normalizedFloatingQuery) ||
+        mod.masterLabel.toLowerCase().includes(normalizedFloatingQuery) ||
+        mod.detailLabel.toLowerCase().includes(normalizedFloatingQuery)
+    );
+  }, [moduleCards, normalizedFloatingQuery]);
+  const totalMasterCount = useMemo(
+    () => moduleCards.reduce((sum, item) => sum + item.masterCount, 0),
+    [moduleCards]
+  );
+  const totalDetailCount = useMemo(
+    () => moduleCards.reduce((sum, item) => sum + item.detailCount, 0),
+    [moduleCards]
+  );
+
   const handleRightHamburgerClick = () => {
     setLeftDrawerOpen(false);
     if (workspaceBar) {
@@ -178,100 +332,22 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
 
   return (
     <>
-      {/* ================= SINGLE UNIFIED HEADER BAR (Left [☰] + Unified Tabs + Right [☰]) ================= */}
-      <header className="sticky top-0 z-40 bg-slate-950/95 backdrop-blur-md border-b border-slate-800/90">
-        <div className="max-w-7xl mx-auto px-2.5 sm:px-5 h-12 flex items-center justify-between gap-2">
-          {/* LEFT THREE-LINE [☰] -> System Menu & Categorized Detail Drawer */}
-          <button
-            type="button"
-            onClick={() => setLeftDrawerOpen((v) => !v)}
-            aria-label={leftDrawerOpen ? '關閉左側系統選單' : '開啟左側系統選單'}
-            aria-expanded={leftDrawerOpen}
-            title="左側三條線：系統主導覽、底色主題、頁面修改與帳號"
-            className="w-9 h-9 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-slate-500 text-slate-100 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-          >
-            {leftDrawerOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
-          </button>
-
-          {/* CENTER: Unified Single-Row Scrollable Tabs */}
-          {workspaceBar ? (
-            <nav
-              aria-label="全能五星整合導覽列"
-              className="flex-1 min-w-0 flex items-center justify-start sm:justify-center gap-1.5 sm:gap-5 overflow-x-auto no-scrollbar"
+      {/* ================= NON-WORKSPACE HEADER BAR (Only when NOT in Five-Star Workspace) ================= */}
+      {!workspaceBar && (
+        <header className="sticky top-0 z-40 bg-slate-950/95 backdrop-blur-md border-b border-slate-800/90">
+          <div className="max-w-7xl mx-auto px-2.5 sm:px-5 h-12 flex items-center justify-between gap-2">
+            {/* LEFT THREE-LINE [☰] -> System Menu & Categorized Detail Drawer */}
+            <button
+              type="button"
+              onClick={() => setLeftDrawerOpen((v) => !v)}
+              aria-label={leftDrawerOpen ? '關閉左側系統選單' : '開啟左側系統選單'}
+              aria-expanded={leftDrawerOpen}
+              title="左側三條線：系統主導覽、底色主題、頁面修改與帳號"
+              className="w-9 h-9 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-slate-500 text-slate-100 flex items-center justify-center transition-colors cursor-pointer shrink-0"
             >
-              <button
-                type="button"
-                onClick={() => {
-                  setLeftDrawerOpen(false);
-                  workspaceBar.onSelectSys('HOME');
-                }}
-                className={`h-12 px-2.5 sm:px-3.5 text-sm sm:text-base font-bold tracking-tight whitespace-nowrap shrink-0 inline-flex items-center border-b-2 transition-colors cursor-pointer ${
-                  workspaceBar.activeSys === 'HOME' && !workspaceBar.aiMenuOpen
-                    ? 'text-emerald-400 border-emerald-400'
-                    : 'text-slate-300 border-transparent hover:text-slate-100'
-                }`}
-              >
-                首頁
-              </button>
+              {leftDrawerOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
+            </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setLeftDrawerOpen(false);
-                  workspaceBar.onToggleAiMenu();
-                }}
-                aria-expanded={workspaceBar.aiMenuOpen}
-                className={`h-12 px-2.5 sm:px-3.5 text-sm sm:text-base font-bold tracking-tight whitespace-nowrap shrink-0 inline-flex items-center gap-1 border-b-2 transition-colors cursor-pointer ${
-                  workspaceBar.aiMenuOpen || workspaceBar.activeSys === 'ALL'
-                    ? 'text-emerald-400 border-emerald-400'
-                    : 'text-slate-300 border-transparent hover:text-slate-100'
-                }`}
-              >
-                <span>AI選單</span>
-                {workspaceBar.aiMenuOpen ? (
-                  <ChevronUp className="w-4 h-4 shrink-0" />
-                ) : (
-                  <ChevronDown className="w-4 h-4 shrink-0" />
-                )}
-              </button>
-
-              {(
-                [
-                  {
-                    id: 'TODO_BOARD',
-                    label:
-                      workspaceBar.overdueTodoCount > 0
-                        ? `待辦 (${workspaceBar.overdueTodoCount}逾期)`
-                        : `待辦 (${workspaceBar.todoCount})`,
-                  },
-                  { id: 'BOOKING', label: `預約 (${workspaceBar.bookingCount})` },
-                ] as const
-              ).map((tab) => {
-                const isActive =
-                  !workspaceBar.aiMenuOpen &&
-                  (workspaceBar.activeSys === tab.id ||
-                    (tab.id === 'TODO_BOARD' &&
-                      (workspaceBar.activeSys === 'TODO_M' || workspaceBar.activeSys === 'TODO_T')));
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => {
-                      setLeftDrawerOpen(false);
-                      workspaceBar.onSelectSys(tab.id);
-                    }}
-                    className={`h-12 px-2.5 sm:px-3.5 text-sm sm:text-base font-bold tracking-tight whitespace-nowrap shrink-0 inline-flex items-center border-b-2 transition-colors cursor-pointer ${
-                      isActive
-                        ? 'text-emerald-400 border-emerald-400'
-                        : 'text-slate-300 border-transparent hover:text-slate-100'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                );
-              })}
-            </nav>
-          ) : (
             <nav
               aria-label="一般會員功能導覽"
               className="flex-1 min-w-0 flex items-center justify-start sm:justify-center gap-1 sm:gap-4 overflow-x-auto no-scrollbar"
@@ -311,132 +387,617 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
                 </button>
               )}
             </nav>
-          )}
 
-          {/* RIGHT ACTIONS + RIGHT THREE-LINE [☰] */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            {workspaceBar && (
-              <>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {crudModeActive && (
                 <button
                   type="button"
-                  onClick={workspaceBar.onToggleSearch}
-                  title="搜尋姓名、商品、活動、預約單或 ID"
-                  aria-label="切換搜尋列"
-                  className={`w-8 h-8 rounded-lg border flex items-center justify-center transition-colors cursor-pointer ${
-                    workspaceBar.searchOpen || workspaceBar.hasSearchTerm
-                      ? 'bg-sky-950/70 border-sky-500/60 text-sky-300'
-                      : 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300'
+                  onClick={onRequestToggleCrud}
+                  title="存檔並返回乾淨正式頁面"
+                  className="h-8 px-2.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                >
+                  <Save className="w-3.5 h-3.5 shrink-0" />
+                  <span>存檔</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleRightHamburgerClick}
+                aria-label="企業智能雲端平台・功能與顯示設定"
+                title="企業智能雲端平台・功能與顯示設定（桌機／平板／手提／手機／全螢幕版面切換、字體字級調整、分享部署與獨立模組切換）"
+                className="h-9 px-2.5 rounded-lg border bg-[#4f46e5] hover:bg-[#4338ca] border-[#3730a3] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+              >
+                <Monitor className="w-4 h-4 shrink-0 text-white" />
+                <span className="hidden md:inline">企業智能雲端平台・功能與顯示設定</span>
+                <span className="md:hidden">功能與顯示設定</span>
+              </button>
+            </div>
+          </div>
+        </header>
+      )}
+
+      {/* ================= HIDDEN FLOATING PHOTO-CARD PANEL (空白處連點 3 下喚出，點選自動收合) ================= */}
+      {workspaceBar && floatingNavOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/75 backdrop-blur-sm"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) {
+              e.stopPropagation();
+              setFloatingNavOpen(false);
+            }
+          }}
+        >
+          <div
+            data-no-triple-tap="true"
+            role="dialog"
+            aria-modal="true"
+            aria-label="主導覽浮貼 AI 產品已購買與免費體驗照片卡片"
+            className="w-full max-w-5xl max-h-full h-full sm:h-auto sm:max-h-[88vh] bg-white border-2 border-[#059669] text-black rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+          >
+            {/* Floating Card System Utility Bar (企業智能雲端平台・功能與顯示設定 / 會員側邊選單 / 工作區細節 / 搜尋 / AI購買選單 — 選擇完成皆保留本頁面) */}
+            <div className="shrink-0 px-4 sm:px-5 py-2.5 border-b border-[#cbd5e1] bg-[#f1f5f9] flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLeftDrawerOpen(false);
+                    onOpenSettingsDrawer();
+                  }}
+                  title="企業智能雲端平台・功能與顯示設定（選擇完成仍保留本頁面）"
+                  className="h-7 px-2.5 rounded-md bg-[#4f46e5] hover:bg-[#4338ca] border border-[#3730a3] text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
+                >
+                  <Monitor className="w-3.5 h-3.5 text-white shrink-0" />
+                  <span>企業智能雲端平台・功能與顯示設定</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLeftDrawerOpen((v) => !v);
+                  }}
+                  title="會員側邊選單（選擇完成仍保留本頁面）"
+                  className={`h-7 px-2.5 rounded-md border text-xs inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                    leftDrawerOpen
+                      ? 'bg-[#059669] hover:bg-[#047857] border-[#047857] text-white font-extrabold shadow-xs'
+                      : 'bg-white hover:bg-[#e2e8f0] border-[#94a3b8] text-black font-bold'
                   }`}
                 >
-                  <Search className="w-3.5 h-3.5" />
+                  <Menu className={`w-3.5 h-3.5 ${leftDrawerOpen ? 'text-white' : 'text-[#047857]'}`} />
+                  <span>會員側邊選單</span>
                 </button>
-
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLeftDrawerOpen(false);
+                    workspaceBar.onToggleRightDrawer();
+                  }}
+                  title="工作區細節抽屜（選擇完成仍保留本頁面）"
+                  className={`h-7 px-2.5 rounded-md border text-xs inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                    workspaceBar.rightDrawerOpen
+                      ? 'bg-[#0284c7] hover:bg-[#0369a1] border-[#0369a1] text-white font-extrabold shadow-xs'
+                      : 'bg-white hover:bg-[#e2e8f0] border-[#94a3b8] text-black font-bold'
+                  }`}
+                >
+                  <Layers
+                    className={`w-3.5 h-3.5 ${
+                      workspaceBar.rightDrawerOpen ? 'text-white' : 'text-[#0369a1]'
+                    }`}
+                  />
+                  <span>工作區細節抽屜</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFloatingOrderStoreOpen(false);
+                    setFloatingSearchOpen((v) => !v);
+                  }}
+                  title="搜尋卡片項目（選擇完成仍保留本頁面）"
+                  className={`h-7 px-2.5 rounded-md border text-xs inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+                    floatingSearchOpen || normalizedFloatingQuery.length > 0
+                      ? 'bg-[#0284c7] hover:bg-[#0369a1] border-[#0369a1] text-white font-extrabold shadow-xs'
+                      : 'bg-white hover:bg-[#e2e8f0] border-[#94a3b8] text-black font-bold'
+                  }`}
+                >
+                  <Search
+                    className={`w-3.5 h-3.5 ${
+                      floatingSearchOpen || normalizedFloatingQuery.length > 0
+                        ? 'text-white'
+                        : 'text-black'
+                    }`}
+                  />
+                  <span>搜尋</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (workspaceBar.renderOrderStore) {
+                      setFloatingOrderStoreOpen((v) => !v);
+                    } else {
+                      workspaceBar.onSelectSys('ORDER_STORE');
+                    }
+                  }}
+                  title="AI 購買選單（於本頁展開並可隨時返回照片卡片，保留原頁面）"
+                  className={`h-7 px-2.5 rounded-md border text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs ${
+                    floatingOrderStoreOpen
+                      ? 'bg-[#047857] hover:bg-[#065f46] border-[#064e3b] text-white ring-2 ring-emerald-400/50'
+                      : 'bg-[#059669] hover:bg-[#047857] border-[#047857] text-white'
+                  }`}
+                >
+                  <ShoppingBag className="w-3.5 h-3.5 text-white" />
+                  <span>{floatingOrderStoreOpen ? '返回照片卡片（AI 購買選單中）' : 'AI 購買選單'}</span>
+                </button>
                 {workspaceBar.shareMode && (
                   <button
                     type="button"
-                    onClick={workspaceBar.onToggleShareMode}
-                    title="結束 LINE 多選分享模式"
-                    className="h-8 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                    onClick={() => {
+                      workspaceBar.onToggleShareMode();
+                    }}
+                    className="h-7 px-2.5 rounded-md bg-[#059669] hover:bg-[#047857] border border-[#047857] text-white text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer shadow-xs"
                   >
-                    <Share2 className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">分享中</span>
+                    <Share2 className="w-3.5 h-3.5 text-white" />
+                    <span>結束分享</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {crudModeActive ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFloatingNavOpen(false);
+                      onRequestToggleCrud();
+                    }}
+                    title="存檔並鎖定頁面修改"
+                    className="h-7 px-2.5 rounded-md bg-[#d97706] hover:bg-[#b45309] border border-[#b45309] text-white text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer shadow-xs"
+                  >
+                    <Save className="w-3.5 h-3.5 text-white shrink-0" />
+                    <span>存檔（鎖定頁面）</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFloatingNavOpen(false);
+                      onRequestToggleCrud();
+                    }}
+                    title="頁面修改（需輸入密碼解鎖 CRUD）"
+                    className="h-7 px-2.5 rounded-md bg-[#d97706] hover:bg-[#b45309] border border-[#b45309] text-white text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer shadow-xs"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-white shrink-0" />
+                    <span>頁面修改</span>
+                    <Lock className="w-3 h-3 text-white shrink-0" />
                   </button>
                 )}
 
                 <button
                   type="button"
-                  disabled={!workspaceBar.canCreate}
-                  onClick={workspaceBar.onCreateRecord}
-                  title={
-                    !workspaceBar.canCreate
-                      ? '此 AI 軟體未續約：僅能查看舊資料，不能新增資料'
-                      : '新增目前模組專屬資料'
-                  }
-                  className={`h-8 px-2.5 rounded-lg text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap transition-colors ${
-                    !workspaceBar.canCreate
-                      ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                      : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
-                  }`}
+                  onClick={() => setFloatingNavOpen(false)}
+                  aria-label="隱藏浮貼照片卡片"
+                  className="h-7 px-2.5 rounded-md bg-[#334155] hover:bg-[#1e293b] border border-[#1e293b] text-white text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer shrink-0 shadow-xs"
                 >
-                  {!workspaceBar.canCreate ? (
-                    <Lock className="w-3.5 h-3.5" />
-                  ) : (
-                    <Plus className="w-3.5 h-3.5" />
-                  )}
-                  <span className="hidden sm:inline">新增</span>
+                  <X className="w-3.5 h-3.5 text-white" />
+                  <span>隱藏</span>
                 </button>
-              </>
-            )}
+              </div>
+            </div>
 
-            {crudModeActive ? (
-              <button
-                type="button"
-                onClick={onRequestToggleCrud}
-                title="存檔並返回乾淨正式頁面"
-                className="h-8 px-2.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+            {/* Floating Card Header + 已購／免費體驗直達 / 核心導覽 / 主檔 / 副檔 Switcher */}
+            <div className="shrink-0 px-4 sm:px-5 py-3.5 border-b border-[#cbd5e1] bg-white flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="text-base sm:text-lg font-extrabold text-black truncate">
+                  主導覽浮貼 AI 產品已購買與免費體驗照片卡片
+                </h2>
+                <p className="text-xs font-bold text-black mt-0.5">
+                  已購買、免費體驗與已過期 AI 產品皆永存主導覽方便查詢 · 可直接新增購買與拖曳／按鈕移動卡片位置 · 點選照片圖卡直達獨立系統首頁
+                </p>
+              </div>
+
+              <div
+                className="inline-flex flex-wrap items-center bg-[#f1f5f9] border border-[#cbd5e1] rounded-lg p-0.5 gap-0.5 shrink-0"
+                role="group"
+                aria-label="浮貼卡片已購直達與主檔副檔切換"
               >
-                <Save className="w-3.5 h-3.5 shrink-0" />
-                <span>存檔</span>
-              </button>
-            ) : (
-              workspaceBar && (
+                {aiProductCards.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFloatingOrderStoreOpen(false);
+                      setFloatingCardTab('ai_store');
+                    }}
+                    className={`h-7 px-2.5 rounded-md text-xs cursor-pointer tabular-nums ${
+                      !floatingOrderStoreOpen && floatingCardTab === 'ai_store'
+                        ? 'bg-[#059669] border border-[#047857] text-white font-extrabold shadow-xs'
+                        : 'text-black font-bold hover:bg-[#e2e8f0]'
+                    }`}
+                  >
+                    已購／免費體驗直達 ({aiProductCards.length})
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={onRequestToggleCrud}
-                  title="頁面修改（需輸入密碼解鎖）"
-                  className="hidden md:inline-flex h-8 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 hover:border-amber-500/70 text-amber-300 text-xs font-semibold items-center gap-1 whitespace-nowrap cursor-pointer"
+                  onClick={() => {
+                    setFloatingOrderStoreOpen(false);
+                    setFloatingCardTab('core');
+                  }}
+                  className={`h-7 px-2.5 rounded-md text-xs cursor-pointer tabular-nums ${
+                    !floatingOrderStoreOpen &&
+                    (floatingCardTab === 'core' ||
+                      (floatingCardTab === 'ai_store' && aiProductCards.length === 0))
+                      ? 'bg-[#4f46e5] border border-[#4338ca] text-white font-extrabold shadow-xs'
+                      : 'text-black font-bold hover:bg-[#e2e8f0]'
+                  }`}
                 >
-                  <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span>頁面修改</span>
-                  <Lock className="w-3 h-3 opacity-80" />
+                  核心導覽 (6)
                 </button>
-              )
+                {moduleCards.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFloatingOrderStoreOpen(false);
+                        setFloatingCardTab('master');
+                      }}
+                      className={`h-7 px-2.5 rounded-md text-xs cursor-pointer tabular-nums ${
+                        !floatingOrderStoreOpen && floatingCardTab === 'master'
+                          ? 'bg-[#0284c7] border border-[#0369a1] text-white font-extrabold shadow-xs'
+                          : 'text-black font-bold hover:bg-[#e2e8f0]'
+                      }`}
+                    >
+                      主檔 ({totalMasterCount})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFloatingOrderStoreOpen(false);
+                        setFloatingCardTab('detail');
+                      }}
+                      className={`h-7 px-2.5 rounded-md text-xs cursor-pointer tabular-nums ${
+                        !floatingOrderStoreOpen && floatingCardTab === 'detail'
+                          ? 'bg-[#d97706] border border-[#b45309] text-white font-extrabold shadow-xs'
+                          : 'text-black font-bold hover:bg-[#e2e8f0]'
+                      }`}
+                    >
+                      副檔 ({totalDetailCount})
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Inline Search Bar inside Floating Card Panel (搜尋完仍保留本頁面) */}
+            {floatingSearchOpen && !floatingOrderStoreOpen && (
+              <div className="shrink-0 px-4 sm:px-5 py-2.5 border-b border-[#cbd5e1] bg-[#f8fafc] flex items-center gap-2">
+                <div className="flex-1 flex items-center gap-2 h-9 px-3 rounded-lg bg-white border-2 border-[#0284c7] shadow-xs">
+                  <Search className="w-4 h-4 text-[#0284c7] shrink-0" />
+                  <input
+                    type="text"
+                    value={floatingSearchTerm}
+                    onChange={(e) => setFloatingSearchTerm(e.target.value)}
+                    placeholder="搜尋 AI 產品名稱、說明、主檔或副檔關鍵字..."
+                    autoFocus
+                    className="w-full bg-white text-black text-xs sm:text-sm font-bold focus:outline-none"
+                  />
+                  {floatingSearchTerm && (
+                    <button
+                      type="button"
+                      onClick={() => setFloatingSearchTerm('')}
+                      aria-label="清除搜尋"
+                      className="px-2 py-0.5 rounded bg-[#e2e8f0] hover:bg-[#cbd5e1] text-black text-[11px] font-extrabold cursor-pointer shrink-0"
+                    >
+                      清除
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFloatingSearchTerm('');
+                    setFloatingSearchOpen(false);
+                  }}
+                  className="h-9 px-3 rounded-lg bg-[#334155] hover:bg-[#1e293b] text-white text-xs font-extrabold whitespace-nowrap cursor-pointer shrink-0"
+                >
+                  收合搜尋
+                </button>
+              </div>
             )}
 
-            {/* RIGHT THREE-LINE [☰] -> Right Workspace Detail Drawer (or Display Settings Drawer) */}
-            <button
-              type="button"
-              onClick={handleRightHamburgerClick}
-              aria-label={
-                workspaceBar
-                  ? workspaceBar.rightDrawerOpen
-                    ? '關閉右側工作區細節抽屜'
-                    : '開啟右側工作區細節抽屜'
-                  : '開啟右側顯示與版面抽屜'
-              }
-              aria-expanded={workspaceBar ? workspaceBar.rightDrawerOpen : undefined}
-              title={
-                workspaceBar
-                  ? '右側三條線：AI 選單、雲端同步、LINE 分享、字體與圖片格式'
-                  : '右側三條線：版面預覽、字體與分享設定'
-              }
-              className={`w-9 h-9 rounded-lg border flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-                workspaceBar?.rightDrawerOpen
-                  ? 'bg-emerald-600/20 border-emerald-500 text-emerald-300'
-                  : 'bg-slate-900 hover:bg-slate-800 border-slate-700 hover:border-slate-500 text-slate-100'
-              }`}
-            >
-              {workspaceBar?.rightDrawerOpen ? (
-                <X className="w-4 h-4" />
+            {/* Floating Photo-Card Scrollable Grid Body (or In-Panel AI 購買選單) */}
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain scroll-smooth p-4 sm:p-5 bg-[#f8fafc] [scrollbar-gutter:stable]">
+              {floatingOrderStoreOpen && workspaceBar.renderOrderStore ? (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-white border-2 border-[#059669] shadow-xs">
+                    <div className="text-xs sm:text-sm font-extrabold text-black">
+                      AI 購買選單（完成體驗開通或選購後，仍保留本頁面與背景工作區）
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setFloatingOrderStoreOpen(false)}
+                      className="h-8 px-3 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-xs font-extrabold whitespace-nowrap cursor-pointer"
+                    >
+                      ← 返回照片卡片
+                    </button>
+                  </div>
+                  <div className="rounded-2xl overflow-hidden bg-slate-950 border border-slate-800 p-3 sm:p-4 text-slate-100">
+                    {workspaceBar.renderOrderStore()}
+                  </div>
+                </div>
+              ) : floatingCardTab === 'ai_store' && aiProductCards.length > 0 ? (
+                <FloatingAiProductCardsPanel
+                  cards={aiProductCards}
+                  memberMid={workspaceBar.memberMid || session.userId}
+                  searchTerm={floatingSearchTerm}
+                  onClearSearch={() => setFloatingSearchTerm('')}
+                  onCardNavigate={(prod) => {
+                    setFloatingNavOpen(false);
+                    setLeftDrawerOpen(false);
+                    prod.onClick();
+                  }}
+                  onOpenFullOrderStore={
+                    workspaceBar.renderOrderStore
+                      ? () => setFloatingOrderStoreOpen(true)
+                      : () => workspaceBar.onSelectSys('ORDER_STORE')
+                  }
+                  onAfterPurchaseOrSync={workspaceBar.onAfterPurchaseOrSync}
+                  onNotify={workspaceBar.onNotify}
+                />
+              ) : floatingCardTab === 'core' ||
+                (floatingCardTab === 'ai_store' && aiProductCards.length === 0) ? (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-3.5 pb-2">
+                  {[
+                    {
+                      id: 'ORDER_STORE',
+                      title: 'AI 產品免費體驗（AI 購買選單）',
+                      desc: '30 天免費體驗與全部 AI 軟體訂購開通',
+                      countLabel: '30天免費體驗',
+                      badgeTone: 'bg-[#d97706] text-white border-[#b45309]',
+                      imageUrl: resolveAiModuleCoverImage('BREAKFAST'),
+                      isActive: workspaceBar.activeSys === 'ORDER_STORE',
+                      disabled: false,
+                      onClick: () => {
+                        if (workspaceBar.renderOrderStore) {
+                          setFloatingOrderStoreOpen(true);
+                        } else {
+                          workspaceBar.onSelectSys('ORDER_STORE');
+                        }
+                      },
+                    },
+                    {
+                      id: 'AI_MENU',
+                      title: 'AI選單',
+                      desc: '全部 AI 視覺圖卡快選與行業系統',
+                      countLabel: `${workspaceBar.totalCount} 筆`,
+                      badgeTone: 'bg-[#0284c7] text-white border-[#0369a1]',
+                      imageUrl: resolveAiModuleCoverImage('GROCERY'),
+                      isActive: workspaceBar.aiMenuOpen || workspaceBar.activeSys === 'ALL',
+                      disabled: false,
+                      onClick: () => {
+                        setFloatingNavOpen(false);
+                        setLeftDrawerOpen(false);
+                        workspaceBar.onToggleAiMenu();
+                      },
+                    },
+                    {
+                      id: 'TODO_BOARD',
+                      title:
+                        workspaceBar.overdueTodoCount > 0
+                          ? `待辦 (${workspaceBar.overdueTodoCount}逾期)`
+                          : `待辦 (${workspaceBar.todoCount})`,
+                      desc: '個人待辦任務拖曳看板與逾期提醒',
+                      countLabel:
+                        workspaceBar.overdueTodoCount > 0
+                          ? `${workspaceBar.overdueTodoCount} 逾期`
+                          : `${workspaceBar.todoCount} 筆`,
+                      badgeTone:
+                        workspaceBar.overdueTodoCount > 0
+                          ? 'bg-[#e11d48] text-white border-[#be123c]'
+                          : 'bg-[#0284c7] text-white border-[#0369a1]',
+                      imageUrl: resolveAiModuleCoverImage('ELDER'),
+                      isActive:
+                        !workspaceBar.aiMenuOpen &&
+                        (workspaceBar.activeSys === 'TODO_BOARD' ||
+                          workspaceBar.activeSys === 'TODO_M' ||
+                          workspaceBar.activeSys === 'TODO_T'),
+                      disabled: false,
+                      onClick: () => {
+                        setFloatingNavOpen(false);
+                        setLeftDrawerOpen(false);
+                        workspaceBar.onSelectSys('TODO_BOARD');
+                      },
+                    },
+                    {
+                      id: 'BOOKING',
+                      title: `預約 (${workspaceBar.bookingCount})`,
+                      desc: 'AI 個人預約時段與客戶排程管理',
+                      countLabel: `${workspaceBar.bookingCount} 筆`,
+                      badgeTone: 'bg-[#059669] text-white border-[#047857]',
+                      imageUrl: resolveAiModuleCoverImage('TCM'),
+                      isActive: !workspaceBar.aiMenuOpen && workspaceBar.activeSys === 'BOOKING',
+                      disabled: false,
+                      onClick: () => {
+                        setFloatingNavOpen(false);
+                        setLeftDrawerOpen(false);
+                        workspaceBar.onSelectSys('BOOKING');
+                      },
+                    },
+                    {
+                      id: 'CREATE',
+                      title: '新增',
+                      desc: workspaceBar.canCreate
+                        ? '快速新增目前模組專屬紀錄資料'
+                        : '此 AI 軟體未續約，僅供查看舊資料',
+                      countLabel: workspaceBar.canCreate ? '立即新增' : '已鎖定',
+                      badgeTone: workspaceBar.canCreate
+                        ? 'bg-[#059669] text-white border-[#047857]'
+                        : 'bg-[#475569] text-white border-[#334155]',
+                      imageUrl: resolveAiModuleCoverImage('EVENT'),
+                      isActive: false,
+                      disabled: !workspaceBar.canCreate,
+                      onClick: () => {
+                        if (!workspaceBar.canCreate) return;
+                        setFloatingNavOpen(false);
+                        setLeftDrawerOpen(false);
+                        workspaceBar.onCreateRecord();
+                      },
+                    },
+                    {
+                      id: 'CRUD',
+                      title: crudModeActive ? '存檔（結束頁面修改）' : '頁面修改',
+                      desc: crudModeActive
+                        ? '儲存修改並返回乾淨正式頁面'
+                        : '密碼解鎖 CRUD、底色主題與選單排序',
+                      countLabel: crudModeActive ? '修改中' : '密碼解鎖',
+                      badgeTone: 'bg-[#d97706] text-white border-[#b45309]',
+                      imageUrl: resolveAiModuleCoverImage('CONTACT'),
+                      isActive: crudModeActive,
+                      disabled: false,
+                      onClick: () => {
+                        setFloatingNavOpen(false);
+                        setLeftDrawerOpen(false);
+                        onRequestToggleCrud();
+                      },
+                    },
+                  ]
+                    .filter(
+                      (card) =>
+                        !normalizedFloatingQuery ||
+                        card.title.toLowerCase().includes(normalizedFloatingQuery) ||
+                        card.desc.toLowerCase().includes(normalizedFloatingQuery)
+                    )
+                    .map((card) => (
+                    <button
+                      key={card.id}
+                      type="button"
+                      disabled={card.disabled}
+                      onClick={card.onClick}
+                      className={`group relative rounded-xl overflow-hidden border-2 text-left transition-all flex flex-col bg-white shadow-sm ${
+                        card.disabled
+                          ? 'opacity-55 border-[#cbd5e1] cursor-not-allowed'
+                          : card.isActive
+                            ? 'border-[#059669] ring-2 ring-emerald-400/50 shadow-md cursor-pointer'
+                            : 'border-[#cbd5e1] hover:border-[#059669] hover:shadow-md hover:-translate-y-0.5 cursor-pointer'
+                      }`}
+                    >
+                      <div className="relative w-full aspect-[4/3] bg-[#e2e8f0] overflow-hidden">
+                        <img
+                          src={card.imageUrl}
+                          alt={card.title}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                        <span
+                          className={`absolute top-2 right-2 px-2 py-0.5 rounded-md border text-[10px] font-extrabold tabular-nums shadow-sm ${card.badgeTone}`}
+                        >
+                          {card.countLabel}
+                        </span>
+                      </div>
+                      <div className="p-2.5 sm:p-3 bg-white border-t border-[#e2e8f0] flex-1 flex flex-col justify-center">
+                        <div className="text-xs sm:text-sm font-extrabold text-black leading-snug truncate">
+                          {card.title}
+                        </div>
+                        <div className="text-[11px] font-bold text-black mt-0.5 line-clamp-1">
+                          {card.desc}
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
               ) : (
-                <Menu className="w-4 h-4" />
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 pb-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFloatingNavOpen(false);
+                      workspaceBar.onSelectSys('ALL');
+                    }}
+                    className={`group relative rounded-xl overflow-hidden border-2 text-left transition-all flex flex-col bg-white shadow-sm cursor-pointer ${
+                      workspaceBar.activeSys === 'ALL'
+                        ? 'border-[#059669] ring-2 ring-emerald-400/50 shadow-md'
+                        : 'border-[#cbd5e1] hover:border-[#059669] hover:shadow-md hover:-translate-y-0.5'
+                    }`}
+                  >
+                    <div className="relative w-full aspect-[4/3] bg-[#e2e8f0] overflow-hidden">
+                      <img
+                        src={resolveAiModuleCoverImage('ALL')}
+                        alt="全部模組"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                      />
+                      <span className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-[#059669] border border-[#047857] text-white text-[11px] font-extrabold tabular-nums shadow-sm">
+                        {workspaceBar.totalCount} 筆
+                      </span>
+                    </div>
+                    <div className="p-2.5 bg-white border-t border-[#e2e8f0]">
+                      <div className="text-sm font-extrabold text-black truncate">全部總覽</div>
+                      <div className="text-[11px] font-bold text-black truncate">
+                        跨模組即時紀錄小計
+                      </div>
+                    </div>
+                  </button>
+
+                  {filteredModuleCards.map((mod) => {
+                    const isMaster = floatingCardTab === 'master';
+                    const targetKey = isMaster ? mod.masterKey : mod.detailKey;
+                    const label = isMaster ? mod.masterLabel : mod.detailLabel;
+                    const count = isMaster ? mod.masterCount : mod.detailCount;
+                    const isActive = workspaceBar.activeSys === targetKey;
+                    return (
+                      <button
+                        key={`${mod.baseKey}-${floatingCardTab}`}
+                        type="button"
+                        onClick={() => {
+                          setFloatingNavOpen(false);
+                          if (workspaceBar.onSelectModuleKey) {
+                            workspaceBar.onSelectModuleKey(targetKey);
+                          } else {
+                            workspaceBar.onSelectSys('ALL');
+                          }
+                        }}
+                        className={`group relative rounded-xl overflow-hidden border-2 text-left transition-all flex flex-col bg-white shadow-sm cursor-pointer ${
+                          isActive
+                            ? 'border-[#059669] ring-2 ring-emerald-400/50 shadow-md'
+                            : 'border-[#cbd5e1] hover:border-[#0284c7] hover:shadow-md hover:-translate-y-0.5'
+                        }`}
+                      >
+                        <div className="relative w-full aspect-[4/3] bg-[#e2e8f0] overflow-hidden">
+                          <img
+                            src={mod.imageUrl}
+                            alt={label}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                          <span
+                            className={`absolute top-2 right-2 px-2 py-0.5 rounded-md border text-[11px] font-extrabold tabular-nums shadow-sm ${
+                              isMaster
+                                ? 'bg-[#0284c7] border-[#0369a1] text-white'
+                                : 'bg-[#d97706] border-[#b45309] text-white'
+                            }`}
+                          >
+                            {count} 筆
+                          </span>
+                        </div>
+                        <div className="p-2.5 bg-white border-t border-[#e2e8f0]">
+                          <div className="text-sm font-extrabold text-black truncate">{mod.title}</div>
+                          <div className="text-[11px] font-bold text-black truncate">{label}</div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               )}
-            </button>
+            </div>
           </div>
         </div>
-      </header>
+      )}
 
       {/* ================= LEFT THREE-LINE [☰] CATEGORIZED DETAIL DRAWER ================= */}
       <div
         onClick={() => setLeftDrawerOpen(false)}
         aria-hidden={!leftDrawerOpen}
-        className={`fixed inset-0 bg-black/55 backdrop-blur-[2px] z-50 transition-opacity duration-200 ${
+        className={`fixed inset-0 bg-black/55 backdrop-blur-[2px] z-[59] transition-opacity duration-200 ${
           leftDrawerOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
       />
       <aside
         aria-label="左側系統選單與細節收納抽屜"
-        className={`fixed inset-y-0 left-0 z-50 w-[310px] max-w-[88vw] bg-slate-900 border-r border-slate-800 text-slate-100 shadow-2xl flex flex-col transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+        className={`fixed inset-y-0 left-0 z-[60] w-[310px] max-w-[88vw] bg-slate-900 border-r border-slate-800 text-slate-100 shadow-2xl flex flex-col transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] ${
           leftDrawerOpen ? 'translate-x-0 pointer-events-auto' : '-translate-x-full pointer-events-none'
         }`}
       >
@@ -640,10 +1201,10 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
                     setLeftDrawerOpen(false);
                     onOpenSettingsDrawer();
                   }}
-                  className="w-full h-9 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold flex items-center gap-2 cursor-pointer"
+                  className="w-full h-9 px-3 rounded-lg bg-[#4f46e5] hover:bg-[#4338ca] border border-[#3730a3] text-white text-xs font-extrabold flex items-center gap-2 cursor-pointer"
                 >
-                  <Monitor className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                  <span>版面預覽（手機／平板／桌機）與分享</span>
+                  <Monitor className="w-3.5 h-3.5 text-white shrink-0" />
+                  <span className="truncate">企業智能雲端平台・功能與顯示設定</span>
                 </button>
               </div>
             )}

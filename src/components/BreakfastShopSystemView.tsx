@@ -78,7 +78,6 @@ import { BreakfastPosKitchenTab } from './BreakfastPosKitchenTab';
 import { BreakfastPosCheckoutTab } from './BreakfastPosCheckoutTab';
 import { BreakfastPosInventoryTab } from './BreakfastPosInventoryTab';
 import { LightBoxCameraStudioView } from './LightBoxCameraStudioView';
-import { SystemLightBoxShowcaseStrip } from './lightbox/SystemLightBoxShowcaseStrip';
 import {
   NATIVE_PUBLISHED_EVENT,
   compressLightBoxPhotoToDataUrl,
@@ -2354,18 +2353,6 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
                   mode: 'dishCover',
                   returnLabel: `${previewShopName}・菜品封面照`,
                   onDishPhotoCaptured: onCaptured,
-                })
-              }
-            />
-
-            <SystemLightBoxShowcaseStrip
-              systemId="breakfast_pos"
-              systemLabel={`${previewShopName} POS 主頁`}
-              isLightTheme={activeThemeMeta.isLight}
-              onOpenLightBox={() =>
-                setLightBoxModal({
-                  mode: 'main',
-                  returnLabel: `${previewShopName} POS 主頁`,
                 })
               }
             />

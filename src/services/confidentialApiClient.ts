@@ -49,7 +49,7 @@ export interface SheetSchemaDoc {
 // 僅保存在 JS 模組閉包記憶體中（絕不寫入 localStorage/sessionStorage），解決 Google 協作平台等跨網域 iframe 封鎖第三方 Cookie 問題
 let memorySessionToken: string | null = null;
 
-function buildAuthHeaders(extra?: Record<string, string>): Record<string, string> {
+export function buildAuthHeaders(extra?: Record<string, string>): Record<string, string> {
   const headers: Record<string, string> = { ...(extra || {}) };
   if (memorySessionToken) {
     headers['Authorization'] = `Bearer ${memorySessionToken}`;
@@ -331,85 +331,219 @@ export async function apiSaveAndTestHqGasBridge(params: {
   }
 }
 
-export async function apiDownloadHqProjectZip(): Promise<{
-  ok: boolean;
-  fileCount?: number;
-  error?: string;
-}> {
-  try {
-    const res = await fetch(`/api/hq/download-project-zip?t=${Date.now()}`, {
-      method: 'GET',
-      headers: buildAuthHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-    });
-    if (!res.ok) {
-      let msg = '僅限總部授權人員下載整包專案原始碼';
-      try {
-        const data = await res.json();
-        if (data?.error) msg = data.error;
-      } catch {
-        // ignore json parse failure
-      }
-      return { ok: false, error: msg };
-    }
-    const fileCountHeader = res.headers.get('X-Exported-File-Count');
-    const fileCount = fileCountHeader ? Number(fileCountHeader) : undefined;
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'erp-saas-system-v3.8.zip';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-    return { ok: true, fileCount };
-  } catch {
-    return { ok: false, error: '下載專案壓縮檔失敗，請稍後再試' };
-  }
+export interface HqArchiveDownloadProgress {
+  loadedBytes: number;
+  totalBytes: number;
+  percent: number;
+  chunkIndex: number;
+  totalChunks: number;
 }
 
-export async function apiDownloadHqGitHubPartZip(part: 1 | 2): Promise<{
+type HqArchiveKind = 'full' | 'part1' | 'part2' | 'part3' | 'breakfast';
+
+async function downloadHqArchiveChunked(
+  kind: HqArchiveKind,
+  fallbackError: string,
+  onProgress?: (progress: HqArchiveDownloadProgress) => void
+): Promise<{
   ok: boolean;
   fileCount?: number;
   filename?: string;
+  totalBytes?: number;
   error?: string;
 }> {
   try {
-    const res = await fetch(`/api/hq/download-github-part/${part}?t=${Date.now()}`, {
-      method: 'GET',
-      headers: buildAuthHeaders(),
+    const initRes = await fetch(`/api/hq/download-archive-init?t=${Date.now()}`, {
+      method: 'POST',
+      headers: buildAuthHeaders({
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      }),
       credentials: 'include',
       cache: 'no-store',
+      body: JSON.stringify({ kind }),
     });
-    if (!res.ok) {
-      let msg = '僅限總部授權人員下載 GitHub 分批壓縮檔';
+    if (!initRes.ok) {
+      let msg = fallbackError;
       try {
-        const data = await res.json();
+        const data = await initRes.json();
         if (data?.error) msg = data.error;
       } catch {
         // ignore json parse failure
       }
       return { ok: false, error: msg };
     }
-    const fileCountHeader = res.headers.get('X-Exported-File-Count');
-    const fileCount = fileCountHeader ? Number(fileCountHeader) : undefined;
-    const filename =
-      part === 1 ? 'github-part1-code-v3.8.zip' : 'github-part2-images-v3.8.zip';
-    const blob = await res.blob();
+
+    const meta = (await initRes.json()) as {
+      ok?: boolean;
+      token?: string;
+      filename?: string;
+      fileCount?: number;
+      totalBytes?: number;
+      totalChunks?: number;
+      error?: string;
+    };
+
+    if (!meta?.ok || !meta.token || !meta.filename || !meta.totalChunks || !meta.totalBytes) {
+      return { ok: false, error: meta?.error || fallbackError };
+    }
+
+    const chunks: ArrayBuffer[] = [];
+    let loadedBytes = 0;
+
+    for (let i = 0; i < meta.totalChunks; i++) {
+      let chunkBuf: ArrayBuffer | null = null;
+      let lastErr = '';
+
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const chunkRes = await fetch(
+            `/api/hq/download-archive-chunk/${encodeURIComponent(meta.token)}/${i}?t=${Date.now()}`,
+            {
+              method: 'GET',
+              headers: buildAuthHeaders(),
+              credentials: 'include',
+              cache: 'no-store',
+            }
+          );
+          if (!chunkRes.ok) {
+            let errMsg = `HTTP ${chunkRes.status}`;
+            try {
+              const errJson = await chunkRes.json();
+              if (errJson?.error) errMsg = errJson.error;
+            } catch {
+              // ignore non-json error body
+            }
+            lastErr = errMsg;
+            if (chunkRes.status === 401 || chunkRes.status === 403 || chunkRes.status === 404) {
+              return { ok: false, error: errMsg };
+            }
+            continue;
+          }
+          chunkBuf = await chunkRes.arrayBuffer();
+          break;
+        } catch (err: any) {
+          lastErr = err?.message || '網路分片傳輸中斷';
+        }
+      }
+
+      if (!chunkBuf) {
+        return {
+          ok: false,
+          error: `下載分片 (${i + 1}/${meta.totalChunks}) 失敗：${lastErr || '請稍後再試'}`,
+        };
+      }
+
+      chunks.push(chunkBuf);
+      loadedBytes += chunkBuf.byteLength;
+      onProgress?.({
+        loadedBytes,
+        totalBytes: meta.totalBytes,
+        percent: Math.min(100, Math.round((loadedBytes / meta.totalBytes) * 100)),
+        chunkIndex: i + 1,
+        totalChunks: meta.totalChunks,
+      });
+    }
+
+    if (loadedBytes !== meta.totalBytes) {
+      return {
+        ok: false,
+        error: `檔案完整性驗證未通過（預期 ${meta.totalBytes} bytes，實收 ${loadedBytes} bytes），請重新下載`,
+      };
+    }
+
+    const blob = new Blob(chunks, { type: 'application/zip' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = filename;
+    a.download = meta.filename;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-    return { ok: true, fileCount, filename };
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+
+    return {
+      ok: true,
+      fileCount: meta.fileCount,
+      filename: meta.filename,
+      totalBytes: meta.totalBytes,
+    };
   } catch {
-    return { ok: false, error: '下載 GitHub 分批壓縮檔失敗，請稍後再試' };
+    return { ok: false, error: fallbackError };
   }
+}
+
+export async function apiDownloadHqProjectZip(
+  onProgress?: (progress: HqArchiveDownloadProgress) => void
+): Promise<{
+  ok: boolean;
+  fileCount?: number;
+  filename?: string;
+  totalBytes?: number;
+  error?: string;
+}> {
+  return downloadHqArchiveChunked(
+    'full',
+    '下載專案壓縮檔失敗，請確認已登入總部帳號後再試',
+    onProgress
+  );
+}
+
+export interface HqZipSummary {
+  totalFiles: number;
+  part1Files: number;
+  part2Files: number;
+  part3Files: number;
+  version?: string;
+}
+
+export async function apiFetchHqZipSummary(): Promise<{
+  ok: boolean;
+  summary?: HqZipSummary;
+}> {
+  try {
+    const res = await fetch(`/api/hq/download-zip-summary?t=${Date.now()}`, {
+      method: 'GET',
+      headers: buildAuthHeaders(),
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    if (!res.ok) return { ok: false };
+    const data = await res.json();
+    if (data?.ok) {
+      return {
+        ok: true,
+        summary: {
+          totalFiles: Number(data.totalFiles) || 0,
+          part1Files: Number(data.part1Files) || 0,
+          part2Files: Number(data.part2Files) || 0,
+          part3Files: Number(data.part3Files) || 0,
+          version: data.version,
+        },
+      };
+    }
+    return { ok: false };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function apiDownloadHqGitHubPartZip(
+  part: 1 | 2 | 3,
+  onProgress?: (progress: HqArchiveDownloadProgress) => void
+): Promise<{
+  ok: boolean;
+  fileCount?: number;
+  filename?: string;
+  totalBytes?: number;
+  error?: string;
+}> {
+  const kind: HqArchiveKind = part === 1 ? 'part1' : part === 2 ? 'part2' : 'part3';
+  return downloadHqArchiveChunked(
+    kind,
+    '下載 GitHub 分批壓縮檔失敗，請確認已登入總部帳號後再試',
+    onProgress
+  );
 }
 
 export async function apiDownloadHqGasCode(): Promise<{
@@ -425,7 +559,7 @@ export async function apiDownloadHqGasCode(): Promise<{
       cache: 'no-store',
     });
     if (!res.ok) {
-      let msg = '僅限總部授權人員下載最新版 Code-v3.8.gs';
+      let msg = '僅限總部授權人員下載最新版 Code-v4.0.gs';
       try {
         const data = await res.json();
         if (data?.error) msg = data.error;
@@ -438,54 +572,31 @@ export async function apiDownloadHqGasCode(): Promise<{
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'Code-v3.8.gs';
+    a.download = 'Code-v4.0.gs';
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    setTimeout(() => URL.revokeObjectURL(url), 15_000);
     return { ok: true, bytes: blob.size };
   } catch {
-    return { ok: false, error: '下載最新版 Code-v3.8.gs 失敗，請稍後再試' };
+    return { ok: false, error: '下載最新版 Code-v4.0.gs 失敗，請稍後再試' };
   }
 }
 
-export async function apiDownloadStandaloneBreakfastPosZip(): Promise<{
+export async function apiDownloadStandaloneBreakfastPosZip(
+  onProgress?: (progress: HqArchiveDownloadProgress) => void
+): Promise<{
   ok: boolean;
   fileCount?: number;
+  filename?: string;
+  totalBytes?: number;
   error?: string;
 }> {
-  try {
-    const res = await fetch(`/api/hq/download-breakfast-pos-zip?t=${Date.now()}`, {
-      method: 'GET',
-      headers: buildAuthHeaders(),
-      credentials: 'include',
-      cache: 'no-store',
-    });
-    if (!res.ok) {
-      let msg = '請先以總部管理員身分登入，再下載獨立早餐店 POS 客製樣本 (.zip)';
-      try {
-        const data = await res.json();
-        if (data?.error) msg = data.error;
-      } catch {
-        // ignore json parse failure
-      }
-      return { ok: false, error: msg };
-    }
-    const fileCountHeader = res.headers.get('X-Exported-File-Count');
-    const fileCount = fileCountHeader ? Number(fileCountHeader) : undefined;
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'breakfast-pos-standalone-template.zip';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 1500);
-    return { ok: true, fileCount };
-  } catch {
-    return { ok: false, error: '下載獨立早餐店 POS 客製樣本失敗，請稍後再試' };
-  }
+  return downloadHqArchiveChunked(
+    'breakfast',
+    '請先以總部管理員身分登入，再下載獨立早餐店 POS 客製樣本 (.zip)',
+    onProgress
+  );
 }
 
 export async function apiPublishBreakfastPosMasterDefault(

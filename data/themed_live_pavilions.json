@@ -1,0 +1,257 @@
+{
+  "sportsMatch": {
+    "matchTitle": "幸福社區秋季友誼聯賽・長青與青壯組交流賽",
+    "sportType": "羽球／社區棒壘球／長青木球",
+    "venue": "市立河濱綜合運動公園 A 場地",
+    "homeTeam": "幸福里飛鷹隊",
+    "awayTeam": "仁愛校隊聯軍",
+    "homeScore": 18,
+    "awayScore": 16,
+    "periodLabel": "第 2 局 決勝階段",
+    "roomId": "PAV-SPORTS-8801"
+  },
+  "sportsSponsors": [
+    {
+      "id": "sp-1",
+      "brandName": "老街古早味茶行",
+      "tier": "賽事冠名",
+      "slogan": "在地好茶力挺社區球賽・現場出示會員享買一送一",
+      "amount": 12000,
+      "createdAt": "2026-12-17T02:22:14.926Z"
+    },
+    {
+      "id": "sp-2",
+      "brandName": "健安骨科物理治療所",
+      "tier": "場邊看板",
+      "slogan": "守護長青木球與校隊選手運動健康",
+      "amount": 5000,
+      "createdAt": "2026-12-17T02:22:14.926Z"
+    }
+  ],
+  "sportsCheers": [
+    {
+      "id": "ch-1",
+      "supporterName": "王媽媽（親友團）",
+      "teamSide": "home",
+      "teamName": "幸福里飛鷹隊",
+      "amount": 500,
+      "message": "阿明加油！全里鄉親都在線上看你們打球！",
+      "createdAt": "2026-12-17T02:22:14.926Z"
+    },
+    {
+      "id": "ch-2",
+      "supporterName": "林學長",
+      "teamSide": "away",
+      "teamName": "仁愛校隊聯軍",
+      "amount": 300,
+      "message": "學弟妹守備超穩，賽後請大家喝飲料！",
+      "createdAt": "2026-12-17T02:22:14.926Z"
+    }
+  ],
+  "buskerStage": {
+    "artistName": "阿哲吉他 & 薩克斯風二重奏",
+    "artType": "駐唱・薩克斯風・經典金曲點唱",
+    "location": "淡水金色水岸 2 號廣場",
+    "statusNote": "現場路人掃碼與線上會員同步點歌打賞中，每首皆現場即興獻唱！",
+    "roomId": "PAV-BUSKER-8802"
+  },
+  "buskerRequests": [
+    {
+      "id": "br-1",
+      "patronName": "河岸散步的陳小姐",
+      "isOnSiteQr": true,
+      "requestTitle": "月亮代表我的心（薩克斯風獨奏版）",
+      "dedication": "送給今晚一起來散步的爸媽，結婚 35 週年快樂！",
+      "tipAmount": 300,
+      "status": "performing",
+      "createdAt": "2026-12-17T02:22:14.926Z"
+    },
+    {
+      "id": "br-2",
+      "patronName": "線上會員・張先生",
+      "isOnSiteQr": false,
+      "requestTitle": "望春風＋雨夜花組曲",
+      "dedication": "在家陪阿公看直播聽老歌，超有現場氣氛！",
+      "tipAmount": 500,
+      "status": "queued",
+      "createdAt": "2026-12-17T02:22:14.926Z"
+    }
+  ],
+  "adoptionTargets": [
+    {
+      "id": "bot-1",
+      "pavilion": "botanical",
+      "name": "玉井 25 年老欉愛文芒果樹 #A-12",
+      "subtitle": "果樹年度契作・專屬掛牌・熟成產地直送宅配",
+      "location": "台南玉井向陽果園 2 號坡",
+      "planLabel": "果樹契作（保底 20 斤宅配）",
+      "monthlyOrUnitFee": 3600,
+      "progressPercent": 72,
+      "progressCaption": "套袋熟成期・預計 6 月中旬開採宅配",
+      "specLines": [
+        "每日 09:00 / 16:00 陽光巡園直播",
+        "專屬認養木牌掛樹留念",
+        "熟成鮮採免運低溫宅配到府"
+      ],
+      "roomId": "PAV-BOTANICAL-8803",
+      "adopterCount": 14,
+      "supportTotal": 50400
+    },
+    {
+      "id": "bot-2",
+      "pavilion": "botanical",
+      "name": "職人真柏小品盆栽・溫室代養區 #B-08",
+      "subtitle": "盆栽職人代養・定期修剪直播教學・隨時預約帶回",
+      "location": "彰化田尾雲端溫室植物園",
+      "planLabel": "溫室代養方案（季繳）",
+      "monthlyOrUnitFee": 1200,
+      "progressPercent": 85,
+      "progressCaption": "樹勢健康翠綠・本月已完成換土整枝",
+      "specLines": [
+        "自動溫濕度控管＋職人澆水紀錄",
+        "每週直播展示修剪與葉面保養",
+        "可隨時預約園區現場賞樹或宅配到家"
+      ],
+      "roomId": "PAV-BOTANICAL-8803",
+      "adopterCount": 9,
+      "supportTotal": 10800
+    },
+    {
+      "id": "bot-3",
+      "pavilion": "botanical",
+      "name": "東勢高山甜蜜茂谷柑果樹 #C-05",
+      "subtitle": "無毒友善農法・冬季鮮甜收成禮盒宅配",
+      "location": "台中東勢山城友善果園",
+      "planLabel": "冬季收成契作（15 斤禮盒）",
+      "monthlyOrUnitFee": 2800,
+      "progressPercent": 90,
+      "progressCaption": "轉色甜度達 13 度・即將開採分裝",
+      "specLines": [
+        "產銷履歷與草生栽培實況透明",
+        "春節前鮮採直送親友送禮首選",
+        "支援企業／里鄰團購共同認養"
+      ],
+      "roomId": "PAV-BOTANICAL-8803",
+      "adopterCount": 18,
+      "supportTotal": 50400
+    },
+    {
+      "id": "pet-1",
+      "pavilion": "pet",
+      "name": "豆豆（3 歲赤柴・親人溫馴）",
+      "subtitle": "合法動保協會中途・已完成晶片植入、絕育與年度疫苗",
+      "location": "新北陽光公益動保園區（合法立案）",
+      "planLabel": "公益認養媒合／月度飼料助養",
+      "monthlyOrUnitFee": 500,
+      "progressPercent": 78,
+      "progressCaption": "本月愛心鮮食與保健存糧已達 78%",
+      "specLines": [
+        "合規動保團體媒合・免費預約互動家訪",
+        "愛心飼料贊助全程開立公益收據與直播餵食",
+        "VIP 助養人享專屬 1 對 1 視訊探視時段"
+      ],
+      "roomId": "PAV-PET-8804",
+      "adopterCount": 22,
+      "supportTotal": 14500
+    },
+    {
+      "id": "pet-2",
+      "pavilion": "pet",
+      "name": "橘子奶奶（6 歲溫柔橘貓・愛曬太陽）",
+      "subtitle": "合法貓咪中途之家・已絕育除蟲・適合安靜家庭陪伴",
+      "location": "桃園暖心貓咪公益庇護園",
+      "planLabel": "公益認養媒合／罐頭醫療贊助",
+      "monthlyOrUnitFee": 300,
+      "progressPercent": 64,
+      "progressCaption": "本月腎臟保健主食罐募集進度 64%",
+      "specLines": [
+        "獸醫健檢報告公開透明",
+        "每日下午陽光草皮與貓跳台實況直播",
+        "可線上預約 VIP 視訊探視與現場互動"
+      ],
+      "roomId": "PAV-PET-8804",
+      "adopterCount": 16,
+      "supportTotal": 8400
+    },
+    {
+      "id": "aq-1",
+      "pavilion": "aquarium",
+      "name": "墾丁軸孔珊瑚復育株・礁盤編號 #CORAL-19",
+      "subtitle": "海洋生態復育認養・每月水下攝影量測成長公分數",
+      "location": "南台灣海洋生態復育水族園區",
+      "planLabel": "珊瑚生態復育守護（年度）",
+      "monthlyOrUnitFee": 1500,
+      "progressPercent": 68,
+      "progressCaption": "水溫 25.4°C · 鹽度 34.5 ppt · 珊瑚蟲伸展良好",
+      "specLines": [
+        "專屬生態復育證書與海底編號掛牌",
+        "24 小時高清珊瑚礁治癒鏡頭直播",
+        "定期海生館專員導覽與水質回報"
+      ],
+      "roomId": "PAV-AQUARIUM-8805",
+      "adopterCount": 31,
+      "supportTotal": 46500
+    },
+    {
+      "id": "aq-2",
+      "pavilion": "aquarium",
+      "name": "昭和三色錦鯉 & 海月水母治癒生態池 #KOI-07",
+      "subtitle": "雲端水族代養・自動循環水質監控・線上餵食互動直播",
+      "location": "宜蘭湧泉生態水族園區",
+      "planLabel": "錦鯉代養／水母缸守護（月繳）",
+      "monthlyOrUnitFee": 600,
+      "progressPercent": 82,
+      "progressCaption": "水溫 22.8°C · pH 7.4 · 每日 11:00 / 17:00 餵食秀",
+      "specLines": [
+        "線上認養專屬錦鯉命名與水下攝影紀錄",
+        "上班族與長輩最愛的療癒水母背景直播",
+        "VIP 認養會員可預約指定鏡頭近距離觀賞"
+      ],
+      "roomId": "PAV-AQUARIUM-8805",
+      "adopterCount": 19,
+      "supportTotal": 15600
+    }
+  ],
+  "adoptionRecords": [
+    {
+      "id": "ad-1",
+      "pavilion": "botanical",
+      "targetId": "bot-1",
+      "targetName": "玉井 25 年老欉愛文芒果樹 #A-12",
+      "actionType": "果樹契作＋收成宅配",
+      "memberName": "陳志明",
+      "phone": "0912-***-678",
+      "amount": 3600,
+      "plaqueOrNote": "掛牌字樣：「陳家平安果樹」",
+      "deliveryOrVisitInfo": "熟成後宅配至台北市大安區",
+      "createdAt": "2026-12-17T02:22:14.926Z"
+    },
+    {
+      "id": "ad-2",
+      "pavilion": "pet",
+      "targetId": "pet-1",
+      "targetName": "豆豆（3 歲赤柴・親人溫馴）",
+      "actionType": "愛心飼料贊助＋VIP 視訊探視",
+      "memberName": "林佩君",
+      "phone": "0928-***-233",
+      "amount": 1000,
+      "plaqueOrNote": "幫豆豆加菜雞肉鮮食餐！",
+      "deliveryOrVisitInfo": "預約本週六 15:00 VIP 視訊探視",
+      "createdAt": "2026-12-17T02:22:14.926Z"
+    },
+    {
+      "id": "ad-3",
+      "pavilion": "aquarium",
+      "targetId": "aq-1",
+      "targetName": "墾丁軸孔珊瑚復育株・礁盤編號 #CORAL-19",
+      "actionType": "珊瑚復育認養守護",
+      "memberName": "吳佳樺",
+      "phone": "0933-***-889",
+      "amount": 1500,
+      "plaqueOrNote": "守護台灣美麗海洋生態",
+      "deliveryOrVisitInfo": "電子復育證書＋水下鏡頭月報",
+      "createdAt": "2026-12-17T02:22:14.926Z"
+    }
+  ],
+  "updatedAt": "2026-12-17T02:22:14.926Z"
+}

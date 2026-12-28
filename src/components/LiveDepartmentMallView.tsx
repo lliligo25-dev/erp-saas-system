@@ -13,6 +13,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  CreditCard,
   Film,
   LayoutGrid,
   Play,
@@ -73,6 +74,7 @@ import {
 import { buildAuthHeaders } from '../services/confidentialApiClient';
 import { OFFICIAL_SHARED_APP_URL } from '../services/rolePortalUrlService';
 import { SessionReplayCenter } from './video/SessionReplayCenter';
+import { PersonalMonthlyBundleModal } from './video/PersonalMonthlyBundleModal';
 import {
   listSessionRecordings,
   subscribeSessionRecordings,
@@ -234,6 +236,7 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
   >('showcase');
   const [recordingCount, setRecordingCount] = useState(0);
   const [replayModalOpen, setReplayModalOpen] = useState(false);
+  const [personalBundleOpen, setPersonalBundleOpen] = useState(false);
 
   useEffect(() => {
     const refreshRecCount = () => {
@@ -913,6 +916,14 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
                       <span>
                         錄影回放專區{recordingCount > 0 ? ` (${recordingCount})` : ''}
                       </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPersonalBundleOpen(true)}
+                      className="px-4 py-2.5 rounded-lg bg-[#D4A553] hover:bg-[#e5b864] text-[#0B0C0E] text-sm font-extrabold whitespace-nowrap shrink-0 transition-colors cursor-pointer inline-flex items-center gap-2 shadow-sm"
+                    >
+                      <CreditCard className="w-4 h-4" />
+                      <span>個人月租合購（會議＋單向直播）</span>
                     </button>
                     <button
                       type="button"
@@ -2256,6 +2267,10 @@ export const LiveDepartmentMallView: React.FC<LiveDepartmentMallViewProps> = ({
         open={replayModalOpen}
         onClose={() => setReplayModalOpen(false)}
         defaultFilter="shopping_live"
+      />
+      <PersonalMonthlyBundleModal
+        open={personalBundleOpen}
+        onClose={() => setPersonalBundleOpen(false)}
       />
     </div>
   );

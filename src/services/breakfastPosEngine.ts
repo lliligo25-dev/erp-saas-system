@@ -31,6 +31,8 @@ export interface BreakfastPosMenuItem {
   imageUrl?: string;
   /** 若由光匣錄影自動建立，儲存本機 IndexedDB 影片 ID 供卡片直接點擊播放 */
   lightBoxVideoId?: string;
+  /** 產品專屬直播或影片網址（支援 YouTube Live / MP4 / WebM，可直接於商品卡片相片框播放） */
+  liveVideoUrl?: string;
   /** 此品項允許顯示的客製加料快選標籤（未設定時顯示全部已啟用快選） */
   allowedModifiers?: string[];
   /** 餐點標準配方（BOM）：點餐／出餐時自動依此扣減進銷存庫存 */

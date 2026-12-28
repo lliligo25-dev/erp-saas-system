@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { Suspense, lazy, useState, useEffect } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useRef } from 'react';
 import { erpEngine } from './services/erpEngine';
 import {
   apiDownloadStandaloneBreakfastPosZip,
@@ -48,6 +48,15 @@ import {
   applyFontPreferencesToDocument,
 } from './services/fontPreferences';
 import {
+  loadScrollbarPreferences,
+  applyScrollbarPreferencesToDocument,
+} from './services/scrollbarPreferences';
+import {
+  loadRestorableBootLayout,
+  patchLastLayoutSnapshot,
+  type StandalonePortalSnapshot,
+} from './services/lastLayoutPersistence';
+import {
   parsePortalFromUrl,
   detectLineInAppBrowser,
   detectMobileUserAgent,
@@ -55,8 +64,9 @@ import {
 import { LineInAppBanner } from './components/LineInAppBanner';
 import { MobileSettingsDrawer } from './components/MobileSettingsDrawer';
 import { MobileDeviceShell, MobilePhonePreset } from './components/MobileDeviceShell';
+import { GlobalAiFloatingCardLauncher } from './components/GlobalAiFloatingCardLauncher';
 import welcomeSplashImg from './assets/images/welcome_splash_1795778610216.jpg';
-import { Search, RotateCcw, ShieldCheck, Menu, Camera } from 'lucide-react';
+import { Search, RotateCcw, ShieldCheck, Menu, Camera, Store, Video, UtensilsCrossed, Mic, BookOpen, Landmark, Trophy, HeartHandshake, Wallet } from 'lucide-react';
 import type { LightBoxErpContext, LightBoxMediaItem } from './services/lightBoxMediaStore';
 import {
   NATIVE_PUBLISHED_EVENT,
@@ -104,6 +114,46 @@ const LightBoxCameraStudioView = lazy(() =>
 const LightBoxLiveRoomView = lazy(() =>
   import('./components/lightbox/LightBoxLiveRoomView').then((m) => ({
     default: m.LightBoxLiveRoomView,
+  }))
+);
+const LiveDepartmentMallView = lazy(() =>
+  import('./components/LiveDepartmentMallView').then((m) => ({
+    default: m.LiveDepartmentMallView,
+  }))
+);
+const ExecutiveBoardroomView = lazy(() =>
+  import('./components/boardroom/ExecutiveBoardroomView').then((m) => ({
+    default: m.ExecutiveBoardroomView,
+  }))
+);
+const StageHostKaraokeSystemView = lazy(() =>
+  import('./components/stagehost/StageHostKaraokeSystemView').then((m) => ({
+    default: m.StageHostKaraokeSystemView,
+  }))
+);
+const AiResearchDocsView = lazy(() =>
+  import('./components/research/AiResearchDocsView').then((m) => ({
+    default: m.AiResearchDocsView,
+  }))
+);
+const CivicOfficeHubView = lazy(() =>
+  import('./components/civic/CivicOfficeHubView').then((m) => ({
+    default: m.CivicOfficeHubView,
+  }))
+);
+const ThemedLivePavilionsHubView = lazy(() =>
+  import('./components/pavilions/ThemedLivePavilionsHubView').then((m) => ({
+    default: m.ThemedLivePavilionsHubView,
+  }))
+);
+const GreetingCardStudioView = lazy(() =>
+  import('./components/greeting/GreetingCardStudioView').then((m) => ({
+    default: m.GreetingCardStudioView,
+  }))
+);
+const FamilyLedgerErpView = lazy(() =>
+  import('./components/familyerp/FamilyLedgerErpView').then((m) => ({
+    default: m.FamilyLedgerErpView,
   }))
 );
 
@@ -166,22 +216,26 @@ function getDefaultTabForRole(role: UserRole): string {
 
 export default function App() {
   const [initialPortalInfo] = useState(() => parsePortalFromUrl());
+  const [bootRestoredLayout] = useState(() => loadRestorableBootLayout());
+  const hasRestoredScrollRef = useRef(false);
   const [lockedPortalRole] = useState<UserRole | null>(initialPortalInfo.lockedRole);
   const [lockedIdentifier, setLockedIdentifier] = useState<string | null>(initialPortalInfo.targetId);
   const [showPublicJoin, setShowPublicJoin] = useState<boolean>(initialPortalInfo.isPublicJoin);
   const [publicJoinSponsorMid] = useState<string | null>(initialPortalInfo.sponsorMid);
   const [showBreakfastPortal, setShowBreakfastPortal] = useState<boolean>(
-    initialPortalInfo.isBreakfastPortal
+    initialPortalInfo.isBreakfastPortal || bootRestoredLayout?.standalone.kind === 'breakfast'
   );
   const [showHairSalonPortal, setShowHairSalonPortal] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const p = new URLSearchParams(window.location.search).get('portal');
-    return p === 'hair-salon' || p === 'salon';
+    if (p === 'hair-salon' || p === 'salon') return true;
+    return bootRestoredLayout?.standalone.kind === 'hair_salon';
   });
   const [showLightBoxStudio, setShowLightBoxStudio] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
     const p = new URLSearchParams(window.location.search).get('portal');
-    return p === 'lightbox' || p === 'camera';
+    if (p === 'lightbox' || p === 'camera') return true;
+    return bootRestoredLayout?.standalone.kind === 'lightbox';
   });
   const [liveRoomPortalParam, setLiveRoomPortalParam] = useState<{
     active: boolean;
@@ -191,7 +245,181 @@ export default function App() {
     const sp = new URLSearchParams(window.location.search);
     const p = sp.get('portal');
     const r = (sp.get('room') || '').trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 24);
-    return { active: p === 'live' || Boolean(r && p === 'live'), roomId: r };
+    if (p === 'live' || Boolean(r && p === 'live')) {
+      return { active: true, roomId: r };
+    }
+    if (bootRestoredLayout?.standalone.kind === 'live_room') {
+      return { active: true, roomId: bootRestoredLayout.standalone.roomId };
+    }
+    return { active: false, roomId: '' };
+  });
+  const [liveMallPortalParam, setLiveMallPortalParam] = useState<{
+    active: boolean;
+    boothId: string;
+  }>(() => {
+    if (typeof window === 'undefined') return { active: false, boothId: '' };
+    const sp = new URLSearchParams(window.location.search);
+    const p = (sp.get('portal') || '').trim().toLowerCase();
+    const b = (sp.get('booth') || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9-]/g, '')
+      .slice(0, 16);
+    if (p === 'mall' || p === 'department' || Boolean(b && !p)) {
+      return { active: true, boothId: b };
+    }
+    if (bootRestoredLayout?.standalone.kind === 'live_mall') {
+      return { active: true, boothId: bootRestoredLayout.standalone.boothId };
+    }
+    return { active: false, boothId: '' };
+  });
+  const [boardroomPortalParam, setBoardroomPortalParam] = useState<{
+    active: boolean;
+    roomId: string;
+  }>(() => {
+    if (typeof window === 'undefined') return { active: false, roomId: '' };
+    const sp = new URLSearchParams(window.location.search);
+    const p = (sp.get('portal') || '').trim().toLowerCase();
+    const r = (sp.get('room') || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9-]/g, '')
+      .slice(0, 24);
+    if (
+      p === 'boardroom' ||
+      p === 'meeting' ||
+      p === 'exec' ||
+      (!p && r.startsWith('EXEC-'))
+    ) {
+      return { active: true, roomId: r };
+    }
+    if (bootRestoredLayout?.standalone.kind === 'boardroom') {
+      return { active: true, roomId: bootRestoredLayout.standalone.roomId };
+    }
+    return { active: false, roomId: '' };
+  });
+  const [stageHostPortalParam, setStageHostPortalParam] = useState<{
+    active: boolean;
+    tab: 'ceremony' | 'gala' | 'karaoke';
+    ktvRoomId: string;
+    isMobileRemote: boolean;
+  }>(() => {
+    if (typeof window === 'undefined') {
+      return { active: false, tab: 'ceremony', ktvRoomId: '', isMobileRemote: false };
+    }
+    const sp = new URLSearchParams(window.location.search);
+    const p = (sp.get('portal') || '').trim().toLowerCase();
+    const rawTab = (sp.get('tab') || '').trim().toLowerCase();
+    const ktvRoomId = (sp.get('ktv_room') || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9-]/g, '')
+      .slice(0, 24);
+    const isMobileRemote = sp.get('remote') === '1' || sp.get('remote') === 'true';
+
+    let tab: 'ceremony' | 'gala' | 'karaoke' = 'ceremony';
+    if (rawTab === 'gala' || p === 'gala') tab = 'gala';
+    else if (rawTab === 'karaoke' || rawTab === 'ktv' || p === 'karaoke' || p === 'ktv' || Boolean(ktvRoomId)) {
+      tab = 'karaoke';
+    } else if (rawTab === 'ceremony' || p === 'ceremony') {
+      tab = 'ceremony';
+    }
+
+    const active =
+      p === 'stage-host' ||
+      p === 'ceremony' ||
+      p === 'gala' ||
+      p === 'karaoke' ||
+      p === 'ktv' ||
+      Boolean(ktvRoomId);
+    if (active) {
+      return { active: true, tab, ktvRoomId, isMobileRemote };
+    }
+    if (bootRestoredLayout?.standalone.kind === 'stage_host') {
+      return {
+        active: true,
+        tab: bootRestoredLayout.standalone.tab,
+        ktvRoomId: bootRestoredLayout.standalone.ktvRoomId,
+        isMobileRemote: bootRestoredLayout.standalone.isMobileRemote,
+      };
+    }
+    return { active: false, tab: 'ceremony', ktvRoomId: '', isMobileRemote: false };
+  });
+  const [showAiResearchPortal, setShowAiResearchPortal] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const p = (new URLSearchParams(window.location.search).get('portal') || '').trim().toLowerCase();
+    if (p === 'ai-research' || p === 'research' || p === 'docs') return true;
+    return bootRestoredLayout?.standalone.kind === 'ai_research';
+  });
+  const [showCivicOfficePortal, setShowCivicOfficePortal] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const p = (new URLSearchParams(window.location.search).get('portal') || '').trim().toLowerCase();
+    if (p === 'civic' || p === 'service' || p === 'office') return true;
+    return bootRestoredLayout?.standalone.kind === 'civic_office';
+  });
+  const [themedPavilionsPortalParam, setThemedPavilionsPortalParam] = useState<{
+    active: boolean;
+    pavilion: 'sports' | 'busker' | 'botanical' | 'pet' | 'aquarium';
+  }>(() => {
+    if (typeof window === 'undefined') return { active: false, pavilion: 'sports' };
+    const sp = new URLSearchParams(window.location.search);
+    const p = (sp.get('portal') || '').trim().toLowerCase();
+    const rawPav = (sp.get('pavilion') || '').trim().toLowerCase();
+    const validPavilions = ['sports', 'busker', 'botanical', 'pet', 'aquarium'] as const;
+    type Pav = (typeof validPavilions)[number];
+    const isValidPav = (v: string): v is Pav => (validPavilions as readonly string[]).includes(v);
+    if (isValidPav(p)) {
+      return { active: true, pavilion: p };
+    }
+    if (p === 'pavilions' || p === 'live-pavilions' || p === 'themed-live') {
+      return { active: true, pavilion: isValidPav(rawPav) ? rawPav : 'sports' };
+    }
+    if (bootRestoredLayout?.standalone.kind === 'themed_pavilions') {
+      return { active: true, pavilion: bootRestoredLayout.standalone.pavilion };
+    }
+    return { active: false, pavilion: 'sports' };
+  });
+  const [greetingCardPortalParam, setGreetingCardPortalParam] = useState<{
+    active: boolean;
+    tab: 'studio' | 'search' | 'contacts' | 'gallery' | 'plan';
+  }>(() => {
+    if (typeof window === 'undefined') return { active: false, tab: 'studio' };
+    const sp = new URLSearchParams(window.location.search);
+    const p = (sp.get('portal') || '').trim().toLowerCase();
+    const rawTab = (sp.get('tab') || '').trim().toLowerCase();
+    const tab =
+      rawTab === 'search' || rawTab === 'contacts' || rawTab === 'gallery' || rawTab === 'plan'
+        ? rawTab
+        : 'studio';
+    const active = p === 'greeting-cards' || p === 'greeting' || p === 'cards' || p === 'care-cards';
+    if (active) return { active: true, tab };
+    if (bootRestoredLayout?.standalone.kind === 'greeting_cards') {
+      return { active: true, tab: bootRestoredLayout.standalone.tab };
+    }
+    return { active: false, tab: 'studio' };
+  });
+  const [familyErpPortalParam, setFamilyErpPortalParam] = useState<{
+    active: boolean;
+    tab: 'ledger' | 'inventory' | 'masters' | 'query' | 'plan';
+  }>(() => {
+    if (typeof window === 'undefined') return { active: false, tab: 'ledger' };
+    const sp = new URLSearchParams(window.location.search);
+    const p = (sp.get('portal') || '').trim().toLowerCase();
+    const rawTab = (sp.get('tab') || '').trim().toLowerCase();
+    const tab =
+      rawTab === 'inventory' || rawTab === 'masters' || rawTab === 'query' || rawTab === 'plan'
+        ? rawTab
+        : 'ledger';
+    const active =
+      p === 'family-erp' ||
+      p === 'family-ledger' ||
+      p === 'family-accounting' ||
+      p === 'household-erp';
+    if (active) return { active: true, tab };
+    if (bootRestoredLayout?.standalone.kind === 'family_erp') {
+      return { active: true, tab: bootRestoredLayout.standalone.tab };
+    }
+    return { active: false, tab: 'ledger' };
   });
 
   const [authChecked, setAuthChecked] = useState<boolean>(false);
@@ -291,6 +519,7 @@ export default function App() {
 
   useEffect(() => {
     applyFontPreferencesToDocument(fontPrefs);
+    applyScrollbarPreferencesToDocument(loadScrollbarPreferences());
     const onFontUpdated = (ev: Event) => {
       const detail = (ev as CustomEvent<FontPreferences>).detail;
       if (detail) {
@@ -424,6 +653,14 @@ export default function App() {
     setStats(erpEngine.getStats());
   };
 
+  const resolveRestoredTabForRole = (role: UserRole): string => {
+    const savedTab = bootRestoredLayout?.currentTab;
+    if (savedTab && NAV_BY_ROLE[role]?.some((item) => item.id === savedTab)) {
+      return savedTab;
+    }
+    return getDefaultTabForRole(role);
+  };
+
   useEffect(() => {
     // 清理舊版明文瀏覽器快取並改用伺服器 HttpOnly Cookie 驗證
     try {
@@ -449,7 +686,7 @@ export default function App() {
           } else if (res.session.role === 'CENTER') {
             setCenterPortalId(res.session.userId);
           }
-          setCurrentTab(getDefaultTabForRole(res.session.role));
+          setCurrentTab(resolveRestoredTabForRole(res.session.role));
           setStats(erpEngine.getStats());
           return;
         }
@@ -477,7 +714,7 @@ export default function App() {
             } else if (qrRes.session.role === 'CENTER') {
               setCenterPortalId(qrRes.session.userId);
             }
-            setCurrentTab(getDefaultTabForRole(qrRes.session.role));
+            setCurrentTab(resolveRestoredTabForRole(qrRes.session.role));
             setStats(erpEngine.getStats());
             return;
           }
@@ -600,7 +837,7 @@ export default function App() {
       setCenterPortalId(newSession.userId);
     }
 
-    setCurrentTab(getDefaultTabForRole(newSession.role));
+    setCurrentTab(resolveRestoredTabForRole(newSession.role));
     refreshStats();
   };
 
@@ -642,6 +879,188 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, []);
 
+  const closeAllStandalonePortals = () => {
+    setShowLightBoxStudio(false);
+    setLiveRoomPortalParam({ active: false, roomId: '' });
+    setLiveMallPortalParam({ active: false, boothId: '' });
+    setBoardroomPortalParam({ active: false, roomId: '' });
+    setStageHostPortalParam({ active: false, tab: 'ceremony', ktvRoomId: '', isMobileRemote: false });
+    setShowAiResearchPortal(false);
+    setShowCivicOfficePortal(false);
+    setThemedPavilionsPortalParam({ active: false, pavilion: 'sports' });
+    setGreetingCardPortalParam({ active: false, tab: 'studio' });
+    setFamilyErpPortalParam({ active: false, tab: 'ledger' });
+    setShowHairSalonPortal(false);
+    setShowBreakfastPortal(false);
+  };
+
+  const hasAnyStandalonePortal =
+    showLightBoxStudio ||
+    liveRoomPortalParam.active ||
+    liveMallPortalParam.active ||
+    boardroomPortalParam.active ||
+    stageHostPortalParam.active ||
+    showAiResearchPortal ||
+    showCivicOfficePortal ||
+    themedPavilionsPortalParam.active ||
+    greetingCardPortalParam.active ||
+    familyErpPortalParam.active ||
+    showHairSalonPortal ||
+    showBreakfastPortal;
+
+  const isSplashActive = !authChecked || !splashReady;
+
+  const currentStandaloneSnapshot: StandalonePortalSnapshot = showLightBoxStudio
+    ? { kind: 'lightbox' }
+    : liveRoomPortalParam.active
+      ? { kind: 'live_room', roomId: liveRoomPortalParam.roomId }
+      : liveMallPortalParam.active
+        ? { kind: 'live_mall', boothId: liveMallPortalParam.boothId }
+        : boardroomPortalParam.active
+          ? { kind: 'boardroom', roomId: boardroomPortalParam.roomId }
+          : stageHostPortalParam.active
+            ? {
+                kind: 'stage_host',
+                tab: stageHostPortalParam.tab,
+                ktvRoomId: stageHostPortalParam.ktvRoomId,
+                isMobileRemote: stageHostPortalParam.isMobileRemote,
+              }
+            : showAiResearchPortal
+              ? { kind: 'ai_research' }
+              : showCivicOfficePortal
+                ? { kind: 'civic_office' }
+                : themedPavilionsPortalParam.active
+                  ? {
+                      kind: 'themed_pavilions',
+                      pavilion: themedPavilionsPortalParam.pavilion,
+                    }
+                  : greetingCardPortalParam.active
+                    ? { kind: 'greeting_cards', tab: greetingCardPortalParam.tab }
+                    : familyErpPortalParam.active
+                      ? { kind: 'family_erp', tab: familyErpPortalParam.tab }
+                      : showHairSalonPortal
+                        ? { kind: 'hair_salon' }
+                        : showBreakfastPortal
+                          ? { kind: 'breakfast' }
+                          : { kind: 'none' };
+
+  const latestLayoutRef = useRef({
+    standalone: currentStandaloneSnapshot,
+    role: session?.role as string | undefined,
+    userId: session?.userId as string | undefined,
+    currentTab,
+    viewportMode,
+    mobilePreset,
+    memberBgTheme,
+  });
+  latestLayoutRef.current = {
+    standalone: currentStandaloneSnapshot,
+    role: session?.role,
+    userId: session?.userId,
+    currentTab,
+    viewportMode,
+    mobilePreset,
+    memberBgTheme,
+  };
+
+  // Continuous auto-save whenever active portal, tab, viewport, or theme changes (after boot splash finishes)
+  useEffect(() => {
+    if (isSplashActive) return;
+    patchLastLayoutSnapshot({
+      standalone: currentStandaloneSnapshot,
+      role: session?.role,
+      userId: session?.userId,
+      currentTab,
+      viewportMode,
+      mobilePreset,
+      memberBgTheme,
+    });
+  }, [
+    isSplashActive,
+    showLightBoxStudio,
+    liveRoomPortalParam.active,
+    liveRoomPortalParam.roomId,
+    liveMallPortalParam.active,
+    liveMallPortalParam.boothId,
+    boardroomPortalParam.active,
+    boardroomPortalParam.roomId,
+    stageHostPortalParam.active,
+    stageHostPortalParam.tab,
+    stageHostPortalParam.ktvRoomId,
+    stageHostPortalParam.isMobileRemote,
+    showAiResearchPortal,
+    showCivicOfficePortal,
+    themedPavilionsPortalParam.active,
+    themedPavilionsPortalParam.pavilion,
+    greetingCardPortalParam.active,
+    greetingCardPortalParam.tab,
+    familyErpPortalParam.active,
+    familyErpPortalParam.tab,
+    showHairSalonPortal,
+    showBreakfastPortal,
+    session?.role,
+    session?.userId,
+    currentTab,
+    viewportMode,
+    mobilePreset,
+    memberBgTheme,
+  ]);
+
+  // Shutdown / Browser Close / App Hide synchronous auto-save (關機自動儲存最後版面)
+  useEffect(() => {
+    if (isSplashActive) return;
+    const flushLastLayoutOnShutdown = () => {
+      const cur = latestLayoutRef.current;
+      const scrollY = typeof window !== 'undefined' ? Math.max(0, Math.round(window.scrollY || 0)) : 0;
+      patchLastLayoutSnapshot({
+        standalone: cur.standalone,
+        role: cur.role,
+        userId: cur.userId,
+        currentTab: cur.currentTab,
+        viewportMode: cur.viewportMode,
+        mobilePreset: cur.mobilePreset,
+        memberBgTheme: cur.memberBgTheme,
+        scrollY,
+      });
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushLastLayoutOnShutdown();
+      }
+    };
+    window.addEventListener('beforeunload', flushLastLayoutOnShutdown);
+    window.addEventListener('pagehide', flushLastLayoutOnShutdown);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('beforeunload', flushLastLayoutOnShutdown);
+      window.removeEventListener('pagehide', flushLastLayoutOnShutdown);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [isSplashActive]);
+
+  // Restore last scroll position once on startup (開機恢復上次捲動位置)
+  useEffect(() => {
+    if (isSplashActive || hasRestoredScrollRef.current) return;
+    hasRestoredScrollRef.current = true;
+    const savedY = bootRestoredLayout?.scrollY;
+    if (savedY && savedY > 0) {
+      const timer = window.setTimeout(() => {
+        window.scrollTo({ top: savedY, behavior: 'auto' });
+      }, 120);
+      return () => window.clearTimeout(timer);
+    }
+  }, [isSplashActive, bootRestoredLayout]);
+
+  const isMemberFiveStarMounted =
+    !isSplashActive &&
+    !hasAnyStandalonePortal &&
+    session?.role === 'MEMBER' &&
+    currentTab === 'member_fivestar';
+  const hasOwnSettingsDrawer =
+    !isSplashActive &&
+    (!hasAnyStandalonePortal || familyErpPortalParam.active || showBreakfastPortal);
+
+  const renderActivePage = () => {
   // Startup Welcome Splash Screen while Render server wakes up & session verifies
   if (!authChecked || !splashReady) {
     return (
@@ -746,7 +1165,7 @@ export default function App() {
   // Standalone Public Live Broadcast & 2-Way Video Call Room (?portal=live&room=LIVE-XXXXXX)
   if (liveRoomPortalParam.active) {
     return (
-      <div className="min-h-screen h-screen bg-[#0B0C0E] text-[#F3F4F6] flex flex-col overflow-hidden">
+      <div className="min-h-[100dvh] h-[100dvh] bg-[#0B0C0E] text-[#F3F4F6] flex flex-col overflow-hidden">
         <Suspense
           fallback={
             <div className="flex-1 flex items-center justify-center text-sm font-semibold text-white">
@@ -757,6 +1176,7 @@ export default function App() {
           <LightBoxLiveRoomView
             initialRoomId={liveRoomPortalParam.roomId}
             defaultDisplayName={session?.displayName || ''}
+            accountKey={session?.userId || ''}
             onExit={() => {
               setLiveRoomPortalParam({ active: false, roomId: '' });
               if (typeof window !== 'undefined') {
@@ -769,6 +1189,429 @@ export default function App() {
             exitLabel={session ? '返回主系統' : '前往登入入口'}
           />
         </Suspense>
+      </div>
+    );
+  }
+
+  // Standalone Public Online Live Boutique Department Store Hall (?portal=mall&booth=B-101)
+  if (liveMallPortalParam.active) {
+    return (
+      <div className="min-h-screen bg-[#0E0F12] text-[#F4F1EA]">
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center text-sm font-semibold text-[#F4F1EA]">
+              正在開啟「雲端星光百貨｜線上直播專櫃大廳」...
+            </div>
+          }
+        >
+          <LiveDepartmentMallView
+            initialBoothId={liveMallPortalParam.boothId}
+            defaultDisplayName={session?.displayName || ''}
+            defaultOwnerCode={session?.userId || ''}
+            onExit={() => {
+              setLiveMallPortalParam({ active: false, boothId: '' });
+              if (typeof window !== 'undefined') {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('portal');
+                url.searchParams.delete('booth');
+                window.history.replaceState({}, '', url.toString());
+              }
+            }}
+            exitLabel={session ? '返回主系統' : '前往登入入口'}
+          />
+        </Suspense>
+      </div>
+    );
+  }
+
+  // Standalone Independent Pro Module: Enterprise Executive AI Boardroom (?portal=boardroom&room=EXEC-XXXXXX)
+  if (boardroomPortalParam.active) {
+    return (
+      <div className="min-h-screen bg-[#0B1120] text-slate-100">
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center text-sm font-semibold text-slate-200">
+              正在啟動「企業高管 AI 會議室｜月租專業版」...
+            </div>
+          }
+        >
+          <ExecutiveBoardroomView
+            initialRoomId={boardroomPortalParam.roomId}
+            companyKey={session?.userId || null}
+            companyName={session?.displayName || null}
+            defaultDisplayName={session?.displayName || null}
+            defaultTitle={session?.role === 'HQ_STAFF' ? '總部高階主管' : '企業主管'}
+            isHqAdmin={session?.role === 'HQ_STAFF'}
+            onOpenBreakfastSystem={() => {
+              setBoardroomPortalParam({ active: false, roomId: '' });
+              setShowBreakfastPortal(true);
+            }}
+            onExit={() => {
+              setBoardroomPortalParam({ active: false, roomId: '' });
+              if (typeof window !== 'undefined') {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('portal');
+                url.searchParams.delete('room');
+                window.history.replaceState({}, '', url.toString());
+              }
+            }}
+          />
+        </Suspense>
+      </div>
+    );
+  }
+
+  // Standalone Independent Pro Module: Ceremony Host · Gala Host · Karaoke Ordering System
+  if (stageHostPortalParam.active) {
+    return (
+      <div className="min-h-screen bg-[#090D16] text-slate-100">
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center text-sm font-semibold text-slate-200">
+              正在啟動「專業主持・晚會・卡拉OK點歌系統」...
+            </div>
+          }
+        >
+          <StageHostKaraokeSystemView
+            initialTab={stageHostPortalParam.tab}
+            initialKtvRoomId={stageHostPortalParam.ktvRoomId}
+            isMobileKtvRemote={stageHostPortalParam.isMobileRemote}
+            defaultDisplayName={session?.displayName || ''}
+            onExit={() => {
+              setStageHostPortalParam({
+                active: false,
+                tab: 'ceremony',
+                ktvRoomId: '',
+                isMobileRemote: false,
+              });
+              if (typeof window !== 'undefined') {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('portal');
+                url.searchParams.delete('tab');
+                url.searchParams.delete('ktv_room');
+                url.searchParams.delete('remote');
+                window.history.replaceState({}, '', url.toString());
+              }
+            }}
+            exitLabel={session ? '返回主系統' : '前往登入入口'}
+          />
+        </Suspense>
+      </div>
+    );
+  }
+
+  // Standalone Independent Pro Module: AI Professional Topic Research & Document Search (?portal=ai-research)
+  if (showAiResearchPortal) {
+    return (
+      <div className="min-h-screen bg-[#090E1A] text-slate-100">
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center text-sm font-semibold text-slate-200">
+              正在啟動「AI 專業專題資料文件搜尋系統」...
+            </div>
+          }
+        >
+          <AiResearchDocsView
+            defaultDisplayName={session?.displayName || ''}
+            onExit={() => {
+              setShowAiResearchPortal(false);
+              if (typeof window !== 'undefined') {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('portal');
+                window.history.replaceState({}, '', url.toString());
+              }
+            }}
+            exitLabel={session ? '返回主系統' : '前往登入入口'}
+          />
+        </Suspense>
+      </div>
+    );
+  }
+
+  // Standalone Independent Pro Module: Taiwan Civic Office & Constituent Service Suite (?portal=civic)
+  if (showCivicOfficePortal) {
+    return (
+      <div className="min-h-screen bg-[#090E1A] text-slate-100">
+        <Suspense
+          fallback={
+            <div className="min-h-screen flex items-center justify-center text-sm font-semibold text-slate-200">
+              正在啟動「立委・議員・里長・鄰長｜政務選服輔助系統」...
+            </div>
+          }
+        >
+          <CivicOfficeHubView
+            defaultDisplayName={session?.displayName || ''}
+            onExit={() => {
+              setShowCivicOfficePortal(false);
+              if (typeof window !== 'undefined') {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('portal');
+                window.history.replaceState({}, '', url.toString());
+              }
+            }}
+            exitLabel={session ? '返回主系統' : '前往登入入口'}
+            onOpenStageHost={(tab = 'ceremony') => {
+              setShowCivicOfficePortal(false);
+              setStageHostPortalParam({
+                active: true,
+                tab,
+                ktvRoomId: '',
+                isMobileRemote: false,
+              });
+            }}
+            onOpenAiResearch={() => {
+              setShowCivicOfficePortal(false);
+              setShowAiResearchPortal(true);
+            }}
+            onOpenLiveRoom={(roomId) => {
+              setShowCivicOfficePortal(false);
+              setLiveRoomPortalParam({ active: true, roomId });
+            }}
+          />
+        </Suspense>
+      </div>
+    );
+  }
+
+  // Standalone Unified 5-Pavilion Themed Live Broadcast & Adoption Hub
+  // (?portal=pavilions&pavilion=sports|busker|botanical|pet|aquarium or ?portal=sports|busker|botanical|pet|aquarium)
+  if (themedPavilionsPortalParam.active) {
+    return (
+      <div className="min-h-screen bg-slate-950 text-slate-100">
+        <Suspense
+          fallback={
+            <div className="min-h-screen bg-slate-950 text-slate-200 flex items-center justify-center text-sm font-semibold">
+              正在載入五大特色主題直播館（球賽・街頭藝人・植物・寵物・水族認養）...
+            </div>
+          }
+        >
+          <ThemedLivePavilionsHubView
+            initialPavilion={themedPavilionsPortalParam.pavilion}
+            defaultDisplayName={session?.displayName || session?.userId || '現場貴賓'}
+            onExit={() => {
+              setThemedPavilionsPortalParam({ active: false, pavilion: 'sports' });
+              if (typeof window !== 'undefined') {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('portal');
+                url.searchParams.delete('pavilion');
+                window.history.replaceState({}, '', url.toString());
+              }
+            }}
+            exitLabel={session ? '返回主系統' : '前往登入入口'}
+            onOpenLiveRoom={(roomId) => {
+              setThemedPavilionsPortalParam({ active: false, pavilion: 'sports' });
+              setLiveRoomPortalParam({ active: true, roomId });
+            }}
+          />
+        </Suspense>
+      </div>
+    );
+  }
+
+  // Standalone Greeting Photo-Card Care System (30-Day Free Trial · NT$100/Month)
+  // (?portal=greeting-cards&tab=studio|search|contacts|gallery|plan)
+  if (greetingCardPortalParam.active) {
+    return (
+      <div className="min-h-screen bg-[#0D0E11] text-[#F5F2EB]">
+        <Suspense
+          fallback={
+            <div className="min-h-screen bg-[#0D0E11] text-zinc-200 flex items-center justify-center text-sm font-semibold">
+              正在載入暖心光影｜親朋好友節慶關懷專業照片圖卡系統...
+            </div>
+          }
+        >
+          <GreetingCardStudioView
+            defaultDisplayName={session?.displayName || session?.userId || ''}
+            initialTab={greetingCardPortalParam.tab}
+            onExit={() => {
+              setGreetingCardPortalParam({ active: false, tab: 'studio' });
+              if (typeof window !== 'undefined') {
+                const url = new URL(window.location.href);
+                url.searchParams.delete('portal');
+                url.searchParams.delete('tab');
+                window.history.replaceState({}, '', url.toString());
+              }
+            }}
+            exitLabel={session ? '返回主系統' : '前往登入入口'}
+          />
+        </Suspense>
+      </div>
+    );
+  }
+
+  // Standalone Family Daily Living Accounting & Inventory ERP System (30-Day Free Trial · NT$300/Month)
+  // (?portal=family-erp&tab=ledger|inventory|masters|query|plan)
+  if (familyErpPortalParam.active) {
+    const isMobilePreview = viewportMode === 'mobile';
+    const closeFamilyErpAndClearUrl = () => {
+      setFamilyErpPortalParam({ active: false, tab: 'ledger' });
+      if (typeof window !== 'undefined') {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('portal');
+        url.searchParams.delete('tab');
+        window.history.replaceState({}, '', url.toString());
+      }
+    };
+
+    const familyErpContent = (
+      <Suspense
+        fallback={
+          <div className="min-h-screen bg-[#0B101B] text-slate-300 flex items-center justify-center text-sm font-semibold">
+            正在載入家庭日常生活收支明細＆進銷存系統（主檔・副檔・查詢）...
+          </div>
+        }
+      >
+        <FamilyLedgerErpView
+          defaultDisplayName={session?.displayName || session?.userId || ''}
+          initialTab={familyErpPortalParam.tab}
+          onExit={closeFamilyErpAndClearUrl}
+          exitLabel={session ? '返回主系統' : '前往登入入口'}
+          onOpenSettingsDrawer={() => setMobileDrawerOpen(true)}
+        />
+      </Suspense>
+    );
+
+    const familyErpDrawerOverlay = (
+      <MobileSettingsDrawer
+        isOpen={mobileDrawerOpen}
+        onClose={() => setMobileDrawerOpen(false)}
+        session={session}
+        lockedPortalRole={lockedPortalRole}
+        viewportMode={viewportMode}
+        isNativeFullscreen={isNativeFullscreen}
+        onSelectViewportMode={handleSelectViewportMode}
+        fontPrefs={fontPrefs}
+        onChangeFontPrefs={handleChangeFontPrefs}
+        onOpenShareModal={() => setShareDeployModal({ open: true, tab: 'share' })}
+        onOpenDeployModal={() => setShareDeployModal({ open: true, tab: 'deploy' })}
+        onOpenBreakfastSystem={
+          lockedPortalRole
+            ? undefined
+            : () => {
+                closeFamilyErpAndClearUrl();
+                setShowBreakfastPortal(true);
+              }
+        }
+        onOpenHairSalonSystem={
+          lockedPortalRole
+            ? undefined
+            : () => {
+                closeFamilyErpAndClearUrl();
+                setShowHairSalonPortal(true);
+              }
+        }
+        onOpenLightBoxStudio={() => {
+          closeFamilyErpAndClearUrl();
+          setShowLightBoxStudio(true);
+        }}
+        onOpenLiveMall={
+          lockedPortalRole
+            ? undefined
+            : () => {
+                closeFamilyErpAndClearUrl();
+                setLiveMallPortalParam({ active: true, boothId: '' });
+              }
+        }
+        onOpenBoardroom={
+          lockedPortalRole
+            ? undefined
+            : () => {
+                closeFamilyErpAndClearUrl();
+                setBoardroomPortalParam({ active: true, roomId: '' });
+              }
+        }
+        onOpenStageHost={
+          lockedPortalRole
+            ? undefined
+            : (tab = 'ceremony') => {
+                closeFamilyErpAndClearUrl();
+                setStageHostPortalParam({
+                  active: true,
+                  tab,
+                  ktvRoomId: '',
+                  isMobileRemote: false,
+                });
+              }
+        }
+        onOpenAiResearch={
+          lockedPortalRole
+            ? undefined
+            : () => {
+                closeFamilyErpAndClearUrl();
+                setShowAiResearchPortal(true);
+              }
+        }
+        onOpenCivicOffice={
+          lockedPortalRole
+            ? undefined
+            : () => {
+                closeFamilyErpAndClearUrl();
+                setShowCivicOfficePortal(true);
+              }
+        }
+        onOpenThemedPavilions={
+          lockedPortalRole
+            ? undefined
+            : (pavilion = 'sports') => {
+                closeFamilyErpAndClearUrl();
+                setThemedPavilionsPortalParam({ active: true, pavilion });
+              }
+        }
+        onOpenGreetingCards={
+          lockedPortalRole
+            ? undefined
+            : () => {
+                closeFamilyErpAndClearUrl();
+                setGreetingCardPortalParam({ active: true, tab: 'studio' });
+              }
+        }
+        onOpenFamilyErp={
+          lockedPortalRole ? undefined : () => setMobileDrawerOpen(false)
+        }
+      />
+    );
+
+    return (
+      <div className="min-h-screen bg-[#0B101B] text-slate-100 flex flex-col">
+        {isMobilePreview ? (
+          <MobileDeviceShell
+            preset={mobilePreset}
+            onChangePreset={setMobilePreset}
+            onExitMobileMode={() => handleSelectViewportMode('desktop')}
+            scrollContent={familyErpContent}
+            overlayContent={familyErpDrawerOverlay}
+          />
+        ) : (
+          <div className="flex-1 bg-[#0B101B] w-full max-w-full overflow-x-clip">
+            <div
+              data-viewport={viewportMode}
+              className={
+                viewportMode === 'tablet'
+                  ? 'ais-viewport-frame relative w-full max-w-[768px] mx-auto my-3 rounded-2xl border-2 border-slate-700 shadow-2xl overflow-hidden h-[calc(100vh-1.5rem)] flex flex-col bg-[#0B101B]'
+                  : viewportMode === 'laptop'
+                    ? 'ais-viewport-frame relative w-full max-w-[1024px] mx-auto my-2 rounded-xl border border-slate-800 shadow-2xl overflow-hidden h-[calc(100vh-1rem)] flex flex-col bg-[#0B101B]'
+                    : getViewportWrapperClass()
+              }
+            >
+              {viewportMode === 'tablet' || viewportMode === 'laptop' ? (
+                <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col">
+                  {familyErpContent}
+                </div>
+              ) : (
+                familyErpContent
+              )}
+              {familyErpDrawerOverlay}
+            </div>
+          </div>
+        )}
+        <PublicShareDeployModal
+          isOpen={shareDeployModal.open}
+          initialTab={shareDeployModal.tab}
+          onClose={() => setShareDeployModal((prev) => ({ ...prev, open: false }))}
+          sessionRole={session?.role || null}
+          sessionUserId={session?.userId || null}
+          lockedPortalRole={lockedPortalRole}
+        />
       </div>
     );
   }
@@ -943,7 +1786,7 @@ export default function App() {
             overlayContent={breakfastDrawerOverlay}
           />
         ) : (
-          <div className="flex-1 bg-slate-950 overflow-x-auto">
+          <div className="flex-1 bg-slate-950 w-full max-w-full overflow-x-clip">
             <div
               data-viewport={viewportMode}
               className={
@@ -1049,6 +1892,49 @@ export default function App() {
             onOpenBreakfastSystem={
               lockedPortalRole ? undefined : () => setShowBreakfastPortal(true)
             }
+            onOpenLiveMall={
+              lockedPortalRole
+                ? undefined
+                : () => setLiveMallPortalParam({ active: true, boothId: '' })
+            }
+            onOpenBoardroom={
+              lockedPortalRole
+                ? undefined
+                : () => setBoardroomPortalParam({ active: true, roomId: '' })
+            }
+            onOpenStageHost={
+              lockedPortalRole
+                ? undefined
+                : (tab = 'ceremony') =>
+                    setStageHostPortalParam({
+                      active: true,
+                      tab,
+                      ktvRoomId: '',
+                      isMobileRemote: false,
+                    })
+            }
+            onOpenAiResearch={
+              lockedPortalRole ? undefined : () => setShowAiResearchPortal(true)
+            }
+            onOpenCivicOffice={
+              lockedPortalRole ? undefined : () => setShowCivicOfficePortal(true)
+            }
+            onOpenThemedPavilions={
+              lockedPortalRole
+                ? undefined
+                : (pavilion = 'sports') =>
+                    setThemedPavilionsPortalParam({ active: true, pavilion })
+            }
+            onOpenGreetingCards={
+              lockedPortalRole
+                ? undefined
+                : (tab = 'studio') => setGreetingCardPortalParam({ active: true, tab })
+            }
+            onOpenFamilyErp={
+              lockedPortalRole
+                ? undefined
+                : (tab = 'ledger') => setFamilyErpPortalParam({ active: true, tab })
+            }
           />
         )}
       </>
@@ -1074,6 +1960,49 @@ export default function App() {
           lockedPortalRole ? undefined : () => setShowHairSalonPortal(true)
         }
         onOpenLightBoxStudio={() => setShowLightBoxStudio(true)}
+        onOpenLiveMall={
+          lockedPortalRole
+            ? undefined
+            : () => setLiveMallPortalParam({ active: true, boothId: '' })
+        }
+        onOpenBoardroom={
+          lockedPortalRole
+            ? undefined
+            : () => setBoardroomPortalParam({ active: true, roomId: '' })
+        }
+        onOpenStageHost={
+          lockedPortalRole
+            ? undefined
+            : (tab = 'ceremony') =>
+                setStageHostPortalParam({
+                  active: true,
+                  tab,
+                  ktvRoomId: '',
+                  isMobileRemote: false,
+                })
+        }
+        onOpenAiResearch={
+          lockedPortalRole ? undefined : () => setShowAiResearchPortal(true)
+        }
+        onOpenCivicOffice={
+          lockedPortalRole ? undefined : () => setShowCivicOfficePortal(true)
+        }
+        onOpenThemedPavilions={
+          lockedPortalRole
+            ? undefined
+            : (pavilion = 'sports') =>
+                setThemedPavilionsPortalParam({ active: true, pavilion })
+        }
+        onOpenGreetingCards={
+          lockedPortalRole
+            ? undefined
+            : () => setGreetingCardPortalParam({ active: true, tab: 'studio' })
+        }
+        onOpenFamilyErp={
+          lockedPortalRole
+            ? undefined
+            : () => setFamilyErpPortalParam({ active: true, tab: 'ledger' })
+        }
       />
     );
 
@@ -1100,7 +2029,7 @@ export default function App() {
             overlayContent={guestDrawerOverlay}
           />
         ) : (
-          <div className="flex-1 bg-slate-950 overflow-x-auto">
+          <div className="flex-1 bg-slate-950 w-full max-w-full overflow-x-clip">
             <div data-viewport={viewportMode} className={getViewportWrapperClass()}>
               {guestScrollContent}
               {guestDrawerOverlay}
@@ -1207,10 +2136,17 @@ export default function App() {
           ))}
           <button
             type="button"
+            onClick={() => setBoardroomPortalParam({ active: true, roomId: '' })}
+            className="px-3 py-1.5 rounded-md font-semibold transition-colors cursor-pointer whitespace-nowrap bg-indigo-600/20 hover:bg-indigo-600/35 text-indigo-200 border border-indigo-500/45"
+          >
+            開啟企業高管 AI 會議室 (月租專業版)
+          </button>
+          <button
+            type="button"
             onClick={() => setShowBreakfastPortal(true)}
             className="px-3 py-1.5 rounded-md font-semibold transition-colors cursor-pointer whitespace-nowrap bg-amber-600/20 hover:bg-amber-600/35 text-amber-300 border border-amber-500/40"
           >
-            開啟獨立專屬早餐店系統 (500元 · 1×5)
+            開啟早餐店 POS 系統 (獨立模組專業版)
           </button>
         </div>
       );
@@ -1296,7 +2232,7 @@ export default function App() {
     session,
     currentTab,
     onSelectTab: setCurrentTab,
-    onOpenSettingsDrawer: () => setMobileDrawerOpen((v) => !v),
+    onOpenSettingsDrawer: () => setMobileDrawerOpen(true),
     onOpenWorkspaceDrawer: () => {
       if (currentTab !== 'member_fivestar') {
         setCurrentTab('member_fivestar');
@@ -1336,6 +2272,22 @@ export default function App() {
           onOpenBreakfastSystem={() => setShowBreakfastPortal(true)}
           onOpenHairSalonSystem={() => setShowHairSalonPortal(true)}
           onOpenLightBoxStudio={() => setShowLightBoxStudio(true)}
+          onOpenBoardroom={() => setBoardroomPortalParam({ active: true, roomId: '' })}
+          onOpenStageHost={(tab = 'ceremony') =>
+            setStageHostPortalParam({
+              active: true,
+              tab,
+              ktvRoomId: '',
+              isMobileRemote: false,
+            })
+          }
+          onOpenAiResearch={() => setShowAiResearchPortal(true)}
+          onOpenCivicOffice={() => setShowCivicOfficePortal(true)}
+          onOpenThemedPavilions={(pavilion = 'sports') =>
+            setThemedPavilionsPortalParam({ active: true, pavilion })
+          }
+          onOpenGreetingCards={() => setGreetingCardPortalParam({ active: true, tab: 'studio' })}
+          onOpenFamilyErp={(tab = 'ledger') => setFamilyErpPortalParam({ active: true, tab })}
           onNavigateToRegisterWithClient={(client) => {
             setPrefillRegClient(client);
             setCurrentTab('registration');
@@ -1383,11 +2335,64 @@ export default function App() {
             {renderHqSubNav()}
 
             {currentTab === 'overview' && (
-              <OverviewView
-                stats={stats}
-                onNavigate={setCurrentTab}
-                onOpenRegister={() => setCurrentTab('registration')}
-              />
+              <div className="space-y-6">
+                {/* Independent Pro Modules Hub (Executive AI Boardroom + Breakfast POS Pro) */}
+                <section className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div>
+                      <h2 className="text-sm font-semibold text-white">獨立模組專業版中心</h2>
+                      <p className="text-xs text-slate-400">
+                        共用本系統三引擎 SFU、ERP 代辦寫入與總部月租收費管理，一鍵切換啟動
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="rounded-lg border border-indigo-500/45 bg-slate-950/90 p-4 flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 text-sm font-semibold text-indigo-200">
+                          <Video className="w-4 h-4 text-indigo-400 shrink-0" />
+                          <span className="truncate">企業高管 AI 會議室（月租專業版）</span>
+                        </div>
+                        <p className="text-xs text-slate-400 mt-1">
+                          多人簡報、分組討論、即時逐字稿、Gemini AI 紀要直寫 ERP TODO_T 與全公司月租收費
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setBoardroomPortalParam({ active: true, roomId: '' })}
+                        className="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shrink-0 cursor-pointer transition-colors"
+                      >
+                        開啟會議室
+                      </button>
+                    </div>
+
+                    <div className="rounded-lg border border-amber-500/45 bg-slate-950/90 p-4 flex items-center justify-between gap-4">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 text-sm font-semibold text-amber-200">
+                          <UtensilsCrossed className="w-4 h-4 text-amber-400 shrink-0" />
+                          <span className="truncate">早餐店 POS 智慧點餐（獨立模組專業版）</span>
+                        </div>
+                        <p className="text-xs text-slate-400 mt-1">
+                          掃碼點餐、KDS 廚房出餐、收銀結帳、原料進銷存、500 元月租閉環與獨立樣本匯出
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowBreakfastPortal(true)}
+                        className="px-3.5 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold shrink-0 cursor-pointer transition-colors"
+                      >
+                        開啟早餐 POS
+                      </button>
+                    </div>
+                  </div>
+                </section>
+
+                <OverviewView
+                  stats={stats}
+                  onNavigate={setCurrentTab}
+                  onOpenRegister={() => setCurrentTab('registration')}
+                />
+              </div>
             )}
 
             {currentTab === 'member_portal' && (
@@ -1541,6 +2546,26 @@ export default function App() {
                 onOpenBreakfastSystem={() => setShowBreakfastPortal(true)}
                 onOpenHairSalonSystem={() => setShowHairSalonPortal(true)}
                 onOpenLightBoxStudio={() => setShowLightBoxStudio(true)}
+                onOpenBoardroom={() => setBoardroomPortalParam({ active: true, roomId: '' })}
+                onOpenStageHost={(tab = 'ceremony') =>
+                  setStageHostPortalParam({
+                    active: true,
+                    tab,
+                    ktvRoomId: '',
+                    isMobileRemote: false,
+                  })
+                }
+                onOpenAiResearch={() => setShowAiResearchPortal(true)}
+                onOpenCivicOffice={() => setShowCivicOfficePortal(true)}
+                onOpenThemedPavilions={(pavilion = 'sports') =>
+                  setThemedPavilionsPortalParam({ active: true, pavilion })
+                }
+                onOpenGreetingCards={() =>
+                  setGreetingCardPortalParam({ active: true, tab: 'studio' })
+                }
+                onOpenFamilyErp={(tab = 'ledger') =>
+                  setFamilyErpPortalParam({ active: true, tab })
+                }
                 onNavigateToRegisterWithClient={(client) => {
                   setPrefillRegClient(client);
                   setCurrentTab('registration');
@@ -1697,12 +2722,107 @@ export default function App() {
             : () => setShowHairSalonPortal(true)
         }
         onOpenLightBoxStudio={() => setShowLightBoxStudio(true)}
+        onOpenLiveMall={() => setLiveMallPortalParam({ active: true, boothId: '' })}
+        onOpenBoardroom={() => setBoardroomPortalParam({ active: true, roomId: '' })}
+        onOpenStageHost={(tab = 'ceremony') =>
+          setStageHostPortalParam({
+            active: true,
+            tab,
+            ktvRoomId: '',
+            isMobileRemote: false,
+          })
+        }
+        onOpenAiResearch={() => setShowAiResearchPortal(true)}
+        onOpenCivicOffice={() => setShowCivicOfficePortal(true)}
+        onOpenThemedPavilions={(pavilion = 'sports') =>
+          setThemedPavilionsPortalParam({ active: true, pavilion })
+        }
+        onOpenGreetingCards={() => setGreetingCardPortalParam({ active: true, tab: 'studio' })}
+        onOpenFamilyErp={() => setFamilyErpPortalParam({ active: true, tab: 'ledger' })}
       />
 
       {/* HQ-Only Floating Bottom Quick Toolbar & Global Lookup Modal */}
       {session.role === 'HQ_STAFF' && (
         <>
-          <aside aria-label="總部工具列" className="fixed bottom-4 right-4 z-30 flex items-center gap-2">
+          <aside aria-label="總部工具列" className="fixed bottom-4 right-4 z-30 flex flex-wrap justify-end items-center gap-2">
+            <button
+              onClick={() => setFamilyErpPortalParam({ active: true, tab: 'ledger' })}
+              className="px-3.5 py-2 bg-[#0D2B24]/95 hover:bg-[#113A31] border border-emerald-400/75 text-emerald-50 text-xs font-semibold rounded-lg shadow-lg flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <Wallet className="w-3.5 h-3.5 text-emerald-300" />
+              <span>家庭收支進銷存</span>
+            </button>
+            <button
+              onClick={() => setGreetingCardPortalParam({ active: true, tab: 'studio' })}
+              className="px-3.5 py-2 bg-[#251E12]/95 hover:bg-[#332917] border border-[#E5B85B]/75 text-[#FAF3E0] text-xs font-semibold rounded-lg shadow-lg flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <HeartHandshake className="w-3.5 h-3.5 text-[#E5B85B]" />
+              <span>親友節慶圖卡</span>
+            </button>
+
+            <button
+              onClick={() => setThemedPavilionsPortalParam({ active: true, pavilion: 'sports' })}
+              className="px-3.5 py-2 bg-amber-950/95 hover:bg-amber-900 border border-amber-500/75 text-amber-100 text-xs font-semibold rounded-lg shadow-lg flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <Trophy className="w-3.5 h-3.5 text-amber-400" />
+              <span>特色主題直播館</span>
+            </button>
+
+            <button
+              onClick={() => setShowCivicOfficePortal(true)}
+              className="px-3.5 py-2 bg-emerald-950/95 hover:bg-emerald-900 border border-emerald-500/75 text-emerald-100 text-xs font-semibold rounded-lg shadow-lg flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <Landmark className="w-3.5 h-3.5 text-emerald-400" />
+              <span>立委議員里長系統</span>
+            </button>
+
+            <button
+              onClick={() => setShowAiResearchPortal(true)}
+              className="px-3.5 py-2 bg-sky-950/95 hover:bg-sky-900 border border-sky-500/75 text-sky-100 text-xs font-semibold rounded-lg shadow-lg flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-sky-400" />
+              <span>AI 專題文件搜尋</span>
+            </button>
+
+            <button
+              onClick={() =>
+                setStageHostPortalParam({
+                  active: true,
+                  tab: 'ceremony',
+                  ktvRoomId: '',
+                  isMobileRemote: false,
+                })
+              }
+              className="px-3.5 py-2 bg-rose-950/95 hover:bg-rose-900 border border-rose-500/75 text-rose-100 text-xs font-semibold rounded-lg shadow-lg flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <Mic className="w-3.5 h-3.5 text-rose-400" />
+              <span>主持・晚會・KTV</span>
+            </button>
+
+            <button
+              onClick={() => setBoardroomPortalParam({ active: true, roomId: '' })}
+              className="px-3.5 py-2 bg-indigo-950/95 hover:bg-indigo-900 border border-indigo-500/75 text-indigo-100 text-xs font-semibold rounded-lg shadow-lg flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <Video className="w-3.5 h-3.5 text-indigo-400" />
+              <span>高管 AI 會議室</span>
+            </button>
+
+            <button
+              onClick={() => setShowBreakfastPortal(true)}
+              className="px-3.5 py-2 bg-amber-950/95 hover:bg-amber-900 border border-amber-500/70 text-amber-100 text-xs font-semibold rounded-lg shadow-lg flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <UtensilsCrossed className="w-3.5 h-3.5 text-amber-400" />
+              <span>早餐 POS 專業版</span>
+            </button>
+
+            <button
+              onClick={() => setLiveMallPortalParam({ active: true, boothId: '' })}
+              className="px-3.5 py-2 bg-[#1B1915]/95 hover:bg-[#26221B] border border-[#D4A553]/75 text-[#F4F1EA] text-xs font-semibold rounded-lg shadow-lg flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <Store className="w-3.5 h-3.5 text-[#D4A553]" />
+              <span>直播百貨</span>
+            </button>
+
             <button
               onClick={() => setShowLightBoxStudio(true)}
               className="px-3.5 py-2 bg-[#15181F]/95 hover:bg-[#1E232D] border border-[#E5A93B]/70 text-[#F3F4F6] text-xs font-semibold rounded-lg shadow-lg flex items-center gap-2 cursor-pointer transition-colors"
@@ -1777,7 +2897,7 @@ export default function App() {
           overlayContent={authOverlayContent}
         />
       ) : (
-        <div className="flex-1 bg-slate-950 overflow-x-auto flex flex-col">
+        <div className="flex-1 bg-slate-950 w-full max-w-full overflow-x-clip flex flex-col">
           <div data-viewport={viewportMode} className={getViewportWrapperClass()}>
             {authScrollContent}
             {authOverlayContent}
@@ -1798,5 +2918,179 @@ export default function App() {
         onHydrated={refreshStats}
       />
     </div>
+  );
+  };
+
+  return (
+    <>
+      {renderActivePage()}
+
+      <GlobalAiFloatingCardLauncher
+        enabled={!isSplashActive && !isMemberFiveStarMounted}
+        session={session}
+        isOnFamilyErp={familyErpPortalParam.active}
+        onOpenSettingsDrawer={() => setMobileDrawerOpen(true)}
+        onJumpToWorkspaceSys={(sysKey) => {
+          closeAllStandalonePortals();
+          try {
+            window.sessionStorage.setItem('erp_fivestar_pending_sys_v1', sysKey);
+            window.sessionStorage.setItem('erp_fivestar_skip_initial_floating_v1', '1');
+          } catch {
+            // ignore storage errors
+          }
+          setCurrentTab('member_fivestar');
+          window.setTimeout(() => {
+            window.dispatchEvent(
+              new CustomEvent('erp-fivestar-focus-sys', {
+                detail: { sysKey },
+              })
+            );
+          }, 0);
+        }}
+        onOpenBookingSystem={() => {
+          closeAllStandalonePortals();
+          setCurrentTab('booking_system');
+        }}
+        onOpenFamilyErp={() => {
+          closeAllStandalonePortals();
+          setFamilyErpPortalParam({ active: true, tab: 'ledger' });
+        }}
+        onOpenBreakfastSystem={() => {
+          closeAllStandalonePortals();
+          setShowBreakfastPortal(true);
+        }}
+        onOpenHairSalonSystem={() => {
+          closeAllStandalonePortals();
+          setShowHairSalonPortal(true);
+        }}
+        onOpenBoardroom={() => {
+          closeAllStandalonePortals();
+          setBoardroomPortalParam({ active: true, roomId: '' });
+        }}
+        onOpenGreetingCards={() => {
+          closeAllStandalonePortals();
+          setGreetingCardPortalParam({ active: true, tab: 'studio' });
+        }}
+        onOpenLightBoxStudio={() => {
+          closeAllStandalonePortals();
+          setShowLightBoxStudio(true);
+        }}
+        onOpenThemedPavilions={() => {
+          closeAllStandalonePortals();
+          setThemedPavilionsPortalParam({ active: true, pavilion: 'sports' });
+        }}
+        onOpenCivicOffice={() => {
+          closeAllStandalonePortals();
+          setShowCivicOfficePortal(true);
+        }}
+        onOpenAiResearch={() => {
+          closeAllStandalonePortals();
+          setShowAiResearchPortal(true);
+        }}
+        onOpenStageHost={() => {
+          closeAllStandalonePortals();
+          setStageHostPortalParam({
+            active: true,
+            tab: 'ceremony',
+            ktvRoomId: '',
+            isMobileRemote: false,
+          });
+        }}
+        onOpenSoftwareOrder={() => {
+          closeAllStandalonePortals();
+          setCurrentTab('software_order');
+        }}
+        onOpenFamily13CatCard={() => {
+          window.dispatchEvent(new CustomEvent('ais-open-family-13cat-card'));
+        }}
+        onRefreshStats={refreshStats}
+      />
+
+      {!isSplashActive && !hasOwnSettingsDrawer && (
+        <>
+          <MobileSettingsDrawer
+            isOpen={mobileDrawerOpen}
+            onClose={() => setMobileDrawerOpen(false)}
+            session={session}
+            lockedPortalRole={lockedPortalRole}
+            navItems={session ? NAV_BY_ROLE[session.role] : []}
+            currentTab={currentTab}
+            onSelectTab={(tabId) => {
+              closeAllStandalonePortals();
+              setCurrentTab(tabId);
+            }}
+            onLogout={() => {
+              closeAllStandalonePortals();
+              handleLogout();
+            }}
+            viewportMode={viewportMode}
+            isNativeFullscreen={isNativeFullscreen}
+            onSelectViewportMode={handleSelectViewportMode}
+            fontPrefs={fontPrefs}
+            onChangeFontPrefs={handleChangeFontPrefs}
+            onOpenShareModal={() => setShareDeployModal({ open: true, tab: 'share' })}
+            onOpenDeployModal={() => setShareDeployModal({ open: true, tab: 'deploy' })}
+            onOpenBreakfastSystem={() => {
+              closeAllStandalonePortals();
+              setShowBreakfastPortal(true);
+            }}
+            onOpenHairSalonSystem={() => {
+              closeAllStandalonePortals();
+              setShowHairSalonPortal(true);
+            }}
+            onOpenLightBoxStudio={() => {
+              closeAllStandalonePortals();
+              setShowLightBoxStudio(true);
+            }}
+            onOpenLiveMall={() => {
+              closeAllStandalonePortals();
+              setLiveMallPortalParam({ active: true, boothId: '' });
+            }}
+            onOpenBoardroom={() => {
+              closeAllStandalonePortals();
+              setBoardroomPortalParam({ active: true, roomId: '' });
+            }}
+            onOpenStageHost={(tab = 'ceremony') => {
+              closeAllStandalonePortals();
+              setStageHostPortalParam({
+                active: true,
+                tab,
+                ktvRoomId: '',
+                isMobileRemote: false,
+              });
+            }}
+            onOpenAiResearch={() => {
+              closeAllStandalonePortals();
+              setShowAiResearchPortal(true);
+            }}
+            onOpenCivicOffice={() => {
+              closeAllStandalonePortals();
+              setShowCivicOfficePortal(true);
+            }}
+            onOpenThemedPavilions={(pavilion = 'sports') => {
+              closeAllStandalonePortals();
+              setThemedPavilionsPortalParam({ active: true, pavilion });
+            }}
+            onOpenGreetingCards={() => {
+              closeAllStandalonePortals();
+              setGreetingCardPortalParam({ active: true, tab: 'studio' });
+            }}
+            onOpenFamilyErp={() => {
+              closeAllStandalonePortals();
+              setFamilyErpPortalParam({ active: true, tab: 'ledger' });
+            }}
+          />
+          <PublicShareDeployModal
+            isOpen={shareDeployModal.open}
+            initialTab={shareDeployModal.tab}
+            onClose={() => setShareDeployModal((prev) => ({ ...prev, open: false }))}
+            sessionRole={session?.role}
+            sessionUserId={session?.userId}
+            lockedPortalRole={lockedPortalRole}
+            onHydrated={refreshStats}
+          />
+        </>
+      )}
+    </>
   );
 }

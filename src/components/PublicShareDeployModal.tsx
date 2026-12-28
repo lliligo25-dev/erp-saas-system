@@ -42,11 +42,13 @@ import {
 import {
   GasBridgeRemoteState,
   GasHydrationStatusRemote,
+  HqZipSummary,
   apiDownloadHqGasCode,
   apiDownloadHqGitHubPartZip,
   apiDownloadHqProjectZip,
   apiDownloadStandaloneBreakfastPosZip,
   apiFetchHqGasCode,
+  apiFetchHqZipSummary,
   apiGetHqGasBridge,
   apiSaveAndTestHqGasBridge,
 } from '../services/confidentialApiClient';
@@ -169,7 +171,15 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
   } | null>(null);
   const [hydrationFeedback, setHydrationFeedback] = useState<GasHydrationStatusRemote | null>(null);
   const [zipDownloading, setZipDownloading] = useState<boolean>(false);
-  const [githubPartDownloading, setGithubPartDownloading] = useState<1 | 2 | null>(null);
+  const [githubPartDownloading, setGithubPartDownloading] = useState<1 | 2 | 3 | null>(null);
+  const [zipProgressPct, setZipProgressPct] = useState<number>(0);
+  const [zipSummary, setZipSummary] = useState<HqZipSummary>({
+    totalFiles: 212,
+    part1Files: 97,
+    part2Files: 69,
+    part3Files: 46,
+    version: 'v4.0',
+  });
   const [breakfastZipDownloading, setBreakfastZipDownloading] = useState<boolean>(false);
   const [gsDownloading, setGsDownloading] = useState<boolean>(false);
   const [gsCopying, setGsCopying] = useState<boolean>(false);
@@ -208,6 +218,11 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
       }
       if (res.state.lastHydrationStatus) {
         setHydrationFeedback(res.state.lastHydrationStatus);
+      }
+    });
+    apiFetchHqZipSummary().then((res) => {
+      if (!cancelled && res.ok && res.summary) {
+        setZipSummary(res.summary);
       }
     });
     return () => {
@@ -414,9 +429,11 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
   const handleDownloadProjectZip = async () => {
     if (!isHqStaff || zipDownloading) return;
     setZipDownloading(true);
+    setZipProgressPct(0);
     setZipFeedback(null);
-    const res = await apiDownloadHqProjectZip();
+    const res = await apiDownloadHqProjectZip((p) => setZipProgressPct(p.percent));
     setZipDownloading(false);
+    setZipProgressPct(0);
     if (!res.ok) {
       setZipFeedback({
         ok: false,
@@ -424,18 +441,21 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
       });
       return;
     }
+    const mbLabel = res.totalBytes ? `・${(res.totalBytes / 1024 / 1024).toFixed(1)} MB` : '';
     setZipFeedback({
       ok: true,
-      message: `已下載最新版完整專案壓縮檔 (erp-saas-system-v3.8.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，含光匣浮水印編輯器、站內直播與雙向 WebRTC 視訊連麥間、錄影停止自動播放、各系統卡片播影片與全站單雙排關機保存，已排除 keystore/lock 等不相干檔案)。若使用 GitHub 網頁版拖拉上傳，請改用下方「GitHub 網頁上傳 Part 1 ＆ Part 2」（每包皆小於 100 檔，保證一次上傳成功）。`,
+      message: `已下載完整最新版專案壓縮檔 (erp-saas-system-v4.0.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案${mbLabel}` : ''}，完整含關機自動儲存最後版面／開機自動開啟最後版面、主導覽浮貼 AI 產品永存帳本〔新增購買＋已過期可查詢＋拖曳／按鈕移動卡片位置〕、老中青適用滾動條大小顏色全站調控、專屬個人月租合購中心、1080p 高清錄影回放、早餐店 POS、美髮沙龍 POS、家庭收支進銷存、高管 AI 會議室、光匣與雲端百貨，並內含最新 Code-v4.0.gs)。若使用 GitHub 網頁版拖拉上傳，請依序下載下方「GitHub Part 1 → Part 2 → Part 3」（每包皆小於 100 檔，100% 通過 GitHub 網頁版上傳限制）。`,
     });
   };
 
-  const handleDownloadGitHubPart = async (part: 1 | 2) => {
+  const handleDownloadGitHubPart = async (part: 1 | 2 | 3) => {
     if (!isHqStaff || githubPartDownloading !== null) return;
     setGithubPartDownloading(part);
+    setZipProgressPct(0);
     setZipFeedback(null);
-    const res = await apiDownloadHqGitHubPartZip(part);
+    const res = await apiDownloadHqGitHubPartZip(part, (p) => setZipProgressPct(p.percent));
     setGithubPartDownloading(null);
+    setZipProgressPct(0);
     if (!res.ok) {
       setZipFeedback({
         ok: false,
@@ -443,12 +463,15 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
       });
       return;
     }
+    const mbLabel = res.totalBytes ? `・${(res.totalBytes / 1024 / 1024).toFixed(1)} MB` : '';
     setZipFeedback({
       ok: true,
       message:
         part === 1
-          ? `已下載 GitHub Part 1 (${res.filename}，共 ${res.fileCount ?? 93} 個程式檔，低於 GitHub 網頁 100 檔限制)！請解壓後將資料夾內全部檔案拖入 GitHub 倉庫根目錄並 Commit，接著再上傳 Part 2。`
-          : `已下載 GitHub Part 2 (${res.filename}，共 ${res.fileCount ?? 25} 個檔案，含圖片與光匣元件)！請解壓後直接把裡面的 src 資料夾拖入 GitHub 倉庫根目錄並 Commit，檔案會自動歸位到 src/assets/images/ 與 src/components/lightbox/ 不會覆蓋程式碼。`,
+          ? `已下載 GitHub Part 1 (${res.filename}，共 ${res.fileCount ?? zipSummary.part1Files} 個核心程式檔＋最新 Code-v4.0.gs${mbLabel}，低於 GitHub 網頁 100 檔上限)！請解壓後將資料夾內全部檔案拖入 GitHub 倉庫根目錄並 Commit，接著上傳 Part 2。`
+          : part === 2
+            ? `已下載 GitHub Part 2 (${res.filename}，共 ${res.fileCount ?? zipSummary.part2Files} 個檔案${mbLabel}，含 server/services 後端服務與高管會議室、家庭收支進銷存、光匣、直播百貨、舞台主持、節慶圖卡、選服、視訊教學元件，低於 100 檔上限)！請解壓後把裡面的 server 與 src 資料夾拖入 GitHub 倉庫根目錄並 Commit，接著上傳 Part 3。`
+            : `已下載 GitHub Part 3 (${res.filename}，共 ${res.fileCount ?? zipSummary.part3Files} 張高畫質產品與系統封面圖片資源${mbLabel}，已自動分片高速下載完成)！請解壓後將 src 資料夾拖入 GitHub 倉庫根目錄並 Commit，即完成 100% 最新完整程式碼上架。`,
     });
   };
 
@@ -480,14 +503,14 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     if (!res.ok) {
       setZipFeedback({
         ok: false,
-        message: res.error || '無法下載最新版 Code-v3.8.gs，請確認已登入總部帳號。',
+        message: res.error || '無法下載最新版 Code-v4.0.gs，請確認已登入總部帳號。',
       });
       return;
     }
     setZipFeedback({
       ok: true,
       message:
-        '已下載最新版 Code-v3.8.gs（含光匣浮水印編輯器、站內直播與雙向 WebRTC 視訊連麥間整合版 · 已通過全文語法檢驗）！請貼入 Google Apps Script 並建立新版本部署。',
+        '已下載完整最新版 Code-v4.0.gs（含關機自動儲存最後版面／開機自動開啟最後版面、主導覽浮貼 AI 產品永存帳本〔新增購買＋已過期可查詢＋拖曳／按鈕移動卡片位置〕、老中青適用滾動條大小顏色設定同步、專屬個人月租合購中心、1080p 高清錄影回放、早餐店 POS、長輩視訊、TODO_T 派工、光匣與雲端百貨 · 已通過全文語法檢驗）！請貼入 Google Apps Script 並建立新版本部署。',
     });
   };
 
@@ -499,7 +522,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
       const res = await apiFetchHqGasCode();
       const text = res.code || '';
       if (!text) {
-        setZipFeedback({ ok: false, message: '無法讀取最新版 Code-v3.8.gs 內容。' });
+        setZipFeedback({ ok: false, message: '無法讀取最新版 Code-v4.0.gs 內容。' });
         setGsCopying(false);
         return;
       }
@@ -524,19 +547,19 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
         setTimeout(() => setGsCopied(false), 2400);
         setZipFeedback({
           ok: true,
-          message: `已一鍵複製最新版 Code-v3.8.gs（共 ${text.split('\n').length} 行）！可直接至 Google Apps Script 編輯器全選貼上並部署新版本。`,
+          message: `已一鍵複製最新版 Code-v4.0.gs（共 ${text.split('\n').length} 行）！可直接至 Google Apps Script 編輯器全選貼上並部署新版本。`,
         });
       } else {
         setZipFeedback({
           ok: false,
-          message: '瀏覽器限制剪貼簿存取，請改點擊「下載 Code-v3.8.gs」。',
+          message: '瀏覽器限制剪貼簿存取，請改點擊「下載 Code-v4.0.gs」。',
         });
       }
     } catch (err: any) {
       setGsCopying(false);
       setZipFeedback({
         ok: false,
-        message: err?.message || '無法取得最新版 Code-v3.8.gs，請確認已登入總部帳號。',
+        message: err?.message || '無法取得最新版 Code-v4.0.gs，請確認已登入總部帳號。',
       });
     }
   };
@@ -896,10 +919,10 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                   <div className="space-y-1">
                     <div className="font-bold text-sky-200 flex items-center gap-2 text-sm">
                       <Package className="w-4 h-4 text-sky-400" />
-                      <span>最新版下載：erp-saas-system-v3.8.zip ＆ Code-v3.8.gs</span>
+                      <span>最新版下載：erp-saas-system-v4.0.zip ＆ Code-v4.0.gs</span>
                     </div>
                     <p className="text-[11px] text-slate-300 leading-relaxed">
-                      <strong className="text-amber-300">GitHub 網頁拖拉專用提示：</strong>GitHub 網頁版單次最多只能上傳 <strong className="text-white">100 個檔案</strong>，請依序下載下方 <code className="text-cyan-300 font-mono">Part 1 (核心程式檔)</code> 與 <code className="text-cyan-300 font-mono">Part 2 (圖片與光匣元件)</code> 分兩次拖進倉庫根目錄即可 100% 成功（已自動排除 <code className="text-slate-400">debug.keystore</code> 與無關暫存檔）。若用 Git 指令或 GitHub Desktop，可直接下載整包 <code className="text-sky-300 font-mono">erp-saas-system-v3.8.zip</code>。
+                      <strong className="text-amber-300">GitHub 網頁拖拉專用提示：</strong>GitHub 網頁版單次最多只能上傳 <strong className="text-white">100 個檔案</strong>，系統已自動精準切分為三包（每包皆小於 100 檔，合計 {zipSummary.totalFiles} 檔）：依序下載 <code className="text-cyan-300 font-mono">Part 1 (核心程式＋.gs・{zipSummary.part1Files}檔)</code> → <code className="text-teal-300 font-mono">Part 2 (後端服務＋獨立模組・{zipSummary.part2Files}檔)</code> → <code className="text-violet-300 font-mono">Part 3 (高畫質圖片資源・{zipSummary.part3Files}檔)</code> 拖進倉庫根目錄即可 100% 上傳成功。若使用 Git 指令或 GitHub Desktop，可直接下載整包 <code className="text-sky-300 font-mono">erp-saas-system-v4.0.zip ({zipSummary.totalFiles}檔)</code>。
                     </p>
                   </div>
 
@@ -915,7 +938,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                         <span>
                           {githubPartDownloading === 1
                             ? '打包 Part 1...'
-                            : 'GitHub 網頁上傳 Part 1 (核心程式・93檔)'}
+                            : `GitHub Part 1 (核心程式＋.gs・${zipSummary.part1Files}檔)`}
                         </span>
                       </button>
                       <button
@@ -928,7 +951,22 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                         <span>
                           {githubPartDownloading === 2
                             ? '打包 Part 2...'
-                            : 'GitHub 網頁上傳 Part 2 (圖片與光匣・25檔)'}
+                            : `GitHub Part 2 (後端服務＋獨立模組・${zipSummary.part2Files}檔)`}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadGitHubPart(3)}
+                        disabled={githubPartDownloading !== null || breakfastZipDownloading || zipDownloading || gsDownloading || gsCopying}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-bold text-xs cursor-pointer transition-colors shadow-lg shrink-0 disabled:opacity-60"
+                      >
+                        <Download className={`w-4 h-4 ${githubPartDownloading === 3 ? 'animate-bounce' : ''}`} />
+                        <span>
+                          {githubPartDownloading === 3
+                            ? zipProgressPct > 0
+                              ? `下載 Part 3... ${zipProgressPct}%`
+                              : '打包 Part 3...'
+                            : `GitHub Part 3 (高畫質圖片資源・${zipSummary.part3Files}檔)`}
                         </span>
                       </button>
                       <button
@@ -939,7 +977,11 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                       >
                         <Download className={`w-4 h-4 ${zipDownloading ? 'animate-bounce' : ''}`} />
                         <span>
-                          {zipDownloading ? '正在打包壓縮...' : '下載完整 erp-saas-system-v3.8.zip'}
+                          {zipDownloading
+                            ? zipProgressPct > 0
+                              ? `下載中... ${zipProgressPct}%`
+                              : '正在打包壓縮...'
+                            : `完整最新壓縮版 erp-saas-system-v4.0.zip (${zipSummary.totalFiles}檔)`}
                         </span>
                       </button>
                       <button
@@ -949,7 +991,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                         className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer transition-colors shadow-lg shrink-0 disabled:opacity-60"
                       >
                         <Code2 className={`w-4 h-4 ${gsDownloading ? 'animate-bounce' : ''}`} />
-                        <span>{gsDownloading ? '正在下載 .gs...' : '下載 Code-v3.8.gs'}</span>
+                        <span>{gsDownloading ? '正在下載最新 .gs...' : '下載完整最新 Code-v4.0.gs'}</span>
                       </button>
                       <button
                         type="button"
@@ -966,8 +1008,8 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                           {gsCopying
                             ? '正在載入 .gs...'
                             : gsCopied
-                              ? '已複製 Code-v3.8.gs'
-                              : '複製 Code-v3.8.gs'}
+                              ? '已複製 Code-v4.0.gs'
+                              : '複製 Code-v4.0.gs'}
                         </span>
                       </button>
                       <button

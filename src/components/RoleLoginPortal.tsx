@@ -34,6 +34,13 @@ import {
   QrCode,
   Sparkles,
   UtensilsCrossed,
+  Video,
+  Mic,
+  BookOpen,
+  Landmark,
+  Trophy,
+  HeartHandshake,
+  Wallet,
 } from 'lucide-react';
 
 interface RoleLoginPortalProps {
@@ -42,6 +49,14 @@ interface RoleLoginPortalProps {
   initialIdentifier?: string | null;
   onOpenPublicJoin?: () => void;
   onOpenBreakfastSystem?: () => void;
+  onOpenLiveMall?: () => void;
+  onOpenBoardroom?: () => void;
+  onOpenStageHost?: (tab?: 'ceremony' | 'gala' | 'karaoke') => void;
+  onOpenAiResearch?: () => void;
+  onOpenCivicOffice?: () => void;
+  onOpenThemedPavilions?: (pavilion?: 'sports' | 'busker' | 'botanical' | 'pet' | 'aquarium') => void;
+  onOpenGreetingCards?: (tab?: 'studio' | 'search' | 'contacts' | 'gallery' | 'plan') => void;
+  onOpenFamilyErp?: (tab?: 'ledger' | 'inventory' | 'masters' | 'query' | 'plan') => void;
 }
 
 interface RoleConfig {
@@ -115,6 +130,14 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
   initialIdentifier = null,
   onOpenPublicJoin,
   onOpenBreakfastSystem,
+  onOpenLiveMall,
+  onOpenBoardroom,
+  onOpenStageHost,
+  onOpenAiResearch,
+  onOpenCivicOffice,
+  onOpenThemedPavilions,
+  onOpenGreetingCards,
+  onOpenFamilyErp,
 }) => {
   const initialRole: UserRole = lockedRole || 'MEMBER';
   const [selectedRole, setSelectedRole] = useState<UserRole>(initialRole);
@@ -479,18 +502,229 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                     </button>
                   )}
 
-                  {!isHqPortal && !lockedRole && onOpenBreakfastSystem && (
+                  {!isHqPortal && !lockedRole && onOpenLiveMall && (
                     <button
                       type="button"
                       disabled={submitting}
-                      onClick={onOpenBreakfastSystem}
-                      className="w-full py-2.5 px-4 bg-amber-950/35 hover:bg-amber-900/45 border border-amber-500/40 text-amber-200 font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                      onClick={onOpenLiveMall}
+                      className="w-full py-2.5 px-4 bg-[#1B1915] hover:bg-[#26221B] border border-[#D4A553]/65 text-[#F4F1EA] font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
                     >
-                      <UtensilsCrossed className="w-4 h-4 text-amber-400" />
+                      <Store className="w-4 h-4 text-[#D4A553]" />
                       <span>
-                        進入「{loadBreakfastPosCustomTexts().systemTitle}」（點餐 · 出餐 · 結帳 · 進銷存）
+                        免登入逛「雲端星光百貨｜線上直播專櫃大廳」（5 大樓層 · 面對面實拍）
                       </span>
                     </button>
+                  )}
+
+                  {!isHqPortal && !lockedRole && (onOpenFamilyErp || onOpenGreetingCards || onOpenThemedPavilions || onOpenCivicOffice || onOpenAiResearch || onOpenStageHost || onOpenBoardroom || onOpenBreakfastSystem) && (
+                    <div className="pt-2 border-t border-slate-800/80 space-y-2">
+                      <div className="text-[11px] font-semibold text-slate-400">
+                        獨立模組專業版（可直接試用與開啟）
+                      </div>
+                      {onOpenFamilyErp && (
+                        <div className="space-y-1.5">
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => onOpenFamilyErp('ledger')}
+                            className="w-full py-2.5 px-4 bg-[#0D2B24] hover:bg-[#123B31] border border-emerald-400/70 text-emerald-50 font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                          >
+                            <Wallet className="w-4 h-4 text-emerald-300" />
+                            <span>
+                              進入「家庭日常生活收支明細＆進銷存系統」（免費體驗 30 天 · 月租 300 元）
+                            </span>
+                          </button>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            <button
+                              type="button"
+                              disabled={submitting}
+                              onClick={() => onOpenFamilyErp('ledger')}
+                              className="py-1.5 px-2 bg-slate-900/85 hover:bg-[#123B31] border border-slate-700/80 hover:border-emerald-400/60 text-slate-200 hover:text-emerald-200 text-[11px] font-semibold rounded-md transition-colors cursor-pointer"
+                            >
+                              全家收支明細
+                            </button>
+                            <button
+                              type="button"
+                              disabled={submitting}
+                              onClick={() => onOpenFamilyErp('inventory')}
+                              className="py-1.5 px-2 bg-slate-900/85 hover:bg-[#123B31] border border-slate-700/80 hover:border-emerald-400/60 text-slate-200 hover:text-emerald-200 text-[11px] font-semibold rounded-md transition-colors cursor-pointer"
+                            >
+                              家庭進銷存
+                            </button>
+                            <button
+                              type="button"
+                              disabled={submitting}
+                              onClick={() => onOpenFamilyErp('masters')}
+                              className="py-1.5 px-2 bg-slate-900/85 hover:bg-[#123B31] border border-slate-700/80 hover:border-emerald-400/60 text-slate-200 hover:text-emerald-200 text-[11px] font-semibold rounded-md transition-colors cursor-pointer"
+                            >
+                              主副檔與查詢設計
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {onOpenGreetingCards && (
+                        <div className="space-y-1.5">
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => onOpenGreetingCards('studio')}
+                            className="w-full py-2.5 px-4 bg-[#262015] hover:bg-[#332A1B] border border-[#E5B85B]/70 text-[#FAF3E0] font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                          >
+                            <HeartHandshake className="w-4 h-4 text-[#E5B85B]" />
+                            <span>
+                              進入「親朋好友節慶關懷專業照片圖卡系統」（免費體驗 30 天 · 月租 100 元）
+                            </span>
+                          </button>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              disabled={submitting}
+                              onClick={() => onOpenGreetingCards('search')}
+                              className="py-1.5 px-2 bg-slate-900/85 hover:bg-[#2A2316] border border-slate-700/80 hover:border-[#E5B85B]/60 text-slate-200 hover:text-[#F4D084] text-[11px] font-semibold rounded-md transition-colors cursor-pointer"
+                            >
+                              搜尋免費照片・圖卡文章・祝賀詞
+                            </button>
+                            <button
+                              type="button"
+                              disabled={submitting}
+                              onClick={() => onOpenGreetingCards('contacts')}
+                              className="py-1.5 px-2 bg-slate-900/85 hover:bg-[#2A2316] border border-slate-700/80 hover:border-[#E5B85B]/60 text-slate-200 hover:text-[#F4D084] text-[11px] font-semibold rounded-md transition-colors cursor-pointer"
+                            >
+                              親友關懷通訊錄・節慶提醒
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {onOpenThemedPavilions && (
+                        <div className="space-y-1.5">
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => onOpenThemedPavilions('sports')}
+                            className="w-full py-2.5 px-4 bg-amber-950/65 hover:bg-amber-900/70 border border-amber-500/55 text-amber-100 font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                          >
+                            <Trophy className="w-4 h-4 text-amber-400" />
+                            <span>
+                              進入「五大特色主題直播館」（球賽冠名 · 街頭藝人打賞 · 植物/寵物/水族認養）
+                            </span>
+                          </button>
+                          <div className="grid grid-cols-5 gap-1">
+                            {(
+                              [
+                                { id: 'sports', label: '球賽館' },
+                                { id: 'busker', label: '街頭藝人' },
+                                { id: 'botanical', label: '植物園' },
+                                { id: 'pet', label: '寵物園' },
+                                { id: 'aquarium', label: '水族館' },
+                              ] as const
+                            ).map((item) => (
+                              <button
+                                key={item.id}
+                                type="button"
+                                disabled={submitting}
+                                onClick={() => onOpenThemedPavilions(item.id)}
+                                className="py-1.5 px-1 bg-slate-900/85 hover:bg-amber-950/70 border border-slate-700/80 hover:border-amber-500/60 text-slate-200 hover:text-amber-200 text-[11px] font-semibold rounded-md transition-colors cursor-pointer"
+                              >
+                                {item.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {onOpenCivicOffice && (
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={onOpenCivicOffice}
+                          className="w-full py-2.5 px-4 bg-emerald-950/65 hover:bg-emerald-900/70 border border-emerald-500/55 text-emerald-100 font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                          <Landmark className="w-4 h-4 text-emerald-400" />
+                          <span>
+                            進入「立委・議員・里長・鄰長｜政務選服輔助系統」（選服會勘 · 紅白帖 · 拍照直播 · 廣播）
+                          </span>
+                        </button>
+                      )}
+                      {onOpenAiResearch && (
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={onOpenAiResearch}
+                          className="w-full py-2.5 px-4 bg-sky-950/60 hover:bg-sky-900/65 border border-sky-500/55 text-sky-100 font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                          <BookOpen className="w-4 h-4 text-sky-400" />
+                          <span>
+                            進入「AI 專業專題資料文件搜尋」（即時查證 · 引證來源 · 匯出 Word/PDF）
+                          </span>
+                        </button>
+                      )}
+                      {onOpenStageHost && (
+                        <div className="space-y-1.5">
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={() => onOpenStageHost('ceremony')}
+                            className="w-full py-2.5 px-4 bg-rose-950/55 hover:bg-rose-900/60 border border-rose-500/50 text-rose-100 font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                          >
+                            <Mic className="w-4 h-4 text-rose-400" />
+                            <span>
+                              進入「婚喪喜慶・大會主持・晚會摸彩・卡拉OK點歌系統」
+                            </span>
+                          </button>
+                          <div className="grid grid-cols-3 gap-1.5">
+                            <button
+                              type="button"
+                              disabled={submitting}
+                              onClick={() => onOpenStageHost('ceremony')}
+                              className="py-2 px-2 bg-slate-950 hover:bg-slate-800 border border-slate-700 text-slate-200 font-semibold text-[11px] rounded-lg transition-colors cursor-pointer"
+                            >
+                              婚喪喜慶／大會主持
+                            </button>
+                            <button
+                              type="button"
+                              disabled={submitting}
+                              onClick={() => onOpenStageHost('gala')}
+                              className="py-2 px-2 bg-slate-950 hover:bg-slate-800 border border-slate-700 text-amber-200 font-semibold text-[11px] rounded-lg transition-colors cursor-pointer"
+                            >
+                              晚會主持／摸彩
+                            </button>
+                            <button
+                              type="button"
+                              disabled={submitting}
+                              onClick={() => onOpenStageHost('karaoke')}
+                              className="py-2 px-2 bg-slate-950 hover:bg-slate-800 border border-slate-700 text-cyan-200 font-semibold text-[11px] rounded-lg transition-colors cursor-pointer"
+                            >
+                              卡拉OK點歌系統
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                      {onOpenBoardroom && (
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={onOpenBoardroom}
+                          className="w-full py-2.5 px-4 bg-indigo-950/55 hover:bg-indigo-900/60 border border-indigo-500/50 text-indigo-100 font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                          <Video className="w-4 h-4 text-indigo-400" />
+                          <span>
+                            進入「企業高管 AI 會議室｜月租專業版」（簡報 · 分組 · AI 紀要派工）
+                          </span>
+                        </button>
+                      )}
+                      {onOpenBreakfastSystem && (
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={onOpenBreakfastSystem}
+                          className="w-full py-2.5 px-4 bg-amber-950/35 hover:bg-amber-900/45 border border-amber-500/45 text-amber-200 font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                          <UtensilsCrossed className="w-4 h-4 text-amber-400" />
+                          <span>
+                            進入「{loadBreakfastPosCustomTexts().systemTitle}｜獨立模組專業版」（點餐 · 出餐 · 結帳 · 進銷存）
+                          </span>
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               </form>
