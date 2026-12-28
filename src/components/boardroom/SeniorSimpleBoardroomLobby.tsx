@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   Check,
   Copy,
+  CreditCard,
   Film,
   Headphones,
   Palette,
@@ -49,6 +50,7 @@ export interface SeniorSimpleBoardroomLobbyProps {
   onSwitchToProMode: () => void;
   recordingCount?: number;
   onOpenReplayCenter?: () => void;
+  onOpenPersonalBundle?: () => void;
 }
 
 export const SeniorSimpleBoardroomLobby: React.FC<SeniorSimpleBoardroomLobbyProps> = ({
@@ -76,6 +78,7 @@ export const SeniorSimpleBoardroomLobby: React.FC<SeniorSimpleBoardroomLobbyProp
   onSwitchToProMode,
   recordingCount = 0,
   onOpenReplayCenter,
+  onOpenPersonalBundle,
 }) => {
   const [showCreateAnyway, setShowCreateAnyway] = useState(false);
 
@@ -144,17 +147,31 @@ export const SeniorSimpleBoardroomLobby: React.FC<SeniorSimpleBoardroomLobbyProp
           </button>
         </div>
 
-        {onOpenReplayCenter && (
-          <button
-            type="button"
-            onClick={onOpenReplayCenter}
-            className="w-full min-h-[50px] px-4 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-400/60 text-emerald-100 text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
-          >
-            <Film className="w-5 h-5 text-emerald-300 shrink-0" />
-            <span>
-              免費錄影回放專區{recordingCount > 0 ? `（共 ${recordingCount} 部存檔）` : '（點此重播或下載）'}
-            </span>
-          </button>
+        {(onOpenReplayCenter || onOpenPersonalBundle) && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {onOpenReplayCenter && (
+              <button
+                type="button"
+                onClick={onOpenReplayCenter}
+                className="w-full min-h-[50px] px-4 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-400/60 text-emerald-100 text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                <Film className="w-5 h-5 text-emerald-300 shrink-0" />
+                <span>
+                  免費錄影回放專區{recordingCount > 0 ? `（${recordingCount} 部）` : ''}
+                </span>
+              </button>
+            )}
+            {onOpenPersonalBundle && (
+              <button
+                type="button"
+                onClick={onOpenPersonalBundle}
+                className="w-full min-h-[50px] px-4 rounded-xl bg-[#E5A93B] hover:bg-[#f0b94d] text-[#0B0C0E] text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors shadow"
+              >
+                <CreditCard className="w-5 h-5 shrink-0" />
+                <span>購買個人月租合購（會議＋直播）</span>
+              </button>
+            )}
+          </div>
         )}
       </div>
 

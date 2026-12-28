@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  CreditCard,
   Crown,
   Gauge,
   RefreshCw,
@@ -60,6 +61,7 @@ interface LightBoxSubscriptionCardProps {
   isHqAdmin: boolean;
   apiBase?: string;
   onSubscriptionUpdated: (next: LightBoxSubscriptionSnapshot) => void;
+  onOpenPersonalBundle?: () => void;
 }
 
 export const LightBoxSubscriptionCard: React.FC<LightBoxSubscriptionCardProps> = ({
@@ -67,6 +69,7 @@ export const LightBoxSubscriptionCard: React.FC<LightBoxSubscriptionCardProps> =
   isHqAdmin,
   apiBase = '',
   onSubscriptionUpdated,
+  onOpenPersonalBundle,
 }) => {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [targetPlan, setTargetPlan] = useState<RenewalTargetPlan>(
@@ -217,14 +220,26 @@ export const LightBoxSubscriptionCard: React.FC<LightBoxSubscriptionCardProps> =
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setDrawerOpen((v) => !v)}
-          className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#E5A93B] hover:bg-[#D4972C] text-[#0B0C0E] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow"
-        >
-          <Zap className="w-3.5 h-3.5" />
-          <span>{drawerOpen ? '收合方案面板' : '續約 200 ／ 升級 500 三引擎'}</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {onOpenPersonalBundle && (
+            <button
+              type="button"
+              onClick={onOpenPersonalBundle}
+              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#0B0C0E] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow whitespace-nowrap"
+            >
+              <CreditCard className="w-3.5 h-3.5" />
+              <span>個人月租合購（1～12人會議＋單向直播）</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setDrawerOpen((v) => !v)}
+            className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#E5A93B] hover:bg-[#D4972C] text-[#0B0C0E] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer shrink-0 shadow whitespace-nowrap"
+          >
+            <Zap className="w-3.5 h-3.5" />
+            <span>{drawerOpen ? '收合方案面板' : '續約 200 ／ 升級 500 三引擎'}</span>
+          </button>
+        </div>
       </div>
 
       {/* Pro-500 Monthly 100GB Cloud SFU Safety Cap Meter */}

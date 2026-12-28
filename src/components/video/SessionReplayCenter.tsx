@@ -46,6 +46,7 @@ interface SessionReplayCenterProps {
 
 const FILTER_OPTIONS: Array<{ id: ReplayFilterKind; label: string }> = [
   { id: 'all', label: '全部存檔' },
+  { id: 'civic_live', label: '政務活動直播' },
   { id: 'shopping_live', label: '購物直播間' },
   { id: 'live_room', label: '即時直播間' },
   { id: 'boardroom', label: '視訊通話會議' },

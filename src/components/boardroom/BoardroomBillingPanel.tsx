@@ -18,8 +18,20 @@ import {
   Zap,
 } from 'lucide-react';
 
-export type BoardroomPlanId = 'trial_14d' | 'sme_1200' | 'flagship_2900' | 'private_8800';
-export type BoardroomRequestTarget = 'sme_1200' | 'flagship_2900' | 'private_8800' | 'addon_200gb';
+export type BoardroomPlanId =
+  | 'trial_14d'
+  | 'personal_bundle_680'
+  | 'personal_bundle_980'
+  | 'sme_1200'
+  | 'flagship_2900'
+  | 'private_8800';
+export type BoardroomRequestTarget =
+  | 'personal_bundle_680'
+  | 'personal_bundle_980'
+  | 'sme_1200'
+  | 'flagship_2900'
+  | 'private_8800'
+  | 'addon_200gb';
 
 export interface BoardroomSubscriptionSnapshot {
   companyKey: string;
@@ -150,6 +162,8 @@ const PLAN_CARDS: Array<{
 ];
 
 const TARGET_LABEL: Record<BoardroomRequestTarget, string> = {
+  personal_bundle_680: '個人全能標準月租合購・會議＋單向直播 (NT$ 680)',
+  personal_bundle_980: '個人全能百人專業月租合購・會議＋單向直播 (NT$ 980)',
   sme_1200: '中小企業包月 (NT$ 1,200)',
   flagship_2900: '高管旗艦 AI 版 (NT$ 2,900)',
   private_8800: '大型企業私有版 (NT$ 8,800)',

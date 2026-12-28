@@ -6,6 +6,7 @@
 import crypto from 'node:crypto';
 import { GoogleGenAI, Type, ThinkingLevel } from '@google/genai';
 import type { ExecutiveActionItem } from './executiveBoardroomStore.ts';
+import { formatGeminiApiError } from './aiResearchDocsService.ts';
 
 export interface TranscriptInputLine {
   speakerName: string;
@@ -101,70 +102,75 @@ export async function generateExecutiveMeetingMinutes(input: {
     .filter(Boolean)
     .join('\n');
 
-  const response = await ai.models.generateContent({
-    model: MODEL_NAME,
-    contents: prompt,
-    config: {
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      systemInstruction:
-        '你是一位專為台灣企業董事會與高階主管服務的資深秘書長。請使用精準、專業的繁體中文（台灣商務用語），忠實根據提供的會議逐字稿與各分組討論內容，產出結構化高管會議紀要與可直接派工至企業 ERP 代辦系統 (TODO_T) 的具體行動清單。請勿杜撰逐字稿未提及的金額或承諾；若逐字稿有分組討論室（例如 A 組、B 組），請務必在 breakoutHighlights 中逐組彙整重點；行動待辦的 dueDate 請使用 YYYY-MM-DD 格式（若未明說則以會議日期加 7 天推算）。',
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          executiveSummary: {
-            type: Type.STRING,
-            description: '2 到 4 句高管決策摘要，直指核心結論與營運重點。',
-          },
-          keyDecisions: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-            description: '本次會議正式達成的決議事項清單。',
-          },
-          breakoutHighlights: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                groupName: { type: Type.STRING, description: '分組名稱或主會議室' },
-                summary: { type: Type.STRING, description: '該組討論重點與建議結論' },
-              },
-              required: ['groupName', 'summary'],
+  let response;
+  try {
+    response = await ai.models.generateContent({
+      model: MODEL_NAME,
+      contents: prompt,
+      config: {
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        systemInstruction:
+          '你是一位專為台灣企業董事會與高階主管服務的資深秘書長。請使用精準、專業的繁體中文（台灣商務用語），忠實根據提供的會議逐字稿與各分組討論內容，產出結構化高管會議紀要與可直接派工至企業 ERP 代辦系統 (TODO_T) 的具體行動清單。請勿杜撰逐字稿未提及的金額或承諾；若逐字稿有分組討論室（例如 A 組、B 組），請務必在 breakoutHighlights 中逐組彙整重點；行動待辦的 dueDate 請使用 YYYY-MM-DD 格式（若未明說則以會議日期加 7 天推算）。',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            executiveSummary: {
+              type: Type.STRING,
+              description: '2 到 4 句高管決策摘要，直指核心結論與營運重點。',
             },
-            description: '各分組討論室重點彙整（若無分組可整理主會議室議題分類）。',
-          },
-          actionItems: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                title: { type: Type.STRING, description: '具體可執行的待辦任務標題（15-35字內）' },
-                ownerName: { type: Type.STRING, description: '負責主管姓名或職稱' },
-                department: { type: Type.STRING, description: '負責部門' },
-                priority: { type: Type.STRING, description: '優先級：高、中、低' },
-                dueDate: { type: Type.STRING, description: '預計完成日 YYYY-MM-DD' },
-                detail: { type: Type.STRING, description: '驗收標準或執行細節說明' },
-              },
-              required: ['title', 'ownerName', 'department', 'priority', 'dueDate', 'detail'],
+            keyDecisions: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: '本次會議正式達成的決議事項清單。',
             },
-            description: '可直接匯入 ERP 代辦事項 (TODO_T) 的具體行動清單。',
+            breakoutHighlights: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  groupName: { type: Type.STRING, description: '分組名稱或主會議室' },
+                  summary: { type: Type.STRING, description: '該組討論重點與建議結論' },
+                },
+                required: ['groupName', 'summary'],
+              },
+              description: '各分組討論室重點彙整（若無分組可整理主會議室議題分類）。',
+            },
+            actionItems: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  title: { type: Type.STRING, description: '具體可執行的待辦任務標題（15-35字內）' },
+                  ownerName: { type: Type.STRING, description: '負責主管姓名或職稱' },
+                  department: { type: Type.STRING, description: '負責部門' },
+                  priority: { type: Type.STRING, description: '優先級：高、中、低' },
+                  dueDate: { type: Type.STRING, description: '預計完成日 YYYY-MM-DD' },
+                  detail: { type: Type.STRING, description: '驗收標準或執行細節說明' },
+                },
+                required: ['title', 'ownerName', 'department', 'priority', 'dueDate', 'detail'],
+              },
+              description: '可直接匯入 ERP 代辦事項 (TODO_T) 的具體行動清單。',
+            },
+            risksAndFollowups: {
+              type: Type.ARRAY,
+              items: { type: Type.STRING },
+              description: '待確認風險、跨部門卡點或下次例會追蹤項目。',
+            },
           },
-          risksAndFollowups: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-            description: '待確認風險、跨部門卡點或下次例會追蹤項目。',
-          },
+          required: [
+            'executiveSummary',
+            'keyDecisions',
+            'breakoutHighlights',
+            'actionItems',
+            'risksAndFollowups',
+          ],
         },
-        required: [
-          'executiveSummary',
-          'keyDecisions',
-          'breakoutHighlights',
-          'actionItems',
-          'risksAndFollowups',
-        ],
       },
-    },
-  });
+    });
+  } catch (err) {
+    throw formatGeminiApiError(err);
+  }
 
   const rawJson = (response.text ?? '').trim();
   if (!rawJson) {

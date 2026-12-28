@@ -105,6 +105,20 @@ interface ZipEntryInput {
   mtime: Date;
 }
 
+const PRECOMPRESSED_EXTS = new Set([
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.webp',
+  '.gif',
+  '.ico',
+  '.mp4',
+  '.webm',
+  '.mp3',
+  '.woff2',
+  '.zip',
+]);
+
 function encodeZipEntries(entries: ZipEntryInput[]): {
   buffer: Buffer;
   fileCount: number;
@@ -116,7 +130,10 @@ function encodeZipEntries(entries: ZipEntryInput[]): {
   for (const entry of entries) {
     const raw = entry.raw;
     const { time, date } = toDosTimeDate(entry.mtime);
-    const compressed = zlib.deflateRawSync(raw, { level: 6 });
+    const ext = path.posix.extname(entry.relPath).toLowerCase();
+    const useStore = raw.length === 0 || PRECOMPRESSED_EXTS.has(ext);
+    const compressionMethod = useStore ? 0 : 8;
+    const payload = useStore ? raw : zlib.deflateRawSync(raw, { level: 6 });
     const crc = crc32(raw);
     const nameBuf = Buffer.from(entry.relPath, 'utf8');
 
@@ -124,27 +141,27 @@ function encodeZipEntries(entries: ZipEntryInput[]): {
     localHeader.writeUInt32LE(0x04034b50, 0);
     localHeader.writeUInt16LE(20, 4);
     localHeader.writeUInt16LE(0x0800, 6);
-    localHeader.writeUInt16LE(8, 8);
+    localHeader.writeUInt16LE(compressionMethod, 8);
     localHeader.writeUInt16LE(time, 10);
     localHeader.writeUInt16LE(date, 12);
     localHeader.writeUInt32LE(crc, 14);
-    localHeader.writeUInt32LE(compressed.length, 18);
+    localHeader.writeUInt32LE(payload.length, 18);
     localHeader.writeUInt32LE(raw.length, 22);
     localHeader.writeUInt16LE(nameBuf.length, 26);
     localHeader.writeUInt16LE(0, 28);
 
-    localChunks.push(localHeader, nameBuf, compressed);
+    localChunks.push(localHeader, nameBuf, payload);
 
     const centralHeader = Buffer.alloc(46);
     centralHeader.writeUInt32LE(0x02014b50, 0);
     centralHeader.writeUInt16LE(20, 4);
     centralHeader.writeUInt16LE(20, 6);
     centralHeader.writeUInt16LE(0x0800, 8);
-    centralHeader.writeUInt16LE(8, 10);
+    centralHeader.writeUInt16LE(compressionMethod, 10);
     centralHeader.writeUInt16LE(time, 12);
     centralHeader.writeUInt16LE(date, 14);
     centralHeader.writeUInt32LE(crc, 16);
-    centralHeader.writeUInt32LE(compressed.length, 20);
+    centralHeader.writeUInt32LE(payload.length, 20);
     centralHeader.writeUInt32LE(raw.length, 24);
     centralHeader.writeUInt16LE(nameBuf.length, 28);
     centralHeader.writeUInt16LE(0, 30);
@@ -156,7 +173,7 @@ function encodeZipEntries(entries: ZipEntryInput[]): {
 
     centralChunks.push(centralHeader, nameBuf);
 
-    offset += localHeader.length + nameBuf.length + compressed.length;
+    offset += localHeader.length + nameBuf.length + payload.length;
   }
 
   const centralDirBuf = Buffer.concat(centralChunks);
@@ -207,12 +224,65 @@ export function buildProjectSourceZip(
 
 /**
  * GitHub Web UI ("Upload files") rejects > 100 files in a single drag-and-drop.
- * Splits the repository cleanly into two GitHub-web-safe archives:
- * - Part 1: Core source code, server, configs, and Code-v3.8.gs (~93 files, safely < 100 GitHub web limit)
- * - Part 2: Image assets under src/assets/images/ + LightBox components under src/components/lightbox/ (~25 files)
+ * Splits the repository cleanly into three GitHub-web-safe archives (< 100 files each):
+ * - Part 1: Core frontend/root source code, server.ts, configs, services, top-level components, and Code-v4.0.gs
+ * - Part 2: Backend services (server/services/) + specialized standalone module components
+ * - Part 3: High-resolution product & UI image assets (src/assets/images/)
  */
+function classifyGitHubWebPart(relPath: string): 1 | 2 | 3 {
+  if (relPath.startsWith('src/assets/images/')) {
+    return 3;
+  }
+  if (
+    relPath.startsWith('server/services/') ||
+    relPath.startsWith('src/components/lightbox/') ||
+    relPath.startsWith('src/components/mall/') ||
+    relPath.startsWith('src/components/boardroom/') ||
+    relPath.startsWith('src/components/tutorials/') ||
+    relPath.startsWith('src/components/video/') ||
+    relPath.startsWith('src/components/stagehost/') ||
+    relPath.startsWith('src/components/research/') ||
+    relPath.startsWith('src/components/civic/') ||
+    relPath.startsWith('src/components/pavilions/') ||
+    relPath.startsWith('src/components/greeting/') ||
+    relPath.startsWith('src/components/familyerp/')
+  ) {
+    return 2;
+  }
+  return 1;
+}
+
+export function getProjectZipSummary(
+  rootDir = process.cwd(),
+  extraFilesForPart1: ZipExtraFile[] = []
+): {
+  totalFiles: number;
+  part1Files: number;
+  part2Files: number;
+  part3Files: number;
+} {
+  const diskFiles = collectProjectFiles(rootDir);
+  const extraPaths = new Set(extraFilesForPart1.map((e) => e.relPath));
+  let part1Files = extraFilesForPart1.length;
+  let part2Files = 0;
+  let part3Files = 0;
+  for (const f of diskFiles) {
+    if (extraPaths.has(f.relPath)) continue;
+    const p = classifyGitHubWebPart(f.relPath);
+    if (p === 1) part1Files += 1;
+    else if (p === 2) part2Files += 1;
+    else part3Files += 1;
+  }
+  return {
+    totalFiles: part1Files + part2Files + part3Files,
+    part1Files,
+    part2Files,
+    part3Files,
+  };
+}
+
 export function buildGitHubWebPartZip(
-  part: 1 | 2,
+  part: 1 | 2 | 3,
   rootDir = process.cwd(),
   extraFilesForPart1: ZipExtraFile[] = []
 ): {
@@ -220,12 +290,7 @@ export function buildGitHubWebPartZip(
   fileCount: number;
 } {
   const diskFiles = collectProjectFiles(rootDir);
-  const isPart2File = (relPath: string) =>
-    relPath.startsWith('src/assets/images/') || relPath.startsWith('src/components/lightbox/');
-  const selectedDiskFiles =
-    part === 1
-      ? diskFiles.filter((f) => !isPart2File(f.relPath))
-      : diskFiles.filter((f) => isPart2File(f.relPath));
+  const selectedDiskFiles = diskFiles.filter((f) => classifyGitHubWebPart(f.relPath) === part);
 
   const extraFiles = part === 1 ? extraFilesForPart1 : [];
   const extraPaths = new Set(extraFiles.map((e) => e.relPath));
@@ -270,11 +335,29 @@ const STANDALONE_BREAKFAST_DISK_FILES = [
   'src/components/lightbox/LightBoxMediaLibrary.tsx',
   'src/components/lightbox/LightBoxSettingsView.tsx',
   'src/components/lightbox/LightBoxLiveRoomView.tsx',
+  'src/components/lightbox/LightBoxSubscriptionCard.tsx',
+  'src/components/lightbox/liveRoomAudioAndHelpers.ts',
+  'src/components/lightbox/LiveStudioPreferencesSheet.tsx',
   'src/components/lightbox/InlineLightBoxVideoModal.tsx',
   'src/components/lightbox/SystemLightBoxShowcaseStrip.tsx',
+  'src/components/lightbox/LiveCommerceCardWall.tsx',
+  'src/components/lightbox/YoutubeTheaterStage.tsx',
+  'src/components/video/DesktopVideoTunerPanel.tsx',
+  'src/components/video/AudioAntiEchoPanel.tsx',
+  'src/components/video/PosStyleStudioChrome.tsx',
+  'src/components/video/MeetZoomLiveBridge.tsx',
+  'src/components/video/SessionRecordButton.tsx',
+  'src/components/video/SessionReplayCenter.tsx',
+  'src/components/video/PersonalMonthlyBundleModal.tsx',
+  'src/components/tutorials/LiveTutorialAcademyModal.tsx',
+  'src/components/tutorials/InteractiveTutorialStage.tsx',
+  'src/components/tutorials/tutorialCurriculum.ts',
   'src/services/lightBoxMediaStore.ts',
   'src/services/lightBoxCanvasEngine.ts',
   'src/services/lightBoxErpRouter.ts',
+  'src/services/liveSfuClient.ts',
+  'src/services/voiceAudioDsp.ts',
+  'src/services/sessionRecordingStore.ts',
 ];
 
 function buildStandaloneBreakfastGeneratedFiles(): ZipExtraFile[] {
@@ -294,6 +377,7 @@ function buildStandaloneBreakfastGeneratedFiles(): ZipExtraFile[] {
         '@tailwindcss/vite': '^4.3.3',
         '@types/qrcode': '^1.5.6',
         '@vitejs/plugin-react': '^6.1.1',
+        'livekit-client': '^2.26.2',
         'lucide-react': '^0.546.0',
         qrcode: '^1.5.4',
         react: '^19.0.1',
@@ -692,11 +776,20 @@ npm run dev
 瀏覽器開啟 \`http://localhost:3000\` 即可使用。
 `;
 
+  const confidentialApiClientStubTs = `/**
+ * Standalone Breakfast POS Auth Header Stub (No ERP backend dependencies)
+ */
+export function buildAuthHeaders(extra?: Record<string, string>): Record<string, string> {
+  return { ...(extra || {}) };
+}
+`;
+
   return [
     { relPath: 'package.json', content: packageJson },
     { relPath: 'metadata.json', content: metadataJson },
     { relPath: 'index.html', content: indexHtml },
     { relPath: 'src/services/rolePortalUrlService.ts', content: rolePortalUrlServiceTs },
+    { relPath: 'src/services/confidentialApiClient.ts', content: confidentialApiClientStubTs },
     { relPath: 'src/App.tsx', content: standaloneAppTsx },
     { relPath: '.gitignore', content: gitignore },
     { relPath: 'README.md', content: readmeMd },

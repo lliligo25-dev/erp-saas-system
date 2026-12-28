@@ -62,6 +62,7 @@ import { SeniorSimpleBoardroomLobby } from './SeniorSimpleBoardroomLobby';
 import { SeniorSimpleStageWorkspace } from './SeniorSimpleStageWorkspace';
 import { SessionRecordButton } from '../video/SessionRecordButton';
 import { SessionReplayCenter } from '../video/SessionReplayCenter';
+import { PersonalMonthlyBundleModal } from '../video/PersonalMonthlyBundleModal';
 import {
   listSessionRecordings,
   subscribeSessionRecordings,
@@ -823,6 +824,7 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
   const [activeTab, setActiveTab] = useState<'lobby' | 'replays' | 'archives' | 'billing'>('lobby');
   const [replayModalOpen, setReplayModalOpen] = useState(false);
   const [replayInitialId, setReplayInitialId] = useState<string | null>(null);
+  const [personalBundleOpen, setPersonalBundleOpen] = useState(false);
   const [recordingCount, setRecordingCount] = useState(0);
   const [subscription, setSubscription] = useState<BoardroomSubscriptionSnapshot | null>(null);
   const [isHqAdmin, setIsHqAdmin] = useState(Boolean(propIsHqAdmin));
@@ -5179,6 +5181,7 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
               onSwitchToProMode={() => setSeniorSimpleMode(false)}
               recordingCount={recordingCount}
               onOpenReplayCenter={() => setActiveTab('replays')}
+              onOpenPersonalBundle={() => setPersonalBundleOpen(true)}
             />
           ) : (
           <>
@@ -5555,14 +5558,24 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
                   剩餘 {subscription.daysRemaining} 天
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setActiveTab('billing')}
-                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-100 flex items-center gap-1.5 cursor-pointer"
-              >
-                <CreditCard className="w-3.5 h-3.5 text-indigo-400" />
-                <span>方案升級／總部收費管理</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPersonalBundleOpen(true)}
+                  className="px-3.5 py-1.5 rounded-lg bg-[#E5A93B] hover:bg-[#f0b94d] text-[#0B0C0E] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-sm"
+                >
+                  <CreditCard className="w-3.5 h-3.5" />
+                  <span>購買個人月租合購（1～12人會議＋單向直播）</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('billing')}
+                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs text-slate-100 flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <CreditCard className="w-3.5 h-3.5 text-indigo-400" />
+                  <span>方案升級／總部收費管理</span>
+                </button>
+              </div>
             </div>
           )}
 
@@ -6325,6 +6338,16 @@ export const ExecutiveBoardroomView: React.FC<ExecutiveBoardroomViewProps> = ({
         defaultFilter={seniorSimpleMode ? 'senior_call' : 'all'}
         initialPlayId={replayInitialId}
         largeText={seniorSimpleMode || boardroomPos.largeText}
+      />
+
+      <PersonalMonthlyBundleModal
+        open={personalBundleOpen}
+        onClose={() => setPersonalBundleOpen(false)}
+        accountKey={propCompanyKey || subscription?.companyKey}
+        displayName={propCompanyName || hostName || subscription?.companyName}
+        onActivatedOrOrdered={() => {
+          void loadSubscription();
+        }}
       />
 
       <PosStyleDrawersAndModals

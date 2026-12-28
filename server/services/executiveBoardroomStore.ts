@@ -7,8 +7,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
-export type BoardroomPlanTier = 'trial_14d' | 'sme_1200' | 'flagship_2900' | 'private_8800';
-export type BoardroomRequestPlan = 'sme_1200' | 'flagship_2900' | 'private_8800' | 'addon_200gb';
+export type BoardroomPlanTier =
+  | 'trial_14d'
+  | 'personal_bundle_680'
+  | 'personal_bundle_980'
+  | 'sme_1200'
+  | 'flagship_2900'
+  | 'private_8800';
+export type BoardroomRequestPlan =
+  | 'personal_bundle_680'
+  | 'personal_bundle_980'
+  | 'sme_1200'
+  | 'flagship_2900'
+  | 'private_8800'
+  | 'addon_200gb';
 export type BoardroomSubscriptionStatus = 'active' | 'expired' | 'suspended';
 
 export interface BoardroomPlanSpec {
@@ -28,14 +40,38 @@ export const HARD_MAX_BOARDROOM_PARTICIPANTS = 12;
 export const BOARDROOM_PLAN_CATALOG: Record<BoardroomPlanTier, BoardroomPlanSpec> = {
   trial_14d: {
     id: 'trial_14d',
-    label: '14 天企業高管免費試用',
+    label: '會員免費體驗 30 天（1～12 人雙向會議＋單向直播）',
     monthlyPriceNtd: 0,
     maxParticipants: HARD_MAX_BOARDROOM_PARTICIPANTS,
     monthlySfuGbCap: 40,
     supportsBreakoutAi: true,
     supportsWatermark: true,
     supportsWaitingRoom: true,
-    audienceSummary: '限 1～12 人同步視訊（商務會議／家族聚會／高管 AI 會議・超出 12 人無法進入）',
+    audienceSummary: '會員免費體驗 30 天・限 1～12 人同步雙向視訊（商務會議／家族聚會／長輩視訊・超出 12 人無法進入）',
+  },
+  personal_bundle_680: {
+    id: 'personal_bundle_680',
+    label: '個人全能標準月租合購 (NT$ 680/月)',
+    monthlyPriceNtd: 680,
+    maxParticipants: HARD_MAX_BOARDROOM_PARTICIPANTS,
+    monthlySfuGbCap: 60,
+    supportsBreakoutAi: true,
+    supportsWatermark: true,
+    supportsWaitingRoom: true,
+    audienceSummary:
+      '個人專屬 1～12 人雙向視訊會議（60 GB）＋單向活動／商品直播（P2P 1080p）＋免費 1080p 高清錄影回放',
+  },
+  personal_bundle_980: {
+    id: 'personal_bundle_980',
+    label: '個人全能百人專業月租合購 (NT$ 980/月)',
+    monthlyPriceNtd: 980,
+    maxParticipants: HARD_MAX_BOARDROOM_PARTICIPANTS,
+    monthlySfuGbCap: 120,
+    supportsBreakoutAi: true,
+    supportsWatermark: true,
+    supportsWaitingRoom: true,
+    audienceSummary:
+      '個人專屬 1～12 人雙向視訊會議（120 GB）＋單向百人活動直播（三引擎 100 GB）＋4K 劇院單向轉播＋免費 1080p 錄影回放',
   },
   sme_1200: {
     id: 'sme_1200',
@@ -79,7 +115,7 @@ export interface BoardroomBillingRequest {
   contactName: string;
   targetPlan: BoardroomRequestPlan;
   amountNtd: number;
-  paymentMethod: 'bank_transfer' | 'corporate_invoice' | 'line_pay';
+  paymentMethod: 'bank_transfer' | 'corporate_invoice' | 'line_pay' | 'cash_agent';
   paymentRef: string;
   note: string;
   status: 'pending' | 'approved' | 'rejected';
@@ -101,6 +137,7 @@ export interface BoardroomSubscriptionRecord {
   sfuUsedGb: number;
   totalMeetingMinutes: number;
   totalMeetingsHosted: number;
+  freeTrial30dClaimedAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -125,6 +162,7 @@ export interface PublicBoardroomSubscription {
   sfuUsagePct: number;
   totalMeetingMinutes: number;
   totalMeetingsHosted: number;
+  freeTrial30dClaimed: boolean;
   pendingRequests: BoardroomBillingRequest[];
 }
 
@@ -198,6 +236,10 @@ function addDaysIso(baseIso: string | null, days: number): string {
 
 function getRequestAmountNtd(targetPlan: BoardroomRequestPlan): number {
   switch (targetPlan) {
+    case 'personal_bundle_680':
+      return 680;
+    case 'personal_bundle_980':
+      return 980;
     case 'sme_1200':
       return 1200;
     case 'flagship_2900':
@@ -284,7 +326,7 @@ class ExecutiveBoardroomStore {
         plan: 'trial_14d',
         status: 'active',
         trialStartedAt: nowIso,
-        expiresAt: addDaysIso(nowIso, 14),
+        expiresAt: addDaysIso(nowIso, 30),
         usageMonth: getCurrentMonthKey(),
         sfuQuotaGb: BOARDROOM_PLAN_CATALOG.trial_14d.monthlySfuGbCap,
         sfuUsedGb: 0,
@@ -362,7 +404,60 @@ class ExecutiveBoardroomStore {
       sfuUsagePct: usagePct,
       totalMeetingMinutes: Math.round(rec.totalMeetingMinutes),
       totalMeetingsHosted: rec.totalMeetingsHosted,
+      freeTrial30dClaimed: Boolean(rec.freeTrial30dClaimedAt),
       pendingRequests,
+    };
+  }
+
+  public claimMemberFreeTrial30d(
+    rawCompanyKey: unknown,
+    rawCompanyName?: unknown
+  ):
+    | { ok: true; snapshot: PublicBoardroomSubscription }
+    | { ok: false; alreadyClaimed?: boolean; error: string; snapshot?: PublicBoardroomSubscription } {
+    const rec = this.getOrCreateSubscription(rawCompanyKey, rawCompanyName);
+    const nowIso = new Date().toISOString();
+    const cleanName = sanitizeText(rawCompanyName, 48);
+    if (cleanName) {
+      rec.companyName = cleanName;
+    }
+
+    if (rec.status === 'suspended') {
+      return {
+        ok: false,
+        error: '此帳號權限目前暫停中，請聯繫總部人員協助恢復。',
+        snapshot: this.toPublicSnapshot(rec),
+      };
+    }
+
+    if (rec.freeTrial30dClaimedAt) {
+      return {
+        ok: false,
+        alreadyClaimed: true,
+        error: '本會員帳號已領取過「30 天免費體驗」，如需續用請直接選擇下方個人月租方案。',
+        snapshot: this.toPublicSnapshot(rec),
+      };
+    }
+
+    const thirtyDaysFromNowMs = Date.now() + 30 * 24 * 60 * 60 * 1000;
+    const currentExpMs = new Date(rec.expiresAt).getTime();
+    const targetExpIso =
+      Number.isFinite(currentExpMs) && currentExpMs > thirtyDaysFromNowMs
+        ? rec.expiresAt
+        : new Date(thirtyDaysFromNowMs).toISOString();
+
+    if (rec.plan === 'trial_14d') {
+      rec.sfuQuotaGb = Math.max(rec.sfuQuotaGb, BOARDROOM_PLAN_CATALOG.trial_14d.monthlySfuGbCap);
+    }
+    rec.status = 'active';
+    rec.expiresAt = targetExpIso;
+    rec.freeTrial30dClaimedAt = nowIso;
+    rec.updatedAt = nowIso;
+    this.persist();
+
+    return {
+      ok: true,
+      snapshot: this.toPublicSnapshot(rec),
     };
   }
 
@@ -391,7 +486,7 @@ class ExecutiveBoardroomStore {
         reason:
           snap.status === 'suspended'
             ? '本企業高管會議室權限已遭總部暫停，請聯繫專案顧問。'
-            : '企業高管會議室 14 天試用或月租效期已到期，請申請續約開通（NT$ 1,200／2,900 全公司整包月租）。',
+            : '會員 30 天免費體驗或月租效期已到期，請申請續約開通（NT$ 680／980 個人合購月租或企業方案）。',
         effectiveEnginePreference: 'mesh',
         maxParticipants: 4,
         snapshot: snap,
@@ -450,6 +545,8 @@ class ExecutiveBoardroomStore {
     | { ok: true; request: BoardroomBillingRequest; snapshot: PublicBoardroomSubscription }
     | { ok: false; error: string } {
     const targetPlan =
+      input.targetPlan === 'personal_bundle_680' ||
+      input.targetPlan === 'personal_bundle_980' ||
       input.targetPlan === 'sme_1200' ||
       input.targetPlan === 'flagship_2900' ||
       input.targetPlan === 'private_8800' ||
@@ -457,10 +554,12 @@ class ExecutiveBoardroomStore {
         ? input.targetPlan
         : null;
     if (!targetPlan) {
-      return { ok: false, error: '請選擇有效的企業月租或加購流量方案' };
+      return { ok: false, error: '請選擇有效的個人合購、企業月租或加購流量方案' };
     }
     const paymentMethod =
-      input.paymentMethod === 'corporate_invoice' || input.paymentMethod === 'line_pay'
+      input.paymentMethod === 'corporate_invoice' ||
+      input.paymentMethod === 'line_pay' ||
+      input.paymentMethod === 'cash_agent'
         ? input.paymentMethod
         : 'bank_transfer';
     const paymentRef = sanitizeText(input.paymentRef, 36);
