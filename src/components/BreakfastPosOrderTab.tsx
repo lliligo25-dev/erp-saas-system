@@ -1769,9 +1769,9 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
             </div>
           ) : (
             <div
-              className={`bf-pos-menu-scroll bf-card-scroll-area ${
-                isTopCardsHidden ? 'max-h-[76dvh] sm:max-h-[76vh]' : 'max-h-[64dvh] sm:max-h-[62vh]'
-              } min-h-[300px] bf-scroll-y pr-1`}
+              className={`bf-pos-menu-scroll ${
+                isTopCardsHidden ? 'max-h-[76vh]' : 'max-h-[62vh]'
+              } min-h-[340px] overflow-y-auto bf-scroll-y pr-1`}
             >
               {crudMode && (
                 <div className="flex items-center justify-between gap-2 pb-1.5 text-[11px] text-amber-300/90">
@@ -1874,7 +1874,7 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
                             setDragOverDishId(null);
                           }}
                           onClick={(e) => e.stopPropagation()}
-                          className="absolute top-2 left-2 z-20 inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md bg-slate-950/85 hover:bg-amber-600/90 border border-slate-700/90 hover:border-amber-400 text-slate-200 hover:text-white text-[10px] font-semibold cursor-grab active:cursor-grabbing touch-none shadow"
+                          className="absolute top-2 left-2 z-10 inline-flex items-center gap-0.5 px-1.5 py-1 rounded-md bg-slate-950/85 hover:bg-amber-600/90 border border-slate-700/90 hover:border-amber-400 text-slate-200 hover:text-white text-[10px] font-semibold cursor-grab active:cursor-grabbing touch-none shadow"
                         >
                           <GripVertical className="w-3.5 h-3.5" />
                           <span>拖曳</span>
@@ -1905,8 +1905,8 @@ export const BreakfastPosOrderTab: React.FC<BreakfastPosOrderTabProps> = ({
                         onClick={() => handleOpenDishModifiers(dish)}
                         className="group w-full items-stretch text-left flex-1 flex flex-col cursor-pointer disabled:cursor-not-allowed"
                       >
-                        {/* Full-bleed 4:3 Appetizing Salon Photo with Contrast Scrim */}
-                        <div className="bf-pos-dish-photo salon-photo-frame relative w-full min-h-[156px] shrink-0 aspect-[4/3] bg-black overflow-hidden">
+                        {/* Full-bleed Appetizing 4:3 Salon Photo with Contrast Scrim */}
+                        <div className="bf-pos-dish-photo salon-photo-frame relative w-full min-h-[156px] shrink-0 aspect-[4/3]">
                           <img
                             src={photoUrl}
                             alt={dish.name}

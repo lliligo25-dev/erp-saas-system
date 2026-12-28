@@ -34,7 +34,6 @@ import {
   QrCode,
   Sparkles,
   UtensilsCrossed,
-  Video,
 } from 'lucide-react';
 
 interface RoleLoginPortalProps {
@@ -43,8 +42,6 @@ interface RoleLoginPortalProps {
   initialIdentifier?: string | null;
   onOpenPublicJoin?: () => void;
   onOpenBreakfastSystem?: () => void;
-  onOpenLiveMall?: () => void;
-  onOpenBoardroom?: () => void;
 }
 
 interface RoleConfig {
@@ -118,8 +115,6 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
   initialIdentifier = null,
   onOpenPublicJoin,
   onOpenBreakfastSystem,
-  onOpenLiveMall,
-  onOpenBoardroom,
 }) => {
   const initialRole: UserRole = lockedRole || 'MEMBER';
   const [selectedRole, setSelectedRole] = useState<UserRole>(initialRole);
@@ -484,52 +479,18 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                     </button>
                   )}
 
-                  {!isHqPortal && !lockedRole && onOpenLiveMall && (
+                  {!isHqPortal && !lockedRole && onOpenBreakfastSystem && (
                     <button
                       type="button"
                       disabled={submitting}
-                      onClick={onOpenLiveMall}
-                      className="w-full py-2.5 px-4 bg-[#1B1915] hover:bg-[#26221B] border border-[#D4A553]/65 text-[#F4F1EA] font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                      onClick={onOpenBreakfastSystem}
+                      className="w-full py-2.5 px-4 bg-amber-950/35 hover:bg-amber-900/45 border border-amber-500/40 text-amber-200 font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
                     >
-                      <Store className="w-4 h-4 text-[#D4A553]" />
+                      <UtensilsCrossed className="w-4 h-4 text-amber-400" />
                       <span>
-                        免登入逛「雲端星光百貨｜線上直播專櫃大廳」（5 大樓層 · 面對面實拍）
+                        進入「{loadBreakfastPosCustomTexts().systemTitle}」（點餐 · 出餐 · 結帳 · 進銷存）
                       </span>
                     </button>
-                  )}
-
-                  {!isHqPortal && !lockedRole && (onOpenBoardroom || onOpenBreakfastSystem) && (
-                    <div className="pt-2 border-t border-slate-800/80 space-y-2">
-                      <div className="text-[11px] font-semibold text-slate-400">
-                        獨立模組專業版（可直接試用與開啟）
-                      </div>
-                      {onOpenBoardroom && (
-                        <button
-                          type="button"
-                          disabled={submitting}
-                          onClick={onOpenBoardroom}
-                          className="w-full py-2.5 px-4 bg-indigo-950/55 hover:bg-indigo-900/60 border border-indigo-500/50 text-indigo-100 font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
-                        >
-                          <Video className="w-4 h-4 text-indigo-400" />
-                          <span>
-                            進入「企業高管 AI 會議室｜月租專業版」（簡報 · 分組 · AI 紀要派工）
-                          </span>
-                        </button>
-                      )}
-                      {onOpenBreakfastSystem && (
-                        <button
-                          type="button"
-                          disabled={submitting}
-                          onClick={onOpenBreakfastSystem}
-                          className="w-full py-2.5 px-4 bg-amber-950/35 hover:bg-amber-900/45 border border-amber-500/45 text-amber-200 font-semibold text-xs rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer"
-                        >
-                          <UtensilsCrossed className="w-4 h-4 text-amber-400" />
-                          <span>
-                            進入「{loadBreakfastPosCustomTexts().systemTitle}｜獨立模組專業版」（點餐 · 出餐 · 結帳 · 進銷存）
-                          </span>
-                        </button>
-                      )}
-                    </div>
                   )}
                 </div>
               </form>
