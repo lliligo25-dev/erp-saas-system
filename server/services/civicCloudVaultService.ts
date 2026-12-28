@@ -6,10 +6,10 @@
  * for Taiwan Civic Officials (立法委員 / 縣市議員 / 里長 / 鄰長).
  */
 
-import fs from 'fs';
-import path from 'path';
-import crypto from 'crypto';
-import { provisionMemberCloudWorkspaceViaGas } from './gasBridgeForwarder';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { provisionMemberCloudWorkspaceViaGas } from './gasBridgeForwarder.ts';
 
 export type CivicVaultRoleId =
   | 'legislator'
