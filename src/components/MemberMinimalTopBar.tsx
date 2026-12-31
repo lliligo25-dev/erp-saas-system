@@ -220,6 +220,9 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
   const [floatingSearchOpen, setFloatingSearchOpen] = useState(false);
   const [floatingSearchTerm, setFloatingSearchTerm] = useState('');
   const [floatingOrderStoreOpen, setFloatingOrderStoreOpen] = useState(false);
+  const [floatingMobileMenuOpen, setFloatingMobileMenuOpen] = useState(false);
+  const [aiBlockFloatingMenuOpen, setAiBlockFloatingMenuOpen] = useState(false);
+  const floatingBodyHostRef = useRef<HTMLDivElement | null>(null);
   const blankTapTimestampsRef = useRef<number[]>([]);
   const [openSections, setOpenSections] = useState({
     nav: true,
@@ -242,11 +245,42 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
   const onNotifyRef = useRef(workspaceBar?.onNotify);
   onNotifyRef.current = workspaceBar?.onNotify;
 
+  // Reset mobile three-line menu & floating block menu whenever floating dialog closes
+  useEffect(() => {
+    if (!floatingNavOpen) {
+      if (floatingMobileMenuOpen) setFloatingMobileMenuOpen(false);
+      if (aiBlockFloatingMenuOpen) setAiBlockFloatingMenuOpen(false);
+    }
+  }, [floatingNavOpen, floatingMobileMenuOpen, aiBlockFloatingMenuOpen]);
+
+  const handleToggleAiBlockMenu = () => {
+    if (floatingOrderStoreOpen) {
+      setFloatingOrderStoreOpen(false);
+      if (aiProductCards.length > 0) setFloatingCardTab('ai_store');
+      setAiBlockFloatingMenuOpen(true);
+      return;
+    }
+    if (aiProductCards.length > 0 && floatingCardTab !== 'ai_store') {
+      setFloatingCardTab('ai_store');
+      setAiBlockFloatingMenuOpen(true);
+      return;
+    }
+    setAiBlockFloatingMenuOpen((v) => !v);
+  };
+
   // Esc key closes inner overlays first, then floating photo-card navigation panel
   useEffect(() => {
     if (!floatingNavOpen) return;
     const handleKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
+        if (aiBlockFloatingMenuOpen) {
+          setAiBlockFloatingMenuOpen(false);
+          return;
+        }
+        if (floatingMobileMenuOpen) {
+          setFloatingMobileMenuOpen(false);
+          return;
+        }
         if (floatingOrderStoreOpen) {
           setFloatingOrderStoreOpen(false);
           return;
@@ -257,7 +291,14 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [floatingNavOpen, floatingOrderStoreOpen, leftDrawerOpen, rightDrawerOpen]);
+  }, [
+    floatingNavOpen,
+    aiBlockFloatingMenuOpen,
+    floatingMobileMenuOpen,
+    floatingOrderStoreOpen,
+    leftDrawerOpen,
+    rightDrawerOpen,
+  ]);
 
   // Triple-click / triple-tap on any blank area toggles the hidden floating photo-card panel
   useEffect(() => {
@@ -406,7 +447,7 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
                 onClick={handleRightHamburgerClick}
                 aria-label="企業智能雲端平台・功能與顯示設定"
                 title="企業智能雲端平台・功能與顯示設定（桌機／平板／手提／手機／全螢幕版面切換、字體字級調整、分享部署與獨立模組切換）"
-                className="h-9 px-2.5 rounded-lg border bg-[#4f46e5] hover:bg-[#4338ca] border-[#3730a3] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                className="ais-floating-desktop-tools h-9 px-2.5 rounded-lg border bg-[#4f46e5] hover:bg-[#4338ca] border-[#3730a3] text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
               >
                 <Monitor className="w-4 h-4 shrink-0 text-white" />
                 <span className="hidden md:inline">企業智能雲端平台・功能與顯示設定</span>
@@ -435,235 +476,234 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
             aria-label="主導覽浮貼 AI 產品已購買與免費體驗照片卡片"
             className="w-full max-w-5xl max-h-full h-full sm:h-auto sm:max-h-[88vh] bg-white border-2 border-[#059669] text-black rounded-2xl shadow-2xl flex flex-col overflow-hidden"
           >
-            {/* Floating Card System Utility Bar (企業智能雲端平台・功能與顯示設定 / 會員側邊選單 / 工作區細節 / 搜尋 / AI購買選單 — 選擇完成皆保留本頁面) */}
-            <div className="shrink-0 px-4 sm:px-5 py-2.5 border-b border-[#cbd5e1] bg-[#f1f5f9] flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLeftDrawerOpen(false);
-                    onOpenSettingsDrawer();
-                  }}
-                  title="企業智能雲端平台・功能與顯示設定（選擇完成仍保留本頁面）"
-                  className="h-7 px-2.5 rounded-md bg-[#4f46e5] hover:bg-[#4338ca] border border-[#3730a3] text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
-                >
-                  <Monitor className="w-3.5 h-3.5 text-white shrink-0" />
-                  <span>企業智能雲端平台・功能與顯示設定</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLeftDrawerOpen((v) => !v);
-                  }}
-                  title="會員側邊選單（選擇完成仍保留本頁面）"
-                  className={`h-7 px-2.5 rounded-md border text-xs inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                    leftDrawerOpen
-                      ? 'bg-[#059669] hover:bg-[#047857] border-[#047857] text-white font-extrabold shadow-xs'
-                      : 'bg-white hover:bg-[#e2e8f0] border-[#94a3b8] text-black font-bold'
-                  }`}
-                >
-                  <Menu className={`w-3.5 h-3.5 ${leftDrawerOpen ? 'text-white' : 'text-[#047857]'}`} />
-                  <span>會員側邊選單</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLeftDrawerOpen(false);
-                    workspaceBar.onToggleRightDrawer();
-                  }}
-                  title="工作區細節抽屜（選擇完成仍保留本頁面）"
-                  className={`h-7 px-2.5 rounded-md border text-xs inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                    workspaceBar.rightDrawerOpen
-                      ? 'bg-[#0284c7] hover:bg-[#0369a1] border-[#0369a1] text-white font-extrabold shadow-xs'
-                      : 'bg-white hover:bg-[#e2e8f0] border-[#94a3b8] text-black font-bold'
-                  }`}
-                >
-                  <Layers
-                    className={`w-3.5 h-3.5 ${
-                      workspaceBar.rightDrawerOpen ? 'text-white' : 'text-[#0369a1]'
-                    }`}
-                  />
-                  <span>工作區細節抽屜</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFloatingOrderStoreOpen(false);
-                    setFloatingSearchOpen((v) => !v);
-                  }}
-                  title="搜尋卡片項目（選擇完成仍保留本頁面）"
-                  className={`h-7 px-2.5 rounded-md border text-xs inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                    floatingSearchOpen || normalizedFloatingQuery.length > 0
-                      ? 'bg-[#0284c7] hover:bg-[#0369a1] border-[#0369a1] text-white font-extrabold shadow-xs'
-                      : 'bg-white hover:bg-[#e2e8f0] border-[#94a3b8] text-black font-bold'
-                  }`}
-                >
-                  <Search
-                    className={`w-3.5 h-3.5 ${
-                      floatingSearchOpen || normalizedFloatingQuery.length > 0
-                        ? 'text-white'
-                        : 'text-black'
-                    }`}
-                  />
-                  <span>搜尋</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (workspaceBar.renderOrderStore) {
-                      setFloatingOrderStoreOpen((v) => !v);
-                    } else {
-                      workspaceBar.onSelectSys('ORDER_STORE');
-                    }
-                  }}
-                  title="AI 購買選單（於本頁展開並可隨時返回照片卡片，保留原頁面）"
-                  className={`h-7 px-2.5 rounded-md border text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs ${
-                    floatingOrderStoreOpen
-                      ? 'bg-[#047857] hover:bg-[#065f46] border-[#064e3b] text-white ring-2 ring-emerald-400/50'
-                      : 'bg-[#059669] hover:bg-[#047857] border-[#047857] text-white'
-                  }`}
-                >
-                  <ShoppingBag className="w-3.5 h-3.5 text-white" />
-                  <span>{floatingOrderStoreOpen ? '返回照片卡片（AI 購買選單中）' : 'AI 購買選單'}</span>
-                </button>
-                {workspaceBar.shareMode && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      workspaceBar.onToggleShareMode();
-                    }}
-                    className="h-7 px-2.5 rounded-md bg-[#059669] hover:bg-[#047857] border border-[#047857] text-white text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer shadow-xs"
-                  >
-                    <Share2 className="w-3.5 h-3.5 text-white" />
-                    <span>結束分享</span>
-                  </button>
-                )}
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                {crudModeActive ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFloatingNavOpen(false);
-                      onRequestToggleCrud();
-                    }}
-                    title="存檔並鎖定頁面修改"
-                    className="h-7 px-2.5 rounded-md bg-[#d97706] hover:bg-[#b45309] border border-[#b45309] text-white text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer shadow-xs"
-                  >
-                    <Save className="w-3.5 h-3.5 text-white shrink-0" />
-                    <span>存檔（鎖定頁面）</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFloatingNavOpen(false);
-                      onRequestToggleCrud();
-                    }}
-                    title="頁面修改（需輸入密碼解鎖 CRUD）"
-                    className="h-7 px-2.5 rounded-md bg-[#d97706] hover:bg-[#b45309] border border-[#b45309] text-white text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer shadow-xs"
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5 text-white shrink-0" />
-                    <span>頁面修改</span>
-                    <Lock className="w-3 h-3 text-white shrink-0" />
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => setFloatingNavOpen(false)}
-                  aria-label="隱藏浮貼照片卡片"
-                  className="h-7 px-2.5 rounded-md bg-[#334155] hover:bg-[#1e293b] border border-[#1e293b] text-white text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer shrink-0 shadow-xs"
-                >
-                  <X className="w-3.5 h-3.5 text-white" />
-                  <span>隱藏</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Floating Card Header + 已購／免費體驗直達 / 核心導覽 / 主檔 / 副檔 Switcher */}
-            <div className="shrink-0 px-4 sm:px-5 py-3.5 border-b border-[#cbd5e1] bg-white flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0">
-                <h2 className="text-base sm:text-lg font-extrabold text-black truncate">
-                  主導覽浮貼 AI 產品已購買與免費體驗照片卡片
-                </h2>
-                <p className="text-xs font-bold text-black mt-0.5">
-                  已購買、免費體驗與已過期 AI 產品皆永存主導覽方便查詢 · 可直接新增購買與拖曳／按鈕移動卡片位置 · 點選照片圖卡直達獨立系統首頁
-                </p>
-              </div>
-
-              <div
-                className="inline-flex flex-wrap items-center bg-[#f1f5f9] border border-[#cbd5e1] rounded-lg p-0.5 gap-0.5 shrink-0"
-                role="group"
-                aria-label="浮貼卡片已購直達與主檔副檔切換"
+            {/* Floating Card Header + Clickable AI 產品（已購買與免費體驗）Block + Always-Visible Three-Line Button [☰] (原上方工具列全數收納至三條線) */}
+            <div className="shrink-0 px-3 sm:px-5 py-2.5 border-b border-[#cbd5e1] bg-white flex items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={handleToggleAiBlockMenu}
+                aria-expanded={aiBlockFloatingMenuOpen}
+                title="按此區塊一下浮貼背板功能卡片（進入系統、購買／續約、置頂／前後移動、狀態篩選、新增補登、版面切換、分頁切換、隱藏），再按一下隱藏"
+                className={`flex-1 min-w-0 px-3.5 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+                  aiBlockFloatingMenuOpen
+                    ? 'bg-[#059669] border-[#047857] text-white shadow-xs'
+                    : 'bg-[#f0fdf4]/80 hover:bg-[#dcfce7] border-[#10b981]/60 text-black'
+                }`}
               >
-                {aiProductCards.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFloatingOrderStoreOpen(false);
-                      setFloatingCardTab('ai_store');
-                    }}
-                    className={`h-7 px-2.5 rounded-md text-xs cursor-pointer tabular-nums ${
-                      !floatingOrderStoreOpen && floatingCardTab === 'ai_store'
-                        ? 'bg-[#059669] border border-[#047857] text-white font-extrabold shadow-xs'
-                        : 'text-black font-bold hover:bg-[#e2e8f0]'
-                    }`}
-                  >
-                    已購／免費體驗直達 ({aiProductCards.length})
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFloatingOrderStoreOpen(false);
-                    setFloatingCardTab('core');
-                  }}
-                  className={`h-7 px-2.5 rounded-md text-xs cursor-pointer tabular-nums ${
-                    !floatingOrderStoreOpen &&
-                    (floatingCardTab === 'core' ||
-                      (floatingCardTab === 'ai_store' && aiProductCards.length === 0))
-                      ? 'bg-[#4f46e5] border border-[#4338ca] text-white font-extrabold shadow-xs'
-                      : 'text-black font-bold hover:bg-[#e2e8f0]'
+                <div
+                  className={`text-sm sm:text-base font-extrabold truncate ${
+                    aiBlockFloatingMenuOpen ? 'text-white' : 'text-black'
                   }`}
                 >
-                  核心導覽 (6)
-                </button>
-                {moduleCards.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFloatingOrderStoreOpen(false);
-                        setFloatingCardTab('master');
-                      }}
-                      className={`h-7 px-2.5 rounded-md text-xs cursor-pointer tabular-nums ${
-                        !floatingOrderStoreOpen && floatingCardTab === 'master'
-                          ? 'bg-[#0284c7] border border-[#0369a1] text-white font-extrabold shadow-xs'
-                          : 'text-black font-bold hover:bg-[#e2e8f0]'
-                      }`}
-                    >
-                      主檔 ({totalMasterCount})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFloatingOrderStoreOpen(false);
-                        setFloatingCardTab('detail');
-                      }}
-                      className={`h-7 px-2.5 rounded-md text-xs cursor-pointer tabular-nums ${
-                        !floatingOrderStoreOpen && floatingCardTab === 'detail'
-                          ? 'bg-[#d97706] border border-[#b45309] text-white font-extrabold shadow-xs'
-                          : 'text-black font-bold hover:bg-[#e2e8f0]'
-                      }`}
-                    >
-                      副檔 ({totalDetailCount})
-                    </button>
-                  </>
+                  AI 產品（已購買與免費體驗）
+                </div>
+                <div
+                  className={`ais-mobile-hide-desc text-[11px] font-bold mt-0.5 truncate ${
+                    aiBlockFloatingMenuOpen ? 'text-white/95' : 'text-slate-600'
+                  }`}
+                >
+                  按此區塊一下浮貼背板功能卡片、再按一下隱藏（點下方卡片直達系統）
+                </div>
+              </button>
+
+              {/* Always-Visible Three-Line Menu Button [☰] */}
+              <button
+                type="button"
+                onClick={() => {
+                  setAiBlockFloatingMenuOpen(false);
+                  setFloatingMobileMenuOpen((v) => !v);
+                }}
+                aria-label={
+                  floatingMobileMenuOpen
+                    ? '關閉三條線功能選單'
+                    : '開啟三條線功能選單（企業智能雲端平台・一般會員系統、會員側邊選單、工作區細節抽屜、搜尋、AI 購買選單、頁面修改、隱藏）'
+                }
+                aria-expanded={floatingMobileMenuOpen}
+                title="三條線功能選單（企業智能雲端平台・一般會員系統、側邊選單、工作區細節抽屜、搜尋、AI 購買選單、頁面修改、隱藏）"
+                className={`h-10 min-w-[44px] px-3 rounded-lg border-2 inline-flex items-center justify-center gap-1.5 text-sm font-extrabold whitespace-nowrap cursor-pointer shrink-0 shadow-sm transition-colors ${
+                  floatingMobileMenuOpen
+                    ? 'bg-[#059669] hover:bg-[#047857] border-[#047857] text-white'
+                    : 'bg-[#0f172a] hover:bg-[#1e293b] border-[#334155] text-white'
+                }`}
+              >
+                {floatingMobileMenuOpen ? (
+                  <X className="w-5 h-5 text-white shrink-0" />
+                ) : (
+                  <Menu className="w-5 h-5 text-white shrink-0" />
                 )}
-              </div>
+              </button>
             </div>
+
+            {/* Always-Available Expanded Three-Line Menu Panel (含 企業智能雲端平台・一般會員系統 + 全部功能按鈕) */}
+            {floatingMobileMenuOpen && (
+              <div
+                role="menu"
+                aria-label="三條線功能選單"
+                className="shrink-0 px-3 sm:px-5 py-3 border-b-2 border-[#059669] bg-white shadow-md"
+              >
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setFloatingMobileMenuOpen(false);
+                      setLeftDrawerOpen(false);
+                      onOpenSettingsDrawer();
+                    }}
+                    className="col-span-2 sm:col-span-3 min-h-[46px] px-3.5 py-2 rounded-xl bg-[#4f46e5] hover:bg-[#4338ca] border-2 border-[#3730a3] text-white flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+                  >
+                    <Monitor className="w-4 h-4 text-white shrink-0" />
+                    <span className="text-sm font-extrabold truncate">
+                      企業智能雲端平台・一般會員系統（功能與顯示設定）
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setFloatingMobileMenuOpen(false);
+                      setLeftDrawerOpen((v) => !v);
+                    }}
+                    className={`min-h-[44px] px-3 rounded-xl border-2 text-sm flex items-center justify-center gap-2 cursor-pointer ${
+                      leftDrawerOpen
+                        ? 'bg-[#059669] hover:bg-[#047857] border-[#047857] text-white font-extrabold'
+                        : 'bg-white hover:bg-[#f1f5f9] border-[#94a3b8] text-black font-extrabold'
+                    }`}
+                  >
+                    <Menu className={`w-4 h-4 shrink-0 ${leftDrawerOpen ? 'text-white' : 'text-[#047857]'}`} />
+                    <span className="truncate">會員側邊選單</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setFloatingMobileMenuOpen(false);
+                      setLeftDrawerOpen(false);
+                      workspaceBar.onToggleRightDrawer();
+                    }}
+                    className={`min-h-[44px] px-3 rounded-xl border-2 text-sm flex items-center justify-center gap-2 cursor-pointer ${
+                      workspaceBar.rightDrawerOpen
+                        ? 'bg-[#0284c7] hover:bg-[#0369a1] border-[#0369a1] text-white font-extrabold'
+                        : 'bg-white hover:bg-[#f1f5f9] border-[#94a3b8] text-black font-extrabold'
+                    }`}
+                  >
+                    <Layers
+                      className={`w-4 h-4 shrink-0 ${
+                        workspaceBar.rightDrawerOpen ? 'text-white' : 'text-[#0369a1]'
+                      }`}
+                    />
+                    <span className="truncate">工作區細節抽屜</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setFloatingMobileMenuOpen(false);
+                      setFloatingOrderStoreOpen(false);
+                      setFloatingSearchOpen((v) => !v);
+                    }}
+                    className={`min-h-[44px] px-3 rounded-xl border-2 text-sm flex items-center justify-center gap-2 cursor-pointer ${
+                      floatingSearchOpen || normalizedFloatingQuery.length > 0
+                        ? 'bg-[#0284c7] hover:bg-[#0369a1] border-[#0369a1] text-white font-extrabold'
+                        : 'bg-white hover:bg-[#f1f5f9] border-[#94a3b8] text-black font-extrabold'
+                    }`}
+                  >
+                    <Search
+                      className={`w-4 h-4 shrink-0 ${
+                        floatingSearchOpen || normalizedFloatingQuery.length > 0
+                          ? 'text-white'
+                          : 'text-black'
+                      }`}
+                    />
+                    <span className="truncate">搜尋</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setFloatingMobileMenuOpen(false);
+                      if (workspaceBar.renderOrderStore) {
+                        setFloatingOrderStoreOpen((v) => !v);
+                      } else {
+                        workspaceBar.onSelectSys('ORDER_STORE');
+                      }
+                    }}
+                    className={`min-h-[44px] px-3 rounded-xl border-2 text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer ${
+                      floatingOrderStoreOpen
+                        ? 'bg-[#047857] hover:bg-[#065f46] border-[#064e3b] text-white'
+                        : 'bg-[#059669] hover:bg-[#047857] border-[#047857] text-white'
+                    }`}
+                  >
+                    <ShoppingBag className="w-4 h-4 text-white shrink-0" />
+                    <span className="truncate">
+                      {floatingOrderStoreOpen ? '返回照片卡片' : 'AI 購買選單'}
+                    </span>
+                  </button>
+
+                  {crudModeActive ? (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setFloatingMobileMenuOpen(false);
+                        setFloatingNavOpen(false);
+                        onRequestToggleCrud();
+                      }}
+                      className="min-h-[44px] px-3 rounded-xl bg-[#d97706] hover:bg-[#b45309] border-2 border-[#b45309] text-white text-sm font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Save className="w-4 h-4 text-white shrink-0" />
+                      <span className="truncate">存檔（鎖定頁面）</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setFloatingMobileMenuOpen(false);
+                        setFloatingNavOpen(false);
+                        onRequestToggleCrud();
+                      }}
+                      className="min-h-[44px] px-3 rounded-xl bg-[#d97706] hover:bg-[#b45309] border-2 border-[#b45309] text-white text-sm font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <SlidersHorizontal className="w-4 h-4 text-white shrink-0" />
+                      <span className="truncate">頁面修改</span>
+                      <Lock className="w-3.5 h-3.5 text-white shrink-0" />
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setFloatingMobileMenuOpen(false);
+                      setFloatingNavOpen(false);
+                    }}
+                    className="min-h-[44px] px-3 rounded-xl bg-[#334155] hover:bg-[#1e293b] border-2 border-[#1e293b] text-white text-sm font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <X className="w-4 h-4 text-white shrink-0" />
+                    <span className="truncate">隱藏</span>
+                  </button>
+
+                  {workspaceBar.shareMode && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setFloatingMobileMenuOpen(false);
+                        workspaceBar.onToggleShareMode();
+                      }}
+                      className="col-span-2 min-h-[44px] px-3 rounded-xl bg-[#059669] hover:bg-[#047857] border-2 border-[#047857] text-white text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Share2 className="w-4 h-4 text-white shrink-0" />
+                      <span>結束分享</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Inline Search Bar inside Floating Card Panel (搜尋完仍保留本頁面) */}
             {floatingSearchOpen && !floatingOrderStoreOpen && (
@@ -703,6 +743,10 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
             )}
 
             {/* Floating Photo-Card Scrollable Grid Body (or In-Panel AI 購買選單) */}
+            <div
+              ref={floatingBodyHostRef}
+              className="relative flex-1 min-h-0 flex flex-col overflow-hidden bg-[#f8fafc]"
+            >
             <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain scroll-smooth p-4 sm:p-5 bg-[#f8fafc] [scrollbar-gutter:stable]">
               {floatingOrderStoreOpen && workspaceBar.renderOrderStore ? (
                 <div className="space-y-3">
@@ -729,21 +773,73 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
                   searchTerm={floatingSearchTerm}
                   onClearSearch={() => setFloatingSearchTerm('')}
                   onCardNavigate={(prod) => {
+                    setAiBlockFloatingMenuOpen(false);
                     setFloatingNavOpen(false);
                     setLeftDrawerOpen(false);
                     prod.onClick();
                   }}
                   onOpenFullOrderStore={
                     workspaceBar.renderOrderStore
-                      ? () => setFloatingOrderStoreOpen(true)
-                      : () => workspaceBar.onSelectSys('ORDER_STORE')
+                      ? () => {
+                          setAiBlockFloatingMenuOpen(false);
+                          setFloatingOrderStoreOpen(true);
+                        }
+                      : () => {
+                          setAiBlockFloatingMenuOpen(false);
+                          workspaceBar.onSelectSys('ORDER_STORE');
+                        }
                   }
                   onAfterPurchaseOrSync={workspaceBar.onAfterPurchaseOrSync}
                   onNotify={workspaceBar.onNotify}
+                  floatingMenuOpen={aiBlockFloatingMenuOpen}
+                  onCloseFloatingMenu={() => setAiBlockFloatingMenuOpen(false)}
+                  overlayHostRef={floatingBodyHostRef}
+                  viewTabs={[
+                    {
+                      id: 'ai_store',
+                      label: `已購／免費體驗 (${aiProductCards.length})`,
+                      active: true,
+                      onSelect: () => {
+                        setFloatingOrderStoreOpen(false);
+                        setFloatingCardTab('ai_store');
+                      },
+                    },
+                    {
+                      id: 'core',
+                      label: '核心導覽 (6)',
+                      active: false,
+                      onSelect: () => {
+                        setFloatingOrderStoreOpen(false);
+                        setFloatingCardTab('core');
+                      },
+                    },
+                    ...(moduleCards.length > 0
+                      ? [
+                          {
+                            id: 'master',
+                            label: `主檔 (${totalMasterCount})`,
+                            active: false,
+                            onSelect: () => {
+                              setFloatingOrderStoreOpen(false);
+                              setFloatingCardTab('master');
+                            },
+                          },
+                          {
+                            id: 'detail',
+                            label: `副檔 (${totalDetailCount})`,
+                            active: false,
+                            onSelect: () => {
+                              setFloatingOrderStoreOpen(false);
+                              setFloatingCardTab('detail');
+                            },
+                          },
+                        ]
+                      : []),
+                  ]}
                 />
               ) : floatingCardTab === 'core' ||
                 (floatingCardTab === 'ai_store' && aiProductCards.length === 0) ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-3.5 pb-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pb-2">
                   {[
                     {
                       id: 'ORDER_STORE',
@@ -865,69 +961,78 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
                         card.desc.toLowerCase().includes(normalizedFloatingQuery)
                     )
                     .map((card) => (
-                    <button
-                      key={card.id}
-                      type="button"
-                      disabled={card.disabled}
-                      onClick={card.onClick}
-                      className={`group relative rounded-xl overflow-hidden border-2 text-left transition-all flex flex-col bg-white shadow-sm ${
-                        card.disabled
-                          ? 'opacity-55 border-[#cbd5e1] cursor-not-allowed'
-                          : card.isActive
-                            ? 'border-[#059669] ring-2 ring-emerald-400/50 shadow-md cursor-pointer'
-                            : 'border-[#cbd5e1] hover:border-[#059669] hover:shadow-md hover:-translate-y-0.5 cursor-pointer'
-                      }`}
-                    >
-                      <div className="relative w-full aspect-[4/3] bg-[#e2e8f0] overflow-hidden">
-                        <img
-                          src={card.imageUrl}
-                          alt={card.title}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
-                        <span
-                          className={`absolute top-2 right-2 px-2 py-0.5 rounded-md border text-[10px] font-extrabold tabular-nums shadow-sm ${card.badgeTone}`}
-                        >
-                          {card.countLabel}
-                        </span>
-                      </div>
-                      <div className="p-2.5 sm:p-3 bg-white border-t border-[#e2e8f0] flex-1 flex flex-col justify-center">
-                        <div className="text-xs sm:text-sm font-extrabold text-black leading-snug truncate">
-                          {card.title}
+                      <button
+                        key={card.id}
+                        type="button"
+                        disabled={card.disabled}
+                        onClick={() => {
+                          if (card.disabled) return;
+                          card.onClick();
+                        }}
+                        className={`group relative rounded-2xl overflow-hidden border text-left transition-all duration-200 flex flex-col bg-white shadow-sm hover:shadow-xl hover:-translate-y-0.5 select-none touch-manipulation ${
+                          card.disabled
+                            ? 'opacity-55 border-slate-200 cursor-not-allowed'
+                            : card.isActive
+                              ? 'border-emerald-500 ring-2 ring-emerald-400/40 shadow-md cursor-pointer'
+                              : 'border-slate-200/90 hover:border-emerald-500 cursor-pointer'
+                        }`}
+                      >
+                        <div className="relative w-full aspect-[16/10] bg-slate-100 overflow-hidden">
+                          <img
+                            src={card.imageUrl}
+                            alt={card.title}
+                            draggable={false}
+                            className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300 pointer-events-none"
+                          />
+                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/45 via-slate-950/5 to-transparent" />
+                          <span
+                            className={`pointer-events-none absolute top-2.5 right-2.5 px-2.5 py-0.5 rounded-lg border text-[11px] font-extrabold tabular-nums shadow-sm ${card.badgeTone}`}
+                          >
+                            {card.countLabel}
+                          </span>
                         </div>
-                        <div className="text-[11px] font-bold text-black mt-0.5 line-clamp-1">
-                          {card.desc}
+                        <div className="p-3.5 sm:p-4 bg-white border-t border-slate-100 flex-1 flex flex-col justify-center">
+                          <div className="text-[15px] sm:text-base font-extrabold text-slate-900 leading-snug truncate group-hover:text-emerald-700 transition-colors">
+                            {card.title}
+                          </div>
+                          <div className="ais-mobile-hide-desc text-xs font-medium text-slate-600 mt-1 line-clamp-2 leading-relaxed">
+                            {card.desc}
+                          </div>
                         </div>
-                      </div>
-                    </button>
-                  ))}
+                      </button>
+                    ))}
                 </div>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 pb-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pb-2">
                   <button
                     type="button"
                     onClick={() => {
                       setFloatingNavOpen(false);
                       workspaceBar.onSelectSys('ALL');
                     }}
-                    className={`group relative rounded-xl overflow-hidden border-2 text-left transition-all flex flex-col bg-white shadow-sm cursor-pointer ${
+                    className={`group relative rounded-2xl overflow-hidden border text-left transition-all duration-200 flex flex-col bg-white shadow-sm hover:shadow-xl hover:-translate-y-0.5 cursor-pointer select-none touch-manipulation ${
                       workspaceBar.activeSys === 'ALL'
-                        ? 'border-[#059669] ring-2 ring-emerald-400/50 shadow-md'
-                        : 'border-[#cbd5e1] hover:border-[#059669] hover:shadow-md hover:-translate-y-0.5'
+                        ? 'border-emerald-500 ring-2 ring-emerald-400/40 shadow-md'
+                        : 'border-slate-200/90 hover:border-emerald-500'
                     }`}
                   >
-                    <div className="relative w-full aspect-[4/3] bg-[#e2e8f0] overflow-hidden">
+                    <div className="relative w-full aspect-[16/10] bg-slate-100 overflow-hidden">
                       <img
                         src={resolveAiModuleCoverImage('ALL')}
                         alt="全部模組"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        draggable={false}
+                        className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300 pointer-events-none"
                       />
-                      <span className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-[#059669] border border-[#047857] text-white text-[11px] font-extrabold tabular-nums shadow-sm">
+                      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/45 via-slate-950/5 to-transparent" />
+                      <span className="pointer-events-none absolute top-2.5 right-2.5 px-2.5 py-0.5 rounded-lg bg-emerald-600/95 border border-emerald-500/80 text-white text-[11px] font-extrabold tabular-nums shadow-sm">
                         {workspaceBar.totalCount} 筆
                       </span>
                     </div>
-                    <div className="p-2.5 bg-white border-t border-[#e2e8f0]">
-                      <div className="text-sm font-extrabold text-black truncate">全部總覽</div>
-                      <div className="text-[11px] font-bold text-black truncate">
+                    <div className="p-3.5 sm:p-4 bg-white border-t border-slate-100">
+                      <div className="text-[15px] sm:text-base font-extrabold text-slate-900 truncate group-hover:text-emerald-700 transition-colors">
+                        全部總覽
+                      </div>
+                      <div className="ais-mobile-hide-desc text-xs font-medium text-slate-600 mt-1 truncate">
                         跨模組即時紀錄小計
                       </div>
                     </div>
@@ -951,37 +1056,42 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
                             workspaceBar.onSelectSys('ALL');
                           }
                         }}
-                        className={`group relative rounded-xl overflow-hidden border-2 text-left transition-all flex flex-col bg-white shadow-sm cursor-pointer ${
+                        className={`group relative rounded-2xl overflow-hidden border text-left transition-all duration-200 flex flex-col bg-white shadow-sm hover:shadow-xl hover:-translate-y-0.5 cursor-pointer select-none touch-manipulation ${
                           isActive
-                            ? 'border-[#059669] ring-2 ring-emerald-400/50 shadow-md'
-                            : 'border-[#cbd5e1] hover:border-[#0284c7] hover:shadow-md hover:-translate-y-0.5'
+                            ? 'border-emerald-500 ring-2 ring-emerald-400/40 shadow-md'
+                            : 'border-slate-200/90 hover:border-sky-500'
                         }`}
                       >
-                        <div className="relative w-full aspect-[4/3] bg-[#e2e8f0] overflow-hidden">
+                        <div className="relative w-full aspect-[16/10] bg-slate-100 overflow-hidden">
                           <img
                             src={mod.imageUrl}
                             alt={label}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            draggable={false}
+                            className="w-full h-full object-cover object-center group-hover:scale-105 transition-transform duration-300 pointer-events-none"
                           />
+                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/45 via-slate-950/5 to-transparent" />
                           <span
-                            className={`absolute top-2 right-2 px-2 py-0.5 rounded-md border text-[11px] font-extrabold tabular-nums shadow-sm ${
+                            className={`pointer-events-none absolute top-2.5 right-2.5 px-2.5 py-0.5 rounded-lg border text-[11px] font-extrabold tabular-nums shadow-sm ${
                               isMaster
-                                ? 'bg-[#0284c7] border-[#0369a1] text-white'
-                                : 'bg-[#d97706] border-[#b45309] text-white'
+                                ? 'bg-sky-600/95 border-sky-500/80 text-white'
+                                : 'bg-amber-600/95 border-amber-500/80 text-white'
                             }`}
                           >
                             {count} 筆
                           </span>
                         </div>
-                        <div className="p-2.5 bg-white border-t border-[#e2e8f0]">
-                          <div className="text-sm font-extrabold text-black truncate">{mod.title}</div>
-                          <div className="text-[11px] font-bold text-black truncate">{label}</div>
+                        <div className="p-3.5 sm:p-4 bg-white border-t border-slate-100">
+                          <div className="text-[15px] sm:text-base font-extrabold text-slate-900 truncate group-hover:text-emerald-700 transition-colors">
+                            {mod.title}
+                          </div>
+                          <div className="text-xs font-semibold text-slate-600 mt-0.5 truncate">{label}</div>
                         </div>
                       </button>
                     );
                   })}
                 </div>
               )}
+            </div>
             </div>
           </div>
         </div>
@@ -1021,6 +1131,24 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
 
         {/* Categorized Collapsible Detail Sections */}
         <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+          {/* Quick Access to 企業智能雲端平台・一般會員系統（功能與顯示設定） */}
+          <button
+            type="button"
+            onClick={() => {
+              setLeftDrawerOpen(false);
+              onOpenSettingsDrawer();
+            }}
+            className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#4f46e5] hover:bg-[#4338ca] border border-[#3730a3] text-white text-xs font-extrabold flex items-center gap-2.5 cursor-pointer shadow-sm"
+          >
+            <Monitor className="w-4 h-4 text-white shrink-0" />
+            <div className="min-w-0 text-left">
+              <div className="text-xs font-extrabold text-white truncate">企業智能雲端平台</div>
+              <div className="text-[11px] font-bold text-indigo-100 truncate">
+                一般會員系統・功能與顯示設定
+              </div>
+            </div>
+          </button>
+
           {/* Detail Group 1: Main System Navigation */}
           <div className="rounded-xl bg-slate-950/70 border border-slate-800 overflow-hidden">
             <button
@@ -1062,7 +1190,7 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
                       <Icon className="w-4 h-4 mt-0.5 shrink-0" />
                       <div className="min-w-0">
                         <div className="text-xs font-bold truncate">{tab.fullLabel}</div>
-                        <div className="text-[11px] text-slate-400 truncate">{tab.desc}</div>
+                        <div className="ais-mobile-hide-desc text-[11px] text-slate-400 truncate">{tab.desc}</div>
                       </div>
                     </button>
                   );
@@ -1080,7 +1208,7 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
                     <UtensilsCrossed className="w-4 h-4 mt-0.5 shrink-0" />
                     <div className="min-w-0">
                       <div className="text-xs font-bold truncate">早餐店 POS 專屬系統</div>
-                      <div className="text-[11px] text-amber-200/70 truncate">
+                      <div className="ais-mobile-hide-desc text-[11px] text-amber-200/70 truncate">
                         獨立早餐店點餐、出餐與 30 天體驗
                       </div>
                     </div>
@@ -1099,7 +1227,7 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
                     <Scissors className="w-4 h-4 mt-0.5 shrink-0 text-amber-400" />
                     <div className="min-w-0">
                       <div className="text-xs font-bold truncate">美髮沙龍 POS 智慧系統</div>
-                      <div className="text-[11px] text-slate-400 truncate">
+                      <div className="ais-mobile-hide-desc text-[11px] text-slate-400 truncate">
                         髮長加價、設計師業績、染膏 BOM 與髮型履歷
                       </div>
                     </div>
@@ -1118,7 +1246,7 @@ export const MemberMinimalTopBar: React.FC<MemberMinimalTopBarProps> = ({
                     <Camera className="w-4 h-4 mt-0.5 shrink-0 text-[#E5A93B]" />
                     <div className="min-w-0">
                       <div className="text-xs font-bold truncate">光匣｜專業拍照與錄影</div>
-                      <div className="text-[11px] text-slate-400 truncate">
+                      <div className="ais-mobile-hide-desc text-[11px] text-slate-400 truncate">
                         暗房取景、正中裁切比例、時間戳存證與離線媒體庫
                       </div>
                     </div>

@@ -17,10 +17,12 @@ import {
   Package,
   Palette,
   QrCode,
+  Radio,
   RotateCcw,
   Scissors,
   Sparkles,
   Unlock,
+  Video,
   X,
 } from 'lucide-react';
 import {
@@ -85,6 +87,8 @@ export const HairSalonShopSystemView: React.FC<HairSalonShopSystemViewProps> = (
     mode: 'main' | 'serviceCover';
     returnLabel: string;
     onServicePhotoCaptured?: (dataUrl: string) => void;
+    initialCaptureKind?: 'photo' | 'video';
+    initialTab?: 'studio' | 'live';
   } | null>(null);
 
   // Persisted Salon State
@@ -614,20 +618,56 @@ export const HairSalonShopSystemView: React.FC<HairSalonShopSystemViewProps> = (
           </nav>
 
           {/* Right: LightBox Studio, QR Standee & Exit */}
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5 font-sans">
             <button
               type="button"
               onClick={() =>
                 setLightBoxModal({
                   mode: 'main',
                   returnLabel: `${shopName} POS 主頁`,
+                  initialCaptureKind: 'video',
+                  initialTab: 'live',
                 })
               }
-              title="開啟光匣拍攝作品照或錄影，完成後自動回傳至美髮沙龍 POS 主頁"
-              className="flex h-9 items-center gap-1.5 rounded-xl bg-[#E5A93B] hover:bg-[#D4972C] px-2.5 sm:px-3 text-xs font-bold text-[#0B0C0E] transition cursor-pointer whitespace-nowrap"
+              title="開啟光匣即時直播與雙向視訊間"
+              className="flex h-9 items-center gap-1.5 rounded-xl bg-[#e9d5ff] hover:bg-[#d8b4fe] border-2 border-[#7e22ce] px-2.5 sm:px-3 text-xs sm:text-sm font-black text-[#000000] transition cursor-pointer whitespace-nowrap"
             >
-              <Camera className="h-3.5 w-3.5" />
-              <span>光匣拍攝</span>
+              <Radio className="h-4 w-4 text-[#000000]" />
+              <span>直播/視訊</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setLightBoxModal({
+                  mode: 'main',
+                  returnLabel: `${shopName} POS 主頁`,
+                  initialCaptureKind: 'photo',
+                  initialTab: 'studio',
+                })
+              }
+              title="開啟光匣拍照，完成後自動回傳至美髮沙龍 POS 主頁"
+              className="flex h-9 items-center gap-1.5 rounded-xl bg-[#fde68a] hover:bg-[#fcd34d] border-2 border-[#b45309] px-2.5 sm:px-3 text-xs sm:text-sm font-black text-[#000000] transition cursor-pointer whitespace-nowrap"
+            >
+              <Camera className="h-4 w-4 text-[#000000]" />
+              <span>拍照</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setLightBoxModal({
+                  mode: 'main',
+                  returnLabel: `${shopName} POS 主頁`,
+                  initialCaptureKind: 'video',
+                  initialTab: 'studio',
+                })
+              }
+              title="開啟光匣攝影錄影，完成後自動回傳至美髮沙龍 POS 主頁"
+              className="flex h-9 items-center gap-1.5 rounded-xl bg-[#fecdd3] hover:bg-[#fda4af] border-2 border-[#e11d48] px-2.5 sm:px-3 text-xs sm:text-sm font-black text-[#000000] transition cursor-pointer whitespace-nowrap"
+            >
+              <Video className="h-4 w-4 text-[#000000]" />
+              <span>攝影</span>
             </button>
 
             <button
@@ -1068,6 +1108,8 @@ export const HairSalonShopSystemView: React.FC<HairSalonShopSystemViewProps> = (
           returnTargetLabel={lightBoxModal.returnLabel}
           autoReturnOnAttach
           photoOnly={lightBoxModal.mode === 'serviceCover'}
+          initialCaptureKind={lightBoxModal.initialCaptureKind || 'photo'}
+          initialTab={lightBoxModal.initialTab || 'studio'}
           initialContext={{
             scenario: lightBoxModal.mode === 'serviceCover' ? 'product_catalog' : 'distributor_promo',
             tenantId: 'TENANT-HAIR-SALON',

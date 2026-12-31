@@ -25,6 +25,7 @@ import {
   Pencil,
   Printer,
   QrCode,
+  Radio,
   Receipt,
   RotateCcw,
   Save,
@@ -34,6 +35,7 @@ import {
   Unlock,
   Upload,
   UtensilsCrossed,
+  Video,
   X,
 } from 'lucide-react';
 import {
@@ -377,6 +379,8 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
     mode: 'main' | 'dishCover';
     returnLabel: string;
     onDishPhotoCaptured?: (dataUrl: string) => void;
+    initialCaptureKind?: 'photo' | 'video';
+    initialTab?: 'studio' | 'live';
   } | null>(null);
   const themeScrollRef = useRef<HTMLDivElement | null>(null);
   const settledTicketsCount = useMemo(
@@ -1757,24 +1761,57 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
               })}
             </nav>
 
-            <div className="pt-2 border-t border-slate-800 space-y-1.5">
-              <button
-                type="button"
-                onClick={() => {
-                  setMobilePosMenuOpen(false);
-                  setLightBoxModal({
-                    mode: 'main',
-                    returnLabel: `${previewShopName} POS 主頁`,
-                  });
-                }}
-                className="w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-[#E5A93B] hover:bg-[#D4972C] text-[#0B0C0E] text-xs font-bold transition-colors cursor-pointer"
-              >
-                <span className="flex items-center gap-2.5">
-                  <Camera className="w-4 h-4 shrink-0" />
-                  <span>光匣｜拍照與錄影</span>
-                </span>
-                <span className="text-[10px] font-semibold opacity-80">回傳主頁</span>
-              </button>
+            <div className="pt-2 border-t border-slate-800 space-y-1.5 font-sans">
+              <div className="grid grid-cols-3 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobilePosMenuOpen(false);
+                    setLightBoxModal({
+                      mode: 'main',
+                      returnLabel: `${previewShopName} POS 主頁`,
+                      initialCaptureKind: 'video',
+                      initialTab: 'live',
+                    });
+                  }}
+                  className="flex items-center justify-center gap-1 px-2 py-2.5 rounded-xl bg-[#e9d5ff] hover:bg-[#d8b4fe] border-2 border-[#7e22ce] text-[#000000] text-xs font-black transition-colors cursor-pointer"
+                >
+                  <Radio className="w-3.5 h-3.5 text-[#000000] shrink-0" />
+                  <span>直播/視訊</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobilePosMenuOpen(false);
+                    setLightBoxModal({
+                      mode: 'main',
+                      returnLabel: `${previewShopName} POS 主頁`,
+                      initialCaptureKind: 'photo',
+                      initialTab: 'studio',
+                    });
+                  }}
+                  className="flex items-center justify-center gap-1 px-2 py-2.5 rounded-xl bg-[#fde68a] hover:bg-[#fcd34d] border-2 border-[#b45309] text-[#000000] text-xs font-black transition-colors cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5 text-[#000000] shrink-0" />
+                  <span>拍照</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobilePosMenuOpen(false);
+                    setLightBoxModal({
+                      mode: 'main',
+                      returnLabel: `${previewShopName} POS 主頁`,
+                      initialCaptureKind: 'video',
+                      initialTab: 'studio',
+                    });
+                  }}
+                  className="flex items-center justify-center gap-1 px-2 py-2.5 rounded-xl bg-[#fecdd3] hover:bg-[#fda4af] border-2 border-[#e11d48] text-[#000000] text-xs font-black transition-colors cursor-pointer"
+                >
+                  <Video className="w-3.5 h-3.5 text-[#000000] shrink-0" />
+                  <span>攝影</span>
+                </button>
+              </div>
 
               {crudMode ? (
                 <button
@@ -1984,20 +2021,56 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
             </button>
           </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2 shrink-0 font-sans">
             <button
               type="button"
               onClick={() =>
                 setLightBoxModal({
                   mode: 'main',
                   returnLabel: `${previewShopName} POS 主頁`,
+                  initialCaptureKind: 'video',
+                  initialTab: 'live',
                 })
               }
-              title="開啟光匣專業拍照與錄影，拍攝完成自動回傳至早餐店 POS 主頁"
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#E5A93B] hover:bg-[#D4972C] text-xs font-bold text-[#0B0C0E] whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+              title="開啟光匣即時直播與雙向視訊間"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#e9d5ff] hover:bg-[#d8b4fe] border-2 border-[#7e22ce] text-xs sm:text-sm font-black text-[#000000] whitespace-nowrap shrink-0 transition-colors cursor-pointer"
             >
-              <Camera className="w-3.5 h-3.5" />
-              <span>光匣拍攝</span>
+              <Radio className="w-4 h-4 text-[#000000]" />
+              <span>直播/視訊</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setLightBoxModal({
+                  mode: 'main',
+                  returnLabel: `${previewShopName} POS 主頁`,
+                  initialCaptureKind: 'photo',
+                  initialTab: 'studio',
+                })
+              }
+              title="開啟光匣拍照，拍攝完成自動回傳至早餐店 POS 主頁"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#fde68a] hover:bg-[#fcd34d] border-2 border-[#b45309] text-xs sm:text-sm font-black text-[#000000] whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            >
+              <Camera className="w-4 h-4 text-[#000000]" />
+              <span>拍照</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setLightBoxModal({
+                  mode: 'main',
+                  returnLabel: `${previewShopName} POS 主頁`,
+                  initialCaptureKind: 'video',
+                  initialTab: 'studio',
+                })
+              }
+              title="開啟光匣攝影錄影，拍攝完成自動回傳至早餐店 POS 主頁"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#fecdd3] hover:bg-[#fda4af] border-2 border-[#e11d48] text-xs sm:text-sm font-black text-[#000000] whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+            >
+              <Video className="w-4 h-4 text-[#000000]" />
+              <span>攝影</span>
             </button>
 
             {crudMode ? (
@@ -3608,6 +3681,8 @@ export const BreakfastShopSystemView: React.FC<BreakfastShopSystemViewProps> = (
           returnTargetLabel={lightBoxModal.returnLabel}
           autoReturnOnAttach
           photoOnly={lightBoxModal.mode === 'dishCover'}
+          initialCaptureKind={lightBoxModal.initialCaptureKind || 'photo'}
+          initialTab={lightBoxModal.initialTab || 'studio'}
           initialContext={{
             scenario: 'product_catalog',
             tenantId: 'TENANT-BREAKFAST-POS',

@@ -287,13 +287,13 @@ export const MemberAiMenuCardGrid: React.FC<MemberAiMenuCardGridProps> = ({
                 onClick={item.onPrimaryClick}
                 className="flex-1 min-w-0 text-left space-y-0.5 cursor-pointer"
               >
-                <div className="text-[11px] text-slate-400 truncate">
+                <div className="ais-mobile-hide-desc text-[11px] text-slate-400 truncate">
                   {item.category} · {item.subTag}
                 </div>
                 <div className="text-xs sm:text-sm font-bold text-slate-100 leading-snug truncate">
                   {item.title}
                 </div>
-                <div className="text-[11px] text-slate-400 truncate">{item.desc}</div>
+                <div className="ais-mobile-hide-desc text-[11px] text-slate-400 truncate">{item.desc}</div>
               </button>
 
               <button
@@ -366,7 +366,7 @@ export const MemberAiMenuCardGrid: React.FC<MemberAiMenuCardGridProps> = ({
 
                 <div className="p-2.5 sm:p-3 space-y-1 flex-1 w-full">
                   <div className="flex items-center justify-between gap-1.5 text-[11px] text-slate-400">
-                    <span className="truncate">
+                    <span className="ais-mobile-hide-desc truncate">
                       {item.category} · {item.subTag}
                     </span>
                     {item.alertText && (
@@ -392,7 +392,7 @@ export const MemberAiMenuCardGrid: React.FC<MemberAiMenuCardGridProps> = ({
                     {item.secondaryLabel}
                   </button>
                 ) : (
-                  <span className="text-[11px] text-slate-400 truncate">{item.desc}</span>
+                  <span className="ais-mobile-hide-desc text-[11px] text-slate-400 truncate">{item.desc}</span>
                 )}
 
                 <button

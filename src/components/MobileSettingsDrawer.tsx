@@ -36,7 +36,9 @@ import {
   Save,
   Power,
   Code2,
+  Copy,
   Download,
+  ExternalLink,
 } from 'lucide-react';
 import type { AuthSession } from '../types/erp';
 import type { NavItem } from './Header';
@@ -49,12 +51,15 @@ import {
 } from '../services/fontPreferences';
 import {
   DEFAULT_SCROLLBAR_PREFERENCES,
+  MOBILE_HIDE_DESC_UPDATED_EVENT,
   SCROLLBAR_COLOR_PRESETS,
   SCROLLBAR_SIZE_PRESETS,
   SCROLLBAR_UPDATED_EVENT,
   ScrollbarPreferences,
   buildCustomScrollbarColorPrefs,
+  loadMobileHideDescriptions,
   loadScrollbarPreferences,
+  saveMobileHideDescriptions,
   saveScrollbarPreferences,
 } from '../services/scrollbarPreferences';
 import {
@@ -67,6 +72,7 @@ import {
   setAutoRestoreLastLayoutEnabled,
 } from '../services/lastLayoutPersistence';
 import {
+  apiDownloadHqCodeOnlyZip,
   apiDownloadHqGasCode,
   apiDownloadHqGitHubPartZip,
   apiDownloadHqProjectZip,
@@ -168,6 +174,9 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
   const [scrollbarPrefs, setScrollbarPrefs] = useState<ScrollbarPreferences>(() =>
     loadScrollbarPreferences()
   );
+  const [mobileHideDesc, setMobileHideDesc] = useState<boolean>(() =>
+    loadMobileHideDescriptions()
+  );
 
   useEffect(() => {
     const onScrollbarUpdated = (ev: Event) => {
@@ -176,13 +185,29 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
         setScrollbarPrefs(detail);
       }
     };
+    const onMobileHideDescUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<boolean>).detail;
+      if (typeof detail === 'boolean') {
+        setMobileHideDesc(detail);
+      }
+    };
     window.addEventListener(SCROLLBAR_UPDATED_EVENT, onScrollbarUpdated);
-    return () => window.removeEventListener(SCROLLBAR_UPDATED_EVENT, onScrollbarUpdated);
+    window.addEventListener(MOBILE_HIDE_DESC_UPDATED_EVENT, onMobileHideDescUpdated);
+    return () => {
+      window.removeEventListener(SCROLLBAR_UPDATED_EVENT, onScrollbarUpdated);
+      window.removeEventListener(MOBILE_HIDE_DESC_UPDATED_EVENT, onMobileHideDescUpdated);
+    };
   }, []);
 
   const updateScrollbarPrefs = (next: ScrollbarPreferences) => {
     setScrollbarPrefs(next);
     saveScrollbarPreferences(next);
+  };
+
+  const handleToggleMobileHideDesc = () => {
+    const next = !mobileHideDesc;
+    setMobileHideDesc(next);
+    saveMobileHideDescriptions(next);
   };
 
   const [autoRestoreEnabled, setAutoRestoreEnabled] = useState<boolean>(() =>
@@ -193,40 +218,111 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
   );
   const [savedNowNotice, setSavedNowNotice] = useState(false);
   const [gsDownloading, setGsDownloading] = useState(false);
-  const [drawerZipBusy, setDrawerZipBusy] = useState<'full' | 'p1' | 'p2' | 'p3' | null>(null);
+  const [drawerZipBusy, setDrawerZipBusy] = useState<'full' | 'codeonly' | 'p1' | 'p2' | 'p3a' | 'p3b' | null>(null);
   const [drawerZipPct, setDrawerZipPct] = useState<number>(0);
   const [gsStatusMsg, setGsStatusMsg] = useState<string | null>(null);
+  const [copiedDownloadUrl, setCopiedDownloadUrl] = useState(false);
+  const [readyDownload, setReadyDownload] = useState<{
+    url: string;
+    fullUrl?: string;
+    filename: string;
+    sizeLabel: string;
+    isDirectHttp: boolean;
+  } | null>(null);
+
+  const handleCopyReadyUrl = async () => {
+    const target = readyDownload?.fullUrl || readyDownload?.url;
+    if (!target || target.startsWith('blob:')) return;
+    try {
+      await navigator.clipboard.writeText(target);
+      setCopiedDownloadUrl(true);
+      window.setTimeout(() => setCopiedDownloadUrl(false), 2500);
+    } catch {
+      // ignore clipboard restriction
+    }
+  };
 
   const handleDownloadLatestGs = async () => {
     if (gsDownloading || drawerZipBusy) return;
     setGsDownloading(true);
     setGsStatusMsg(null);
+    setReadyDownload(null);
     const res = await apiDownloadHqGasCode();
     setGsDownloading(false);
     if (res.ok) {
-      setGsStatusMsg('已下載完整最新 Code-v4.0.gs！');
+      const kbText = res.bytes ? `${Math.round(res.bytes / 1024)} KB` : '約 150 KB';
+      setGsStatusMsg('已產生 Code-v4.0.gs 直連下載連結（15 分鐘有效）！');
+      const url = res.directUrl || res.blobUrl;
+      if (url) {
+        setReadyDownload({
+          url,
+          fullUrl: res.fullUrl,
+          filename: res.filename || 'Code-v4.0.gs',
+          sizeLabel: kbText,
+          isDirectHttp: Boolean(res.directUrl),
+        });
+      }
     } else {
       setGsStatusMsg(res.error || '請登入總部授權帳號後下載 Code-v4.0.gs');
     }
-    window.setTimeout(() => setGsStatusMsg(null), 4500);
   };
 
-  const handleDownloadDrawerPart = async (part: 1 | 2 | 3) => {
+  const handleDownloadDrawerCodeOnly = async () => {
     if (gsDownloading || drawerZipBusy) return;
-    const key = part === 1 ? 'p1' : part === 2 ? 'p2' : 'p3';
+    setDrawerZipBusy('codeonly');
+    setGsStatusMsg(null);
+    setReadyDownload(null);
+    const res = await apiDownloadHqCodeOnlyZip();
+    setDrawerZipBusy(null);
+    if (res.ok) {
+      setGsStatusMsg('已產生「純代碼完整包＋Code-v4.0.gs」直連下載（約 1.6 MB，15 分鐘有效）！');
+      const url = res.directUrl || res.blobUrl;
+      if (url && res.filename) {
+        setReadyDownload({
+          url,
+          fullUrl: res.fullUrl,
+          filename: res.filename,
+          sizeLabel: '約 1.6 MB',
+          isDirectHttp: Boolean(res.directUrl),
+        });
+      }
+    } else {
+      setGsStatusMsg(res.error || '下載純代碼完整包失敗');
+    }
+  };
+
+  const handleDownloadDrawerPart = async (part: 1 | 2 | '3a' | '3b') => {
+    if (gsDownloading || drawerZipBusy) return;
+    const key = part === 1 ? 'p1' : part === 2 ? 'p2' : part === '3a' ? 'p3a' : 'p3b';
     setDrawerZipBusy(key);
     setDrawerZipPct(0);
     setGsStatusMsg(null);
+    setReadyDownload(null);
     const res = await apiDownloadHqGitHubPartZip(part, (p) => setDrawerZipPct(p.percent));
     setDrawerZipBusy(null);
     setDrawerZipPct(0);
     if (res.ok) {
-      const mbText = res.totalBytes ? `・${(res.totalBytes / 1024 / 1024).toFixed(1)} MB` : '';
-      setGsStatusMsg(`已下載 GitHub Part ${part} (${res.fileCount ?? ''}檔${mbText})！`);
+      const partLabel = part === '3a' ? '3A（圖片上）' : part === '3b' ? '3B（圖片下）' : String(part);
+      const sizeHint =
+        part === 1
+          ? '約 0.8 MB'
+          : part === 2
+            ? '約 0.8 MB'
+            : '約 19 MB';
+      setGsStatusMsg(`已產生 GitHub Part ${partLabel} 直連下載連結（15 分鐘有效）！`);
+      const url = res.directUrl || res.blobUrl;
+      if (url && res.filename) {
+        setReadyDownload({
+          url,
+          fullUrl: res.fullUrl,
+          filename: res.filename,
+          sizeLabel: sizeHint,
+          isDirectHttp: Boolean(res.directUrl),
+        });
+      }
     } else {
       setGsStatusMsg(res.error || `下載 GitHub Part ${part} 失敗`);
     }
-    window.setTimeout(() => setGsStatusMsg(null), 5000);
   };
 
   const handleDownloadDrawerFullZip = async () => {
@@ -234,16 +330,26 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
     setDrawerZipBusy('full');
     setDrawerZipPct(0);
     setGsStatusMsg(null);
+    setReadyDownload(null);
     const res = await apiDownloadHqProjectZip((p) => setDrawerZipPct(p.percent));
     setDrawerZipBusy(null);
     setDrawerZipPct(0);
     if (res.ok) {
-      const mbText = res.totalBytes ? `・${(res.totalBytes / 1024 / 1024).toFixed(1)} MB` : '';
-      setGsStatusMsg(`已下載完整最新壓縮版 (${res.fileCount ?? ''}檔${mbText})！`);
+      const mbText = res.totalBytes ? `${(res.totalBytes / 1024 / 1024).toFixed(1)} MB` : '';
+      setGsStatusMsg(`已打包完成完整含圖版 (${res.fileCount ?? ''}檔${mbText ? `・${mbText}` : ''})！`);
+      const url = res.directUrl || res.blobUrl;
+      if (url && res.filename) {
+        setReadyDownload({
+          url,
+          fullUrl: res.fullUrl,
+          filename: res.filename,
+          sizeLabel: mbText,
+          isDirectHttp: Boolean(res.directUrl),
+        });
+      }
     } else {
       setGsStatusMsg(res.error || '下載完整壓縮版失敗');
     }
-    window.setTimeout(() => setGsStatusMsg(null), 5000);
   };
 
   useEffect(() => {
@@ -557,7 +663,7 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
                   >
                     <div className="text-xs font-bold leading-tight">{preset.shortLabel}</div>
                     <div
-                      className={`text-[10px] leading-tight mt-0.5 ${
+                      className={`ais-mobile-hide-desc text-[10px] leading-tight mt-0.5 ${
                         isActive ? 'text-emerald-100' : 'text-slate-400'
                       }`}
                     >
@@ -656,7 +762,7 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
             </div>
 
             {/* Live Interactive Scrollbar Preview Box */}
-            <div className="rounded-lg bg-slate-950 border border-slate-800 p-2 space-y-1">
+            <div className="ais-mobile-hide-desc rounded-lg bg-slate-950 border border-slate-800 p-2 space-y-1">
               <div className="text-[10px] font-semibold text-slate-400">
                 即時試拉預覽（拖曳右側滾動條體驗手感）
               </div>
@@ -666,6 +772,30 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
                 <p>第 3 行：樂齡長輩推薦 22px 搭配暖陽琥珀或黑黃高對比。</p>
                 <p>第 4 行：設定會自動套用至全站所有頁面與浮貼照片卡片！</p>
               </div>
+            </div>
+          </div>
+
+          {/* Section 3B-2: 手機版隱藏說明文字（樂齡清晰極簡模式） */}
+          <div className="space-y-2 pt-2 border-t border-slate-800/80">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <div className="text-[11px] font-semibold text-slate-200 flex items-center gap-1.5">
+                <Smartphone className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                <span>手機版隱藏說明（樂齡清晰）</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleToggleMobileHideDesc}
+                className={`h-7 px-3 rounded-md text-xs font-bold transition-colors cursor-pointer border shrink-0 ${
+                  mobileHideDesc
+                    ? 'bg-emerald-600 border-emerald-400 text-white'
+                    : 'bg-slate-800 border-slate-600 text-slate-200'
+                }`}
+              >
+                {mobileHideDesc ? '已隱藏說明' : '顯示說明'}
+              </button>
+            </div>
+            <div className="ais-mobile-hide-desc text-[11px] text-slate-400 px-1 leading-snug">
+              手機版自動隱藏冗長說明與提示段落，只保留大字標題、照片圖卡與按鈕，長輩操作更清楚。
             </div>
           </div>
 
@@ -690,7 +820,7 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
             </div>
 
             <div className="rounded-lg bg-slate-950/90 border border-slate-800 p-2.5 space-y-2">
-              <div className="text-[11px] text-slate-300 leading-snug">
+              <div className="ais-mobile-hide-desc text-[11px] text-slate-300 leading-snug">
                 系統於切換頁面或關機／關閉視窗時自動儲存目前版面、所在獨立系統與捲動位置，下次開機直接回到最後版面。
               </div>
               <div className="px-2 py-1.5 rounded bg-slate-900 border border-slate-800 text-[11px] text-emerald-300 font-semibold truncate">
@@ -930,60 +1060,23 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
                 </button>
               )}
               {session?.role === 'HQ_STAFF' && (
-                <div className="space-y-1.5 pt-1 border-t border-slate-800/80">
+                <div className="space-y-2 pt-2 border-t border-slate-800/80">
                   <div className="text-[11px] font-semibold text-cyan-300 px-1">
-                    完整最新代碼壓縮下載（GitHub 分批／整包／.gs）
+                    完整最新代碼壓縮下載（直連回本機・含 .gs）
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      disabled={gsDownloading || drawerZipBusy !== null}
-                      onClick={() => handleDownloadDrawerPart(1)}
-                      className="min-h-[40px] px-2.5 py-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 bg-cyan-600 hover:bg-cyan-500 text-white border border-cyan-400/60 cursor-pointer disabled:opacity-60"
-                    >
-                      <Download className={`w-3.5 h-3.5 shrink-0 ${drawerZipBusy === 'p1' ? 'animate-bounce' : ''}`} />
-                      <span>{drawerZipBusy === 'p1' ? '打包中...' : 'GitHub Part 1'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={gsDownloading || drawerZipBusy !== null}
-                      onClick={() => handleDownloadDrawerPart(2)}
-                      className="min-h-[40px] px-2.5 py-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 bg-teal-600 hover:bg-teal-500 text-white border border-teal-400/60 cursor-pointer disabled:opacity-60"
-                    >
-                      <Download className={`w-3.5 h-3.5 shrink-0 ${drawerZipBusy === 'p2' ? 'animate-bounce' : ''}`} />
-                      <span>{drawerZipBusy === 'p2' ? '打包中...' : 'GitHub Part 2'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={gsDownloading || drawerZipBusy !== null}
-                      onClick={() => handleDownloadDrawerPart(3)}
-                      className="min-h-[40px] px-2.5 py-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 bg-violet-600 hover:bg-violet-500 text-white border border-violet-400/60 cursor-pointer disabled:opacity-60"
-                    >
-                      <Download className={`w-3.5 h-3.5 shrink-0 ${drawerZipBusy === 'p3' ? 'animate-bounce' : ''}`} />
-                      <span>
-                        {drawerZipBusy === 'p3'
-                          ? drawerZipPct > 0
-                            ? `下載 ${drawerZipPct}%`
-                            : '打包中...'
-                          : 'GitHub Part 3'}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      disabled={gsDownloading || drawerZipBusy !== null}
-                      onClick={handleDownloadDrawerFullZip}
-                      className="min-h-[40px] px-2.5 py-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 bg-sky-600 hover:bg-sky-500 text-white border border-sky-400/60 cursor-pointer disabled:opacity-60"
-                    >
-                      <Download className={`w-3.5 h-3.5 shrink-0 ${drawerZipBusy === 'full' ? 'animate-bounce' : ''}`} />
-                      <span>
-                        {drawerZipBusy === 'full'
-                          ? drawerZipPct > 0
-                            ? `下載 ${drawerZipPct}%`
-                            : '打包中...'
-                          : '完整整包 ZIP'}
-                      </span>
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    disabled={gsDownloading || drawerZipBusy !== null}
+                    onClick={handleDownloadDrawerCodeOnly}
+                    className="w-full min-h-[42px] px-3 py-2 rounded-lg text-xs font-black font-sans flex items-center justify-center gap-2 bg-[#fde68a] hover:bg-[#fcd34d] text-[#000000] border-2 border-[#b45309] transition-colors cursor-pointer disabled:opacity-60"
+                  >
+                    <Download className={`w-4 h-4 text-[#000000] shrink-0 ${drawerZipBusy === 'codeonly' ? 'animate-bounce' : ''}`} />
+                    <span>
+                      {drawerZipBusy === 'codeonly'
+                        ? '建立直連下載中...'
+                        : '純代碼整包 ZIP（含 Code-v4.0.gs・1.6MB）'}
+                    </span>
+                  </button>
                   <button
                     type="button"
                     disabled={gsDownloading || drawerZipBusy !== null}
@@ -991,12 +1084,107 @@ export const MobileSettingsDrawer: React.FC<MobileSettingsDrawerProps> = ({
                     className="w-full min-h-[40px] px-3 py-2 rounded-lg text-xs font-bold flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400/70 transition-colors cursor-pointer disabled:opacity-60"
                   >
                     <Code2 className={`w-4 h-4 shrink-0 ${gsDownloading ? 'animate-bounce' : ''}`} />
-                    <span>{gsDownloading ? '正在下載最新 .gs...' : '下載完整最新 Code-v4.0.gs'}</span>
+                    <span>{gsDownloading ? '建立直連下載中...' : '下載完整最新 Code-v4.0.gs'}</span>
+                  </button>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      disabled={gsDownloading || drawerZipBusy !== null}
+                      onClick={() => handleDownloadDrawerPart(1)}
+                      className="min-h-[38px] px-2.5 py-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 bg-cyan-600 hover:bg-cyan-500 text-white border border-cyan-400/60 cursor-pointer disabled:opacity-60"
+                    >
+                      <Download className={`w-3.5 h-3.5 shrink-0 ${drawerZipBusy === 'p1' ? 'animate-bounce' : ''}`} />
+                      <span>{drawerZipBusy === 'p1' ? '建立中...' : 'Part 1 (程式+.gs)'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={gsDownloading || drawerZipBusy !== null}
+                      onClick={() => handleDownloadDrawerPart(2)}
+                      className="min-h-[38px] px-2.5 py-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 bg-teal-600 hover:bg-teal-500 text-white border border-teal-400/60 cursor-pointer disabled:opacity-60"
+                    >
+                      <Download className={`w-3.5 h-3.5 shrink-0 ${drawerZipBusy === 'p2' ? 'animate-bounce' : ''}`} />
+                      <span>{drawerZipBusy === 'p2' ? '建立中...' : 'Part 2 (模組)'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={gsDownloading || drawerZipBusy !== null}
+                      onClick={() => handleDownloadDrawerPart('3a')}
+                      className="min-h-[38px] px-2.5 py-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 bg-violet-600 hover:bg-violet-500 text-white border border-violet-400/60 cursor-pointer disabled:opacity-60"
+                    >
+                      <Download className={`w-3.5 h-3.5 shrink-0 ${drawerZipBusy === 'p3a' ? 'animate-bounce' : ''}`} />
+                      <span>{drawerZipBusy === 'p3a' ? '建立中...' : 'Part 3A (圖片上)'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={gsDownloading || drawerZipBusy !== null}
+                      onClick={() => handleDownloadDrawerPart('3b')}
+                      className="min-h-[38px] px-2.5 py-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-500 text-white border border-indigo-400/60 cursor-pointer disabled:opacity-60"
+                    >
+                      <Download className={`w-3.5 h-3.5 shrink-0 ${drawerZipBusy === 'p3b' ? 'animate-bounce' : ''}`} />
+                      <span>{drawerZipBusy === 'p3b' ? '建立中...' : 'Part 3B (圖片下)'}</span>
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={gsDownloading || drawerZipBusy !== null}
+                    onClick={handleDownloadDrawerFullZip}
+                    className="w-full min-h-[38px] px-2.5 py-2 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1.5 bg-sky-700 hover:bg-sky-600 text-white border border-sky-400/60 cursor-pointer disabled:opacity-60"
+                  >
+                    <Download className={`w-3.5 h-3.5 shrink-0 ${drawerZipBusy === 'full' ? 'animate-bounce' : ''}`} />
+                    <span>
+                      {drawerZipBusy === 'full'
+                        ? drawerZipPct > 0
+                          ? `下載中 ${drawerZipPct}%`
+                          : '打包中...'
+                        : '完整含圖整包 ZIP (39 MB)'}
+                    </span>
                   </button>
                   {gsStatusMsg && (
-                    <div className="px-2.5 py-1.5 rounded bg-slate-950 border border-emerald-500/40 text-[11px] text-emerald-300 font-semibold">
-                      {gsStatusMsg}
+                    <div className="px-2.5 py-2 rounded-lg bg-slate-950 border border-emerald-500/40 text-[11px] text-emerald-300 font-semibold space-y-2">
+                      <div>{gsStatusMsg}</div>
+                      {readyDownload && (
+                        <div className="space-y-1.5">
+                          <a
+                            href={readyDownload.url}
+                            download={readyDownload.filename}
+                            target={readyDownload.isDirectHttp ? '_blank' : undefined}
+                            rel={readyDownload.isDirectHttp ? 'noopener noreferrer' : 'noopener'}
+                            className="w-full min-h-[38px] px-3 py-2 rounded-lg bg-[#fde68a] hover:bg-[#fcd34d] border-2 border-[#b45309] text-[#000000] text-xs font-black font-sans flex items-center justify-center gap-1.5 no-underline transition-colors"
+                          >
+                            <Download className="w-4 h-4 text-[#000000] shrink-0" />
+                            <span className="truncate">
+                              點此直連下載回本機：{readyDownload.filename}
+                              {readyDownload.sizeLabel ? ` (${readyDownload.sizeLabel})` : ''}
+                            </span>
+                          </a>
+                          {readyDownload.isDirectHttp && readyDownload.fullUrl && (
+                            <button
+                              type="button"
+                              onClick={handleCopyReadyUrl}
+                              className="w-full min-h-[34px] px-3 py-1.5 rounded-lg bg-[#ffffff] hover:bg-[#f1f5f9] border-2 border-[#059669] text-[#000000] text-[11px] font-black font-sans flex items-center justify-center gap-1.5 cursor-pointer"
+                            >
+                              <Copy className="w-3.5 h-3.5 text-[#000000] shrink-0" />
+                              <span>
+                                {copiedDownloadUrl
+                                  ? '已複製！請貼到瀏覽器網址列即下載'
+                                  : '複製直連下載網址（貼到瀏覽器即存本機）'}
+                              </span>
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
+                  )}
+                  {typeof window !== 'undefined' && (
+                    <a
+                      href={window.location.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="w-full min-h-[34px] px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-[11px] font-semibold flex items-center justify-center gap-1.5 no-underline"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                      <span>在獨立瀏覽器新分頁開啟（解除預覽框下載限制）</span>
+                    </a>
                   )}
                 </div>
               )}

@@ -198,6 +198,70 @@
   grid-column: span 2 / span 2 !important;
 }
 
+/* =========================================================================
+   Mobile Senior Clean Mode (手機版隱藏說明文字・樂齡清晰模式)
+   Applies on BOTH real smartphones (< 768px) AND desktop mobile preview
+   (`data-viewport="mobile"`) whenever `html[data-mobile-hide-desc="on"]`.
+   ========================================================================= */
+html[data-mobile-hide-desc="on"] .ais-viewport-frame[data-viewport="mobile"] .ais-mobile-hide-desc,
+html[data-mobile-hide-desc="on"] .ais-viewport-frame[data-viewport="mobile"] p:is(
+  .text-slate-400,
+  .text-slate-500,
+  .text-zinc-400,
+  .text-zinc-500,
+  .text-gray-400,
+  .text-gray-500,
+  .text-neutral-400
+):not(.ais-mobile-keep-desc):not(.whitespace-pre-line) {
+  display: none !important;
+}
+
+@media (max-width: 767px) {
+  html[data-mobile-hide-desc="on"] .ais-mobile-hide-desc,
+  html[data-mobile-hide-desc="on"] p:is(
+    .text-slate-400,
+    .text-slate-500,
+    .text-zinc-400,
+    .text-zinc-500,
+    .text-gray-400,
+    .text-gray-500,
+    .text-neutral-400
+  ):not(.ais-mobile-keep-desc):not(.whitespace-pre-line) {
+    display: none !important;
+  }
+}
+
+/* Mobile Three-Line Menu Collapse for Floating Photo-Card Utility Bar
+   Works identically on real smartphones (< 768px) AND desktop mobile preview (`data-viewport="mobile"`) */
+.ais-floating-mobile-menu-btn,
+.ais-floating-mobile-menu-panel {
+  display: none;
+}
+
+.ais-viewport-frame[data-viewport="mobile"] .ais-floating-desktop-tools {
+  display: none !important;
+}
+
+.ais-viewport-frame[data-viewport="mobile"] .ais-floating-mobile-menu-btn {
+  display: inline-flex !important;
+}
+
+.ais-viewport-frame[data-viewport="mobile"] .ais-floating-mobile-menu-panel {
+  display: block !important;
+}
+
+@media (max-width: 767px) {
+  .ais-floating-desktop-tools {
+    display: none !important;
+  }
+  .ais-floating-mobile-menu-btn {
+    display: inline-flex !important;
+  }
+  .ais-floating-mobile-menu-panel {
+    display: block !important;
+  }
+}
+
 /* Tablet preview rules */
 .ais-viewport-frame[data-viewport="tablet"] .md\:grid-cols-3,
 .ais-viewport-frame[data-viewport="tablet"] .lg\:grid-cols-3,

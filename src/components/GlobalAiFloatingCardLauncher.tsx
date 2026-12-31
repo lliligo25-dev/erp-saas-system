@@ -4,7 +4,7 @@
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Monitor, Search, ShoppingBag, X, Layers } from 'lucide-react';
+import { Monitor, Search, ShoppingBag, X, Layers, Menu } from 'lucide-react';
 import type { AuthSession } from '../types/erp';
 import { erpEngine } from '../services/erpEngine';
 import {
@@ -71,7 +71,10 @@ export const GlobalAiFloatingCardLauncher: React.FC<GlobalAiFloatingCardLauncher
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
   const [orderStoreOpen, setOrderStoreOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [aiBlockFloatingMenuOpen, setAiBlockFloatingMenuOpen] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
+  const floatingBodyHostRef = useRef<HTMLDivElement | null>(null);
   const tapTimestampsRef = useRef<number[]>([]);
 
   // Close when disabled (e.g. switched back into MemberFiveStarWorkspace which has its own panel)
@@ -79,14 +82,31 @@ export const GlobalAiFloatingCardLauncher: React.FC<GlobalAiFloatingCardLauncher
     if (!enabled && open) {
       setOpen(false);
       setOrderStoreOpen(false);
+      setMobileMenuOpen(false);
+      setAiBlockFloatingMenuOpen(false);
     }
   }, [enabled, open]);
 
-  // Esc key closes inner order-store first, then floating photo-card dialog
+  useEffect(() => {
+    if (!open) {
+      if (mobileMenuOpen) setMobileMenuOpen(false);
+      if (aiBlockFloatingMenuOpen) setAiBlockFloatingMenuOpen(false);
+    }
+  }, [open, mobileMenuOpen, aiBlockFloatingMenuOpen]);
+
+  // Esc key closes inner overlays first, then floating photo-card dialog
   useEffect(() => {
     if (!open) return;
     const handleKeyDown = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
+        if (aiBlockFloatingMenuOpen) {
+          setAiBlockFloatingMenuOpen(false);
+          return;
+        }
+        if (mobileMenuOpen) {
+          setMobileMenuOpen(false);
+          return;
+        }
         if (orderStoreOpen) {
           setOrderStoreOpen(false);
           return;
@@ -96,7 +116,7 @@ export const GlobalAiFloatingCardLauncher: React.FC<GlobalAiFloatingCardLauncher
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, orderStoreOpen]);
+  }, [open, aiBlockFloatingMenuOpen, mobileMenuOpen, orderStoreOpen]);
 
   // Global triple-click / triple-tap on any blank area across EVERY page summons the floating photo-card panel
   useEffect(() => {
@@ -399,102 +419,170 @@ export const GlobalAiFloatingCardLauncher: React.FC<GlobalAiFloatingCardLauncher
         aria-label="主導覽浮貼 AI 產品已購買與免費體驗照片卡片"
         className="w-full max-w-5xl max-h-full h-full sm:h-auto sm:max-h-[88vh] bg-white border-2 border-[#059669] text-black rounded-2xl shadow-2xl flex flex-col overflow-hidden"
       >
-        {/* Top Utility Bar */}
-        <div className="shrink-0 px-4 sm:px-5 py-2.5 border-b border-[#cbd5e1] bg-[#f1f5f9] flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => onOpenSettingsDrawer()}
-              title="企業智能雲端平台・功能與顯示設定（選擇完成仍保留本頁面）"
-              className="h-7 px-2.5 rounded-md bg-[#4f46e5] hover:bg-[#4338ca] border border-[#3730a3] text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
-            >
-              <Monitor className="w-3.5 h-3.5 text-white shrink-0" />
-              <span>企業智能雲端平台・功能與顯示設定</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setOrderStoreOpen(false);
-                setSearchOpen((v) => !v);
-              }}
-              title="搜尋 AI 產品卡片（選擇完成仍保留本頁面）"
-              className={`h-7 px-2.5 rounded-md border text-xs inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                searchOpen || normalizedQuery.length > 0
-                  ? 'bg-[#0284c7] hover:bg-[#0369a1] border-[#0369a1] text-white font-extrabold shadow-xs'
-                  : 'bg-white hover:bg-[#e2e8f0] border-[#94a3b8] text-black font-bold'
-              }`}
-            >
-              <Search
-                className={`w-3.5 h-3.5 ${
-                  searchOpen || normalizedQuery.length > 0 ? 'text-white' : 'text-black'
-                }`}
-              />
-              <span>搜尋</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (memberMid) {
-                  setOrderStoreOpen((v) => !v);
-                } else {
-                  setOpen(false);
-                  onOpenSoftwareOrder();
-                }
-              }}
-              title="AI 購買選單（完成訂購或體驗開通後仍保留本頁面）"
-              className={`h-7 px-2.5 rounded-md border text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs ${
-                orderStoreOpen
-                  ? 'bg-[#047857] hover:bg-[#065f46] border-[#064e3b] text-white ring-2 ring-emerald-400/50'
-                  : 'bg-[#059669] hover:bg-[#047857] border-[#047857] text-white'
-              }`}
-            >
-              <ShoppingBag className="w-3.5 h-3.5 text-white" />
-              <span>{orderStoreOpen ? '返回照片卡片（AI 購買選單中）' : 'AI 購買選單'}</span>
-            </button>
-
-            {isOnFamilyErp && onOpenFamily13CatCard && (
-              <button
-                type="button"
-                onClick={() => {
-                  setOpen(false);
-                  onOpenFamily13CatCard();
-                }}
-                className="h-7 px-2.5 rounded-md bg-[#0284c7] hover:bg-[#0369a1] border border-[#0369a1] text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
-              >
-                <Layers className="w-3.5 h-3.5 text-white" />
-                <span>13 大生活分類浮貼卡</span>
-              </button>
-            )}
-          </div>
-
+        {/* Header + Clickable AI 產品（已購買與免費體驗）Block + Always-Visible Three-Line Button [☰] (原上方 企業智能雲端平台・搜尋・AI 購買選單・隱藏 全數收納至三條線) */}
+        <div className="shrink-0 px-3 sm:px-5 py-2.5 border-b border-[#cbd5e1] bg-white flex items-center justify-between gap-2">
           <button
             type="button"
-            onClick={() => setOpen(false)}
-            aria-label="隱藏浮貼照片卡片"
-            className="h-7 px-2.5 rounded-md bg-[#334155] hover:bg-[#1e293b] border border-[#1e293b] text-white text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer shrink-0 shadow-xs"
+            onClick={() => {
+              if (orderStoreOpen) {
+                setOrderStoreOpen(false);
+                setAiBlockFloatingMenuOpen(true);
+              } else {
+                setAiBlockFloatingMenuOpen((v) => !v);
+              }
+            }}
+            aria-expanded={aiBlockFloatingMenuOpen}
+            title="按此區塊一下浮貼背板功能卡片（進入系統、購買／續約、置頂／前後移動、狀態篩選、新增補登、版面切換、隱藏），再按一下隱藏"
+            className={`flex-1 min-w-0 px-3.5 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
+              aiBlockFloatingMenuOpen
+                ? 'bg-[#059669] border-[#047857] text-white shadow-xs'
+                : 'bg-[#f0fdf4]/80 hover:bg-[#dcfce7] border-[#10b981]/60 text-black'
+            }`}
           >
-            <X className="w-3.5 h-3.5 text-white" />
-            <span>隱藏</span>
+            <div
+              className={`text-sm sm:text-base font-extrabold truncate ${
+                aiBlockFloatingMenuOpen ? 'text-white' : 'text-black'
+              }`}
+            >
+              AI 產品（已購買與免費體驗）
+            </div>
+            <div
+              className={`ais-mobile-hide-desc text-[11px] font-bold mt-0.5 truncate ${
+                aiBlockFloatingMenuOpen ? 'text-white/95' : 'text-slate-600'
+              }`}
+            >
+              任一頁面空白處連點 3 下喚出 · 按此區塊一下浮貼背板功能卡片、再按一下隱藏
+            </div>
+          </button>
+
+          {/* Always-Visible Three-Line Menu Button [☰] */}
+          <button
+            type="button"
+            onClick={() => {
+              setAiBlockFloatingMenuOpen(false);
+              setMobileMenuOpen((v) => !v);
+            }}
+            aria-label={
+              mobileMenuOpen
+                ? '關閉三條線功能選單'
+                : '開啟三條線功能選單（企業智能雲端平台・功能與顯示設定、搜尋、AI 購買選單、隱藏）'
+            }
+            aria-expanded={mobileMenuOpen}
+            title="三條線功能選單（企業智能雲端平台・功能與顯示設定、搜尋、AI 購買選單、隱藏）"
+            className={`h-10 min-w-[44px] px-3 rounded-lg border-2 inline-flex items-center justify-center gap-1.5 text-sm font-extrabold whitespace-nowrap cursor-pointer shrink-0 shadow-sm transition-colors ${
+              mobileMenuOpen
+                ? 'bg-[#059669] hover:bg-[#047857] border-[#047857] text-white'
+                : 'bg-[#0f172a] hover:bg-[#1e293b] border-[#334155] text-white'
+            }`}
+          >
+            {mobileMenuOpen ? (
+              <X className="w-5 h-5 text-white shrink-0" />
+            ) : (
+              <Menu className="w-5 h-5 text-white shrink-0" />
+            )}
           </button>
         </div>
 
-        {/* Header */}
-        <div className="shrink-0 px-4 sm:px-5 py-3.5 border-b border-[#cbd5e1] bg-white flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-base sm:text-lg font-extrabold text-black truncate">
-              主導覽浮貼 AI 產品已購買與免費體驗照片卡片
-            </h2>
-            <p className="text-xs font-bold text-black mt-0.5">
-              任一頁面空白處連點 3 下皆可喚出 · 已購買、免費體驗與已過期 AI 產品永存可查詢 · 可直接新增購買與拖曳／按鈕移動卡片位置
-            </p>
-          </div>
+        {/* Expanded Three-Line Menu Panel (桌機／平板／手機共用：企業智能雲端平台・功能與顯示設定、搜尋、AI 購買選單、隱藏) */}
+        {mobileMenuOpen && (
+          <div
+            role="menu"
+            aria-label="三條線功能選單"
+            className="shrink-0 px-3 sm:px-5 py-3 border-b-2 border-[#059669] bg-white shadow-md"
+          >
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onOpenSettingsDrawer();
+                }}
+                className="col-span-2 sm:col-span-3 min-h-[46px] px-3.5 py-2 rounded-xl bg-[#4f46e5] hover:bg-[#4338ca] border-2 border-[#3730a3] text-white flex items-center justify-center gap-2 cursor-pointer shadow-xs"
+              >
+                <Monitor className="w-4 h-4 text-white shrink-0" />
+                <span className="text-sm font-extrabold truncate">
+                  {session?.role === 'HQ_STAFF'
+                    ? '產銷合一 SaaS ERP・功能與顯示設定'
+                    : '企業智能雲端平台・一般會員系統（功能與顯示設定）'}
+                </span>
+              </button>
 
-          <span className="h-7 px-2.5 rounded-md bg-[#059669] border border-[#047857] text-white text-xs font-extrabold inline-flex items-center tabular-nums shrink-0 shadow-xs">
-            永存主導覽直達 ({productCards.length}+)
-          </span>
-        </div>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setOrderStoreOpen(false);
+                  setSearchOpen((v) => !v);
+                }}
+                className={`min-h-[44px] px-3 rounded-xl border-2 text-sm flex items-center justify-center gap-2 cursor-pointer ${
+                  searchOpen || normalizedQuery.length > 0
+                    ? 'bg-[#0284c7] hover:bg-[#0369a1] border-[#0369a1] text-white font-extrabold'
+                    : 'bg-white hover:bg-[#f1f5f9] border-[#94a3b8] text-black font-extrabold'
+                }`}
+              >
+                <Search
+                  className={`w-4 h-4 shrink-0 ${
+                    searchOpen || normalizedQuery.length > 0 ? 'text-white' : 'text-black'
+                  }`}
+                />
+                <span className="truncate">搜尋</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  if (memberMid) {
+                    setOrderStoreOpen((v) => !v);
+                  } else {
+                    setOpen(false);
+                    onOpenSoftwareOrder();
+                  }
+                }}
+                className={`min-h-[44px] px-3 rounded-xl border-2 text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer ${
+                  orderStoreOpen
+                    ? 'bg-[#047857] hover:bg-[#065f46] border-[#064e3b] text-white'
+                    : 'bg-[#059669] hover:bg-[#047857] border-[#047857] text-white'
+                }`}
+              >
+                <ShoppingBag className="w-4 h-4 text-white shrink-0" />
+                <span className="truncate">{orderStoreOpen ? '返回照片卡片' : 'AI 購買選單'}</span>
+              </button>
+
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setOpen(false);
+                }}
+                className="col-span-2 sm:col-span-1 min-h-[44px] px-3 rounded-xl bg-[#334155] hover:bg-[#1e293b] border-2 border-[#1e293b] text-white text-sm font-extrabold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <X className="w-4 h-4 text-white shrink-0" />
+                <span>隱藏</span>
+              </button>
+
+              {isOnFamilyErp && onOpenFamily13CatCard && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setOpen(false);
+                    onOpenFamily13CatCard();
+                  }}
+                  className="col-span-2 sm:col-span-3 min-h-[44px] px-3 rounded-xl bg-[#0284c7] hover:bg-[#0369a1] border-2 border-[#0369a1] text-white text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Layers className="w-4 h-4 text-white shrink-0" />
+                  <span>13 大生活分類浮貼卡</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Inline Search Bar */}
         {searchOpen && !orderStoreOpen && (
@@ -533,6 +621,10 @@ export const GlobalAiFloatingCardLauncher: React.FC<GlobalAiFloatingCardLauncher
         )}
 
         {/* Scrollable Card Area / In-Panel AI 購買選單 */}
+        <div
+          ref={floatingBodyHostRef}
+          className="relative flex-1 min-h-0 flex flex-col overflow-hidden bg-[#f8fafc]"
+        >
         <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain scroll-smooth p-4 sm:p-5 bg-[#f8fafc] [scrollbar-gutter:stable]">
           {orderStoreOpen && memberMid ? (
             <div className="space-y-3">
@@ -582,10 +674,12 @@ export const GlobalAiFloatingCardLauncher: React.FC<GlobalAiFloatingCardLauncher
               searchTerm={searchTerm}
               onClearSearch={() => setSearchTerm('')}
               onCardNavigate={(prod) => {
+                setAiBlockFloatingMenuOpen(false);
                 setOpen(false);
                 prod.onClick();
               }}
               onOpenFullOrderStore={() => {
+                setAiBlockFloatingMenuOpen(false);
                 if (memberMid) {
                   setOrderStoreOpen(true);
                 } else {
@@ -597,8 +691,12 @@ export const GlobalAiFloatingCardLauncher: React.FC<GlobalAiFloatingCardLauncher
                 setRefreshTick((n) => n + 1);
                 onRefreshStats?.();
               }}
+              floatingMenuOpen={aiBlockFloatingMenuOpen}
+              onCloseFloatingMenu={() => setAiBlockFloatingMenuOpen(false)}
+              overlayHostRef={floatingBodyHostRef}
             />
           )}
+        </div>
         </div>
       </div>
     </div>

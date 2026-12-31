@@ -38,6 +38,7 @@ import {
   compressLightBoxPhotoToDataUrl,
   listSystemLightBoxAttachments,
   saveSystemLightBoxAttachment,
+  subscribeSystemLightBoxAttachments,
 } from '../services/lightBoxErpRouter';
 import type {
   LightBoxAspectId,
@@ -194,6 +195,8 @@ import {
   UtensilsCrossed,
   LayoutGrid,
   Square,
+  Video,
+  Radio,
 } from 'lucide-react';
 import {
   BREAKFAST_POS_THEMES,
@@ -591,7 +594,31 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
     targetSysKey?: string;
     recommendedAspect: LightBoxAspectId;
     autoWatermark?: boolean;
+    initialCaptureKind?: 'photo' | 'video';
+    initialTab?: 'studio' | 'live';
   } | null>(null);
+  // Senior-friendly mobile space optimization: collapse system panel controls & LightBox wall into a single clickable header opening a high-contrast white backed floating card
+  const [panelFloatingMenuOpen, setPanelFloatingMenuOpen] = useState(false);
+  const [panelLightBoxWallOpen, setPanelLightBoxWallOpen] = useState(false);
+  const workspacePanelRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    return subscribeSystemLightBoxAttachments(() => {
+      setRefreshTick((t) => t + 1);
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!panelFloatingMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPanelFloatingMenuOpen(false);
+        setPanelLightBoxWallOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [panelFloatingMenuOpen]);
 
   useEffect(() => {
     return subscribeEventQuickTags((nextTags) => {
@@ -1719,6 +1746,8 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
     setDateFilter('ALL');
     setPlayerItem(null);
     setMobileSidebarOpen(false);
+    setPanelFloatingMenuOpen(false);
+    setPanelLightBoxWallOpen(false);
     if (sysKey === 'ORG_TREE' && report?.member.binaryNodeId) {
       setOrgInspectNodeId(report.member.binaryNodeId);
     }
@@ -4679,340 +4708,658 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                   </div>
                 )}
 
-                {/* Main Framed Panel (Identical Structure to AI選單明細 MemberAiMenuCardGrid) */}
-                <section className="bg-slate-900 border border-slate-800 rounded-2xl p-3 sm:p-4 space-y-3">
-                  {/* 1. Panel Header: Icon + Module Title + Paired 主檔 / 副檔 Switcher + 新增 */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span
-                        className={`w-8 h-8 rounded-lg text-white flex items-center justify-center shrink-0 ${
-                          isCurrentlyMaster ? 'bg-sky-600' : 'bg-emerald-600'
-                        }`}
-                      >
-                        <PanelIcon className="w-4 h-4" />
-                      </span>
-                      <div className="min-w-0">
-                        <div className="text-sm font-bold text-slate-100 truncate">
-                          {panelTitle}
-                        </div>
-                        <div
-                          className={`text-[11px] font-medium truncate ${
-                            isCurrentlyMaster ? 'text-sky-400' : 'text-emerald-400'
-                          }`}
-                        >
-                          {panelRoleLabel} · 共 {filteredItems.length} 筆
-                        </div>
-                      </div>
-                    </div>
+                {/* Main Framed Panel (Senior-Friendly Compact Clickable Header + Solid White Backed Floating Control Card) */}
+                {(() => {
+                  const panelLightBoxCount = listSystemLightBoxAttachments(`workspace:${panelBaseKey}`).length;
+                  const activeStatusLabel =
+                    statusFilter === 'ALL'
+                      ? activeSys === 'BOOKING'
+                        ? `全部預約 (${catChipCounts.ALL || 0})`
+                        : activeConf
+                          ? `全部 (${catChipCounts.ALL || 0})`
+                          : `全部 (${sysCounts.ALL || 0})`
+                      : `${statusFilter} (${catChipCounts[statusFilter] || 0})`;
+                  const activeDateLabel =
+                    dateFilter === 'TODAY'
+                      ? '今日'
+                      : dateFilter === 'TOMORROW'
+                        ? '明天'
+                        : dateFilter === 'DAY_AFTER'
+                          ? '後天'
+                          : dateFilter === 'WEEK'
+                            ? '一週內'
+                            : '';
+                  const hasActivePanelFilters =
+                    statusFilter !== 'ALL' ||
+                    (hasDateFieldInActive && dateFilter !== 'ALL') ||
+                    Boolean(searchTerm.trim());
+                  const panelPortalTarget =
+                    typeof document !== 'undefined'
+                      ? (workspacePanelRef.current?.closest('.ais-viewport-frame') as HTMLElement | null) ||
+                        document.body
+                      : null;
 
-                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                      {/* Paired 主檔 ↔ 副檔 Quick Switcher */}
-                      {hasPairedMasterTrack && (
-                        <div
-                          className="inline-flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5"
-                          role="group"
-                          aria-label="主檔與副檔切換"
+                  const closePanelFloatingMenu = () => {
+                    setPanelFloatingMenuOpen(false);
+                    setPanelLightBoxWallOpen(false);
+                  };
+
+                  const openPanelLightBox = (modeKind: 'photo' | 'video' | 'live') => {
+                    closePanelFloatingMenu();
+                    setLightBoxModalConfig({
+                      mode: 'panel',
+                      systemId: `workspace:${panelBaseKey}`,
+                      systemLabel: `${panelTitle}主頁`,
+                      targetSysKey:
+                        activeConf?.key ||
+                        (activeSys === 'EVENT_M' || activeSys === 'EVENT_T'
+                          ? activeSys
+                          : undefined),
+                      recommendedAspect:
+                        panelBaseKey === 'EVENT' ||
+                        panelBaseKey === 'SALON' ||
+                        panelBaseKey === 'NAIL'
+                          ? '3:4'
+                          : '4:3',
+                      autoWatermark: panelBaseKey === 'EVENT',
+                      initialCaptureKind: modeKind === 'photo' ? 'photo' : 'video',
+                      initialTab: modeKind === 'live' ? 'live' : 'studio',
+                    });
+                  };
+
+                  return (
+                    <section
+                      ref={workspacePanelRef}
+                      className="bg-slate-900 border border-slate-800 rounded-2xl p-3 sm:p-4 space-y-3"
+                    >
+                      {/* 1. Compact Senior-Friendly System Header with Direct 直播/視訊 / 拍照 / 攝影 / 功能與篩選 Buttons */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800">
+                        <button
+                          type="button"
+                          data-no-triple-tap="true"
+                          onClick={() => setPanelFloatingMenuOpen((prev) => !prev)}
+                          aria-expanded={panelFloatingMenuOpen}
+                          aria-label={`開啟或隱藏「${panelTitle}」功能與篩選背板卡片`}
+                          className="flex items-center gap-2.5 min-w-0 flex-1 text-left hover:bg-slate-800/45 rounded-xl px-1.5 py-1 -mx-1.5 transition-colors cursor-pointer"
                         >
-                          <button
-                            type="button"
-                            onClick={() => handleSwitchSys(pairedMasterKey)}
-                            className={`h-7 px-2.5 rounded-md text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
-                              activeSys === pairedMasterKey
-                                ? 'bg-sky-600 text-white shadow-sm'
-                                : 'text-slate-300 hover:text-slate-100'
+                          <span
+                            className={`w-9 h-9 rounded-xl text-white flex items-center justify-center shrink-0 shadow-xs ${
+                              isCurrentlyMaster ? 'bg-sky-600' : 'bg-emerald-600'
                             }`}
                           >
-                            主檔 ({sysCounts[pairedMasterKey] || 0})
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleSwitchSys(
-                                pairedTrackConf ? pairedTrackKey : 'BOOKING'
-                              )
-                            }
-                            className={`h-7 px-2.5 rounded-md text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
-                              activeSys === pairedTrackKey ||
-                              (panelBaseKey === 'BOOKING' && activeSys === 'BOOKING')
-                                ? 'bg-emerald-600 text-white shadow-sm'
-                                : 'text-slate-300 hover:text-slate-100'
-                            }`}
-                          >
-                            副檔 ({pairedTrackConf ? sysCounts[pairedTrackKey] || 0 : sysCounts.BOOKING || 0})
-                          </button>
-                        </div>
-                      )}
-
-                      {/* Unified LightBox Pro Camera & Video Launcher for THIS Purchased Module */}
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setLightBoxModalConfig({
-                            mode: 'panel',
-                            systemId: `workspace:${panelBaseKey}`,
-                            systemLabel: `${panelTitle}主頁`,
-                            targetSysKey: activeConf?.key || (activeSys === 'EVENT_M' || activeSys === 'EVENT_T' ? activeSys : undefined),
-                            recommendedAspect:
-                              panelBaseKey === 'EVENT' || panelBaseKey === 'SALON' || panelBaseKey === 'NAIL'
-                                ? '3:4'
-                                : '4:3',
-                            autoWatermark: panelBaseKey === 'EVENT',
-                          })
-                        }
-                        className="h-8 px-3 rounded-lg bg-[#15181F] hover:bg-[#1E232D] border border-[#E5A93B]/75 text-[#F3F4F6] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                      >
-                        <Camera className="w-3.5 h-3.5 text-[#E5A93B]" />
-                        <span>光匣拍照錄影</span>
-                      </button>
-
-                      {/* Senior Zero-Typing Courier Photo Receipt Button on EVENT_M / EVENT_T */}
-                      {(activeSys === 'EVENT_M' || activeSys === 'EVENT_T') && (
-                        <button
-                          type="button"
-                          onClick={() => openSeniorReceiptWithTag(undefined)}
-                          className="h-8 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer shadow-sm"
-                        >
-                          <Camera className="w-3.5 h-3.5" />
-                          <span>拍照簽收（免打字）</span>
-                        </button>
-                      )}
-
-                      {/* Direct Create Button inside Panel Header */}
-                      {activeConf && (
-                        <button
-                          type="button"
-                          disabled={Boolean(activeModulePerm && !activeModulePerm.canCreate)}
-                          onClick={() => openDrawerCreate(activeConf.key)}
-                          className={`h-8 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors ${
-                            activeModulePerm && !activeModulePerm.canCreate
-                              ? 'bg-slate-800 text-slate-500 cursor-not-allowed'
-                              : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
-                          }`}
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>{isCurrentlyMaster ? '新增主檔' : '新增副檔'}</span>
-                        </button>
-                      )}
-
-                      {crudMode && (
-                        <button
-                          type="button"
-                          onClick={() => setPackModalOpen(true)}
-                          className="hidden sm:inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg bg-slate-950 hover:bg-slate-800 text-sky-300 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer border border-sky-500/40"
-                        >
-                          <Sliders className="w-3.5 h-3.5" />
-                          <span>模組 ({unlockedPacks.length})</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Per-System LightBox Captured Photo & Video Showcase (visible when this system has LightBox media) */}
-                  {listSystemLightBoxAttachments(`workspace:${panelBaseKey}`).length > 0 && (
-                    <SystemLightBoxShowcaseStrip
-                      systemId={`workspace:${panelBaseKey}`}
-                      systemLabel={`${panelTitle}主頁`}
-                      compact
-                      onOpenLightBox={() =>
-                        setLightBoxModalConfig({
-                          mode: 'panel',
-                          systemId: `workspace:${panelBaseKey}`,
-                          systemLabel: `${panelTitle}主頁`,
-                          targetSysKey: activeConf?.key,
-                          recommendedAspect:
-                            panelBaseKey === 'EVENT' || panelBaseKey === 'SALON' || panelBaseKey === 'NAIL'
-                              ? '3:4'
-                              : '4:3',
-                          autoWatermark: panelBaseKey === 'EVENT',
-                        })
-                      }
-                    />
-                  )}
-
-                  {/* 2. Category / Status Filter Tabs + Quick Search + Mobile 單圖/雙圖 */}
-                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
-                    <div className="min-w-0 flex-1">
-                      <HorizontalScrollStrip
-                        theme="dark"
-                        ariaLabel="狀態與模組快篩"
-                        className="gap-1.5 py-0.5"
-                      >
-                        {activeConf ? (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => setStatusFilter('ALL')}
-                              className={`shrink-0 h-8 px-3 rounded-lg text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
-                                statusFilter === 'ALL'
-                                  ? 'bg-emerald-600 text-white shadow-sm'
-                                  : 'bg-slate-950/85 hover:bg-slate-800 border border-slate-800 text-slate-300'
+                            <PanelIcon className="w-4 h-4" />
+                          </span>
+                          <div className="min-w-0">
+                            <div className="text-sm sm:text-base font-extrabold text-slate-100 truncate">
+                              {panelTitle}
+                            </div>
+                            <div
+                              className={`text-xs font-semibold truncate tabular-nums ${
+                                isCurrentlyMaster ? 'text-sky-300' : 'text-emerald-300'
                               }`}
                             >
-                              全部 ({catChipCounts.ALL || 0})
-                            </button>
-                            {activeDisplayCats.map((cat) => (
-                              <button
-                                key={cat}
-                                type="button"
-                                onClick={() => setStatusFilter(cat)}
-                                className={`shrink-0 h-8 px-3 rounded-lg text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
-                                  statusFilter === cat
-                                    ? 'bg-emerald-600 text-white shadow-sm'
-                                    : 'bg-slate-950/85 hover:bg-slate-800 border border-slate-800 text-slate-300'
-                                }`}
-                              >
-                                {cat} ({catChipCounts[cat] || 0})
-                              </button>
-                            ))}
-                          </>
-                        ) : activeSys === 'BOOKING' ? (
-                          <>
-                            {['ALL', '待確認預約', '已確認時段', '已完成服務', '已取消'].map((st) => (
-                              <button
-                                key={st}
-                                type="button"
-                                onClick={() => setStatusFilter(st)}
-                                className={`shrink-0 h-8 px-3 rounded-lg text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
-                                  statusFilter === st
-                                    ? 'bg-emerald-600 text-white shadow-sm'
-                                    : 'bg-slate-950/85 hover:bg-slate-800 border border-slate-800 text-slate-300'
-                                }`}
-                              >
-                                {st === 'ALL' ? `全部預約 (${catChipCounts.ALL || 0})` : `${st} (${catChipCounts[st] || 0})`}
-                              </button>
-                            ))}
-                          </>
-                        ) : (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => handleSwitchSys('ALL')}
-                              className="shrink-0 h-8 px-3 rounded-lg text-xs font-bold whitespace-nowrap bg-emerald-600 text-white shadow-sm cursor-pointer"
-                            >
-                              全部 ({sysCounts.ALL || 0})
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (!unlockedPacks.includes('TODO')) {
-                                  const next = [...unlockedPacks, 'TODO'];
-                                  persistUnlockedPacks(next);
-                                }
-                                handleSwitchSys('TODO_BOARD');
-                              }}
-                              className={`shrink-0 h-8 px-3 rounded-lg text-xs font-bold whitespace-nowrap flex items-center gap-1.5 cursor-pointer border transition-colors ${
-                                overdueTodoCount > 0
-                                  ? 'bg-rose-950/70 hover:bg-rose-900/70 text-rose-300 border-rose-500/50'
-                                  : 'bg-sky-950/70 hover:bg-sky-900/70 text-sky-300 border-sky-500/40'
-                              }`}
-                            >
-                              <ListTodo className="w-3.5 h-3.5" />
-                              <span>待辦任務 ({sysCounts.TODO_T || 0})</span>
-                              {overdueTodoCount > 0 && (
-                                <span className="px-1.5 py-0.2 rounded-full bg-rose-600 text-white text-[10px] font-bold">
-                                  {overdueTodoCount} 逾期
-                                </span>
-                              )}
-                            </button>
-                            {orderedSidebarPacks.map((pack) => {
-                              const mKey = `${pack.baseKey}_M`;
-                              const tKey = `${pack.baseKey}_T`;
-                              const mConf = resolveSysConf(mKey);
-                              const tConf = resolveSysConf(tKey);
-                              return (
-                                <React.Fragment key={pack.baseKey}>
-                                  {mConf && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleSwitchSys(mKey)}
-                                      className="shrink-0 h-8 px-3 rounded-lg text-xs font-bold whitespace-nowrap bg-slate-950/85 hover:bg-slate-800 border border-slate-800 text-slate-300 cursor-pointer"
-                                    >
-                                      {mConf.name} ({sysCounts[mKey] || 0})
-                                    </button>
-                                  )}
-                                  {tConf && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleSwitchSys(tKey)}
-                                      className="shrink-0 h-8 px-3 rounded-lg text-xs font-bold whitespace-nowrap bg-slate-950/85 hover:bg-slate-800 border border-slate-800 text-slate-300 cursor-pointer"
-                                    >
-                                      {tConf.name} ({sysCounts[tKey] || 0})
-                                    </button>
-                                  )}
-                                </React.Fragment>
-                              );
-                            })}
-                          </>
-                        )}
-                      </HorizontalScrollStrip>
-                    </div>
+                              {activeStatusLabel}
+                              {activeDateLabel ? ` · ${activeDateLabel}` : ''}
+                              {searchTerm.trim() ? ` · 搜「${searchTerm.trim()}」` : ''}
+                            </div>
+                          </div>
+                        </button>
 
-                    {/* Right: Inline Quick Search + Mobile 單圖/雙圖 Toggle */}
-                    <div className="flex items-center gap-2 shrink-0">
-                      <div className="relative flex-1 md:w-52">
-                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                        <input
-                          type="text"
-                          value={searchTerm}
-                          onChange={(e) => setSearchTerm(e.target.value)}
-                          placeholder={
-                            activeConf
-                              ? activeConf.searchMsg.replace('🔍 ', '')
-                              : '快搜標題、編號、狀態...'
-                          }
-                          aria-label="快搜資料圖卡"
-                          className="w-full h-8 pl-8 pr-7 rounded-lg bg-slate-950 border border-slate-800 focus:border-emerald-500 text-xs text-slate-100 placeholder:text-slate-500 outline-none transition-colors"
-                        />
-                        {searchTerm && (
-                          <button
-                            type="button"
-                            onClick={() => setSearchTerm('')}
-                            aria-label="清除搜尋"
-                            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 cursor-pointer"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-
-                      {aspectMode !== 'detail' && (
                         <div
-                          className="flex sm:hidden items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5 shrink-0"
-                          role="group"
-                          aria-label="圖卡欄位切換"
+                          data-no-triple-tap="true"
+                          className="flex flex-wrap items-center gap-1.5 shrink-0 font-sans"
                         >
                           <button
                             type="button"
-                            onClick={() => handleSelectMobileCardCols(1)}
-                            aria-pressed={mobileCardCols === 1}
-                            title="單圖顯示"
-                            className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
-                              mobileCardCols === 1
-                                ? 'bg-emerald-600 text-white'
-                                : 'text-slate-400 hover:text-slate-200'
-                            }`}
+                            onClick={() => openPanelLightBox('live')}
+                            aria-label={`${panelTitle} 直播/視訊`}
+                            className="h-9 px-3 rounded-xl bg-[#e9d5ff] hover:bg-[#d8b4fe] border-2 border-[#7e22ce] text-[#000000] text-xs sm:text-sm font-black inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs transition-colors"
                           >
-                            <Square className="w-3 h-3" />
-                            <span>單圖</span>
+                            <Radio className="w-4 h-4 text-[#000000] shrink-0" />
+                            <span>直播/視訊</span>
                           </button>
+
                           <button
                             type="button"
-                            onClick={() => handleSelectMobileCardCols(2)}
-                            aria-pressed={mobileCardCols === 2}
-                            title="雙圖顯示"
-                            className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
-                              mobileCardCols === 2
-                                ? 'bg-emerald-600 text-white'
-                                : 'text-slate-400 hover:text-slate-200'
+                            onClick={() => openPanelLightBox('photo')}
+                            aria-label={`${panelTitle} 拍照`}
+                            className="h-9 px-3 rounded-xl bg-[#fde68a] hover:bg-[#fcd34d] border-2 border-[#b45309] text-[#000000] text-xs sm:text-sm font-black inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs transition-colors"
+                          >
+                            <Camera className="w-4 h-4 text-[#000000] shrink-0" />
+                            <span>拍照</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => openPanelLightBox('video')}
+                            aria-label={`${panelTitle} 攝影`}
+                            className="h-9 px-3 rounded-xl bg-[#fecdd3] hover:bg-[#fda4af] border-2 border-[#e11d48] text-[#000000] text-xs sm:text-sm font-black inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs transition-colors"
+                          >
+                            <Video className="w-4 h-4 text-[#000000] shrink-0" />
+                            <span>攝影</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setPanelFloatingMenuOpen((prev) => !prev)}
+                            aria-expanded={panelFloatingMenuOpen}
+                            aria-label={`開啟或隱藏「${panelTitle}」功能與篩選`}
+                            className={`h-9 px-3 rounded-xl border-2 text-xs sm:text-sm font-black inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs transition-colors ${
+                              panelFloatingMenuOpen
+                                ? 'bg-[#a7f3d0] border-[#059669] text-[#000000]'
+                                : hasActivePanelFilters
+                                  ? 'bg-[#fef3c7] hover:bg-[#fde68a] border-[#d97706] text-[#000000]'
+                                  : 'bg-[#ffffff] hover:bg-[#ecfdf5] border-[#059669] text-[#000000]'
                             }`}
                           >
-                            <LayoutGrid className="w-3 h-3" />
-                            <span>雙圖</span>
+                            <SlidersHorizontal className="w-4 h-4 text-[#000000] shrink-0" />
+                            <span>{panelFloatingMenuOpen ? '隱藏選單' : '功能與篩選'}</span>
+                            <ChevronDown
+                              className={`w-4 h-4 text-[#000000] transition-transform ${
+                                panelFloatingMenuOpen ? 'rotate-180' : ''
+                              }`}
+                            />
                           </button>
                         </div>
-                      )}
-                    </div>
-                  </div>
+                      </div>
+
+                      {/* Floating High-Contrast Solid White Backed Card (Tap Header Once to Open, Tap Backdrop / 隱藏 / Esc to Hide) */}
+                      {panelFloatingMenuOpen &&
+                        panelPortalTarget &&
+                        createPortal(
+                          <div
+                            data-no-triple-tap="true"
+                            role="dialog"
+                            aria-modal="true"
+                            aria-label={`${panelTitle} 功能與篩選卡片`}
+                            onClick={closePanelFloatingMenu}
+                            className="fixed inset-0 z-[120] bg-slate-950/55 flex items-center justify-center p-3.5 sm:p-4"
+                          >
+                            <div
+                              data-no-triple-tap="true"
+                              onClick={(e) => e.stopPropagation()}
+                              className="w-full max-w-[430px] max-h-full overflow-y-auto rounded-2xl bg-[#ffffff] border-2 border-[#059669] shadow-2xl text-[#000000] font-sans"
+                            >
+                              {/* Backed Card Sticky Header */}
+                              <div className="sticky top-0 z-10 px-4 py-3 bg-[#ecfdf5] border-b-2 border-[#a7f3d0] flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="text-base font-black text-[#000000] truncate">
+                                    {panelTitle}
+                                  </div>
+                                  <div className="text-xs font-extrabold text-[#000000] truncate tabular-nums">
+                                    {panelRoleLabel} · 共 {filteredItems.length} 筆
+                                  </div>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={closePanelFloatingMenu}
+                                  aria-label="隱藏功能背板卡片"
+                                  className="h-9 px-3 rounded-lg bg-[#e2e8f0] hover:bg-[#cbd5e1] border-2 border-[#334155] text-[#000000] text-sm font-black inline-flex items-center gap-1 cursor-pointer shrink-0 shadow-xs"
+                                >
+                                  <X className="w-4 h-4 text-[#000000]" />
+                                  <span>隱藏</span>
+                                </button>
+                              </div>
+
+                              {/* Backed Card Body */}
+                              <div className="p-3.5 space-y-3 bg-[#ffffff] text-[#000000]">
+                                {/* Paired 主檔 / 副檔 Switcher */}
+                                {hasPairedMasterTrack && (
+                                  <div
+                                    className="grid grid-cols-2 gap-2"
+                                    role="group"
+                                    aria-label="主檔與副檔切換"
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        handleSwitchSys(pairedMasterKey);
+                                        closePanelFloatingMenu();
+                                      }}
+                                      className={`min-h-[44px] px-3 rounded-xl border-2 text-sm font-black tabular-nums transition-colors cursor-pointer ${
+                                        activeSys === pairedMasterKey
+                                          ? 'bg-[#bae6fd] border-[#0284c7] text-[#000000] shadow-xs'
+                                          : 'bg-[#ffffff] hover:bg-[#f1f5f9] border-[#94a3b8] text-[#000000]'
+                                      }`}
+                                    >
+                                      主檔 ({sysCounts[pairedMasterKey] || 0})
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        handleSwitchSys(
+                                          pairedTrackConf ? pairedTrackKey : 'BOOKING'
+                                        );
+                                        closePanelFloatingMenu();
+                                      }}
+                                      className={`min-h-[44px] px-3 rounded-xl border-2 text-sm font-black tabular-nums transition-colors cursor-pointer ${
+                                        activeSys === pairedTrackKey ||
+                                        (panelBaseKey === 'BOOKING' && activeSys === 'BOOKING')
+                                          ? 'bg-[#a7f3d0] border-[#059669] text-[#000000] shadow-xs'
+                                          : 'bg-[#ffffff] hover:bg-[#f1f5f9] border-[#94a3b8] text-[#000000]'
+                                      }`}
+                                    >
+                                      副檔 ({pairedTrackConf ? sysCounts[pairedTrackKey] || 0 : sysCounts.BOOKING || 0})
+                                    </button>
+                                  </div>
+                                )}
+
+                                {/* Primary Action Buttons (新增 / 光匣拍照錄影 / 拍照簽收 / 模組) */}
+                                <div className="grid grid-cols-2 gap-2">
+                                  {activeConf && (
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(activeModulePerm && !activeModulePerm.canCreate)}
+                                      onClick={() => {
+                                        closePanelFloatingMenu();
+                                        openDrawerCreate(activeConf.key);
+                                      }}
+                                      className={`min-h-[44px] px-3 rounded-xl border-2 text-sm font-black flex items-center justify-center gap-1.5 transition-colors ${
+                                        activeModulePerm && !activeModulePerm.canCreate
+                                          ? 'bg-[#e2e8f0] border-[#94a3b8] text-[#475569] cursor-not-allowed'
+                                          : 'bg-[#86efac] hover:bg-[#4ade80] border-[#047857] text-[#000000] cursor-pointer shadow-xs'
+                                      }`}
+                                    >
+                                      <Plus className="w-4 h-4 text-[#000000] shrink-0" />
+                                      <span className="truncate">
+                                        {isCurrentlyMaster ? '新增主檔' : '新增副檔'}
+                                      </span>
+                                    </button>
+                                  )}
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      closePanelFloatingMenu();
+                                      setLightBoxModalConfig({
+                                        mode: 'panel',
+                                        systemId: `workspace:${panelBaseKey}`,
+                                        systemLabel: `${panelTitle}主頁`,
+                                        targetSysKey:
+                                          activeConf?.key ||
+                                          (activeSys === 'EVENT_M' || activeSys === 'EVENT_T'
+                                            ? activeSys
+                                            : undefined),
+                                        recommendedAspect:
+                                          panelBaseKey === 'EVENT' ||
+                                          panelBaseKey === 'SALON' ||
+                                          panelBaseKey === 'NAIL'
+                                            ? '3:4'
+                                            : '4:3',
+                                        autoWatermark: panelBaseKey === 'EVENT',
+                                      });
+                                    }}
+                                    className={`min-h-[44px] px-3 rounded-xl bg-[#fde68a] hover:bg-[#fcd34d] border-2 border-[#b45309] text-[#000000] text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer shadow-xs transition-colors ${
+                                      !activeConf ? 'col-span-2' : ''
+                                    }`}
+                                  >
+                                    <Camera className="w-4 h-4 text-[#000000] shrink-0" />
+                                    <span className="truncate">光匣拍照錄影</span>
+                                  </button>
+
+                                  {(activeSys === 'EVENT_M' || activeSys === 'EVENT_T') && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        closePanelFloatingMenu();
+                                        openSeniorReceiptWithTag(undefined);
+                                      }}
+                                      className="col-span-2 min-h-[44px] px-3 rounded-xl bg-[#fcd34d] hover:bg-[#fbbf24] border-2 border-[#b45309] text-[#000000] text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer shadow-xs transition-colors"
+                                    >
+                                      <Camera className="w-4 h-4 text-[#000000] shrink-0" />
+                                      <span>拍照簽收（免打字）</span>
+                                    </button>
+                                  )}
+
+                                  {crudMode && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        closePanelFloatingMenu();
+                                        setPackModalOpen(true);
+                                      }}
+                                      className="col-span-2 min-h-[42px] px-3 rounded-xl bg-[#e0f2fe] hover:bg-[#bae6fd] border-2 border-[#0284c7] text-[#000000] text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                                    >
+                                      <Sliders className="w-4 h-4 text-[#000000] shrink-0" />
+                                      <span>模組管理 ({unlockedPacks.length})</span>
+                                    </button>
+                                  )}
+                                </div>
+
+                                {/* Hidden-by-default LightBox Media Wall (Accessible on demand inside this white backed card) */}
+                                {panelLightBoxCount > 0 && (
+                                  <div className="pt-2.5 border-t-2 border-[#e2e8f0] space-y-2">
+                                    <button
+                                      type="button"
+                                      onClick={() => setPanelLightBoxWallOpen((prev) => !prev)}
+                                      className="w-full min-h-[44px] px-3 rounded-xl bg-[#fef3c7] hover:bg-[#fde68a] border-2 border-[#d97706] text-[#000000] text-sm font-black flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                                    >
+                                      <span className="inline-flex items-center gap-1.5 min-w-0">
+                                        <Camera className="w-4 h-4 text-[#000000] shrink-0" />
+                                        <span className="truncate">
+                                          {panelTitle}主頁・光匣實拍與錄影牆 ({panelLightBoxCount} 件)
+                                        </span>
+                                      </span>
+                                      <span className="shrink-0 inline-flex items-center gap-0.5 text-sm font-black text-[#000000]">
+                                        <span>{panelLightBoxWallOpen ? '隱藏' : '展開'}</span>
+                                        <ChevronDown
+                                          className={`w-4 h-4 text-[#000000] transition-transform ${
+                                            panelLightBoxWallOpen ? 'rotate-180' : ''
+                                          }`}
+                                        />
+                                      </span>
+                                    </button>
+
+                                    {panelLightBoxWallOpen && (
+                                      <SystemLightBoxShowcaseStrip
+                                        systemId={`workspace:${panelBaseKey}`}
+                                        systemLabel={`${panelTitle}主頁`}
+                                        isLightTheme
+                                        compact
+                                        onOpenLightBox={() => {
+                                          closePanelFloatingMenu();
+                                          setLightBoxModalConfig({
+                                            mode: 'panel',
+                                            systemId: `workspace:${panelBaseKey}`,
+                                            systemLabel: `${panelTitle}主頁`,
+                                            targetSysKey: activeConf?.key,
+                                            recommendedAspect:
+                                              panelBaseKey === 'EVENT' ||
+                                              panelBaseKey === 'SALON' ||
+                                              panelBaseKey === 'NAIL'
+                                                ? '3:4'
+                                                : '4:3',
+                                            autoWatermark: panelBaseKey === 'EVENT',
+                                          });
+                                        }}
+                                      />
+                                    )}
+                                  </div>
+                                )}
+
+                                {/* Category / Status Filter Chips (e.g. 全部 (2), 各狀態分類或模組切換) */}
+                                <div className="pt-2.5 border-t-2 border-[#e2e8f0] space-y-2">
+                                  <div className="text-sm font-black text-[#000000]">
+                                    {activeConf || activeSys === 'BOOKING'
+                                      ? '狀態／分類篩選'
+                                      : '切換系統模組'}
+                                  </div>
+                                  <div className="grid grid-cols-2 gap-1.5">
+                                    {activeConf ? (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            setStatusFilter('ALL');
+                                            closePanelFloatingMenu();
+                                          }}
+                                          className={`min-h-[42px] px-2.5 rounded-xl border-2 text-sm font-black tabular-nums truncate cursor-pointer transition-colors ${
+                                            statusFilter === 'ALL'
+                                              ? 'bg-[#a7f3d0] border-[#059669] text-[#000000] shadow-xs'
+                                              : 'bg-[#ffffff] hover:bg-[#f1f5f9] border-[#94a3b8] text-[#000000]'
+                                          }`}
+                                        >
+                                          全部 ({catChipCounts.ALL || 0})
+                                        </button>
+                                        {activeDisplayCats.map((cat) => (
+                                          <button
+                                            key={cat}
+                                            type="button"
+                                            onClick={() => {
+                                              setStatusFilter(cat);
+                                              closePanelFloatingMenu();
+                                            }}
+                                            className={`min-h-[42px] px-2.5 rounded-xl border-2 text-sm font-black tabular-nums truncate cursor-pointer transition-colors ${
+                                              statusFilter === cat
+                                                ? 'bg-[#a7f3d0] border-[#059669] text-[#000000] shadow-xs'
+                                                : 'bg-[#ffffff] hover:bg-[#f1f5f9] border-[#94a3b8] text-[#000000]'
+                                            }`}
+                                          >
+                                            {cat} ({catChipCounts[cat] || 0})
+                                          </button>
+                                        ))}
+                                      </>
+                                    ) : activeSys === 'BOOKING' ? (
+                                      <>
+                                        {['ALL', '待確認預約', '已確認時段', '已完成服務', '已取消'].map((st) => (
+                                          <button
+                                            key={st}
+                                            type="button"
+                                            onClick={() => {
+                                              setStatusFilter(st);
+                                              closePanelFloatingMenu();
+                                            }}
+                                            className={`min-h-[42px] px-2.5 rounded-xl border-2 text-sm font-black tabular-nums truncate cursor-pointer transition-colors ${
+                                              statusFilter === st
+                                                ? 'bg-[#a7f3d0] border-[#059669] text-[#000000] shadow-xs'
+                                                : 'bg-[#ffffff] hover:bg-[#f1f5f9] border-[#94a3b8] text-[#000000]'
+                                            }`}
+                                          >
+                                            {st === 'ALL'
+                                              ? `全部預約 (${catChipCounts.ALL || 0})`
+                                              : `${st} (${catChipCounts[st] || 0})`}
+                                          </button>
+                                        ))}
+                                      </>
+                                    ) : (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            handleSwitchSys('ALL');
+                                            closePanelFloatingMenu();
+                                          }}
+                                          className="min-h-[42px] px-2.5 rounded-xl border-2 bg-[#a7f3d0] border-[#059669] text-[#000000] text-sm font-black tabular-nums truncate shadow-xs cursor-pointer"
+                                        >
+                                          全部 ({sysCounts.ALL || 0})
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (!unlockedPacks.includes('TODO')) {
+                                              const next = [...unlockedPacks, 'TODO'];
+                                              persistUnlockedPacks(next);
+                                            }
+                                            handleSwitchSys('TODO_BOARD');
+                                            closePanelFloatingMenu();
+                                          }}
+                                          className={`min-h-[42px] px-2.5 rounded-xl border-2 text-sm font-black tabular-nums flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+                                            overdueTodoCount > 0
+                                              ? 'bg-[#fecdd3] hover:bg-[#fda4af] text-[#000000] border-[#e11d48]'
+                                              : 'bg-[#e0f2fe] hover:bg-[#bae6fd] text-[#000000] border-[#0284c7]'
+                                          }`}
+                                        >
+                                          <ListTodo className="w-4 h-4 text-[#000000] shrink-0" />
+                                          <span className="truncate">
+                                            待辦 ({sysCounts.TODO_T || 0})
+                                          </span>
+                                        </button>
+                                        {orderedSidebarPacks.map((pack) => {
+                                          const mKey = `${pack.baseKey}_M`;
+                                          const tKey = `${pack.baseKey}_T`;
+                                          const mConf = resolveSysConf(mKey);
+                                          const tConf = resolveSysConf(tKey);
+                                          return (
+                                            <React.Fragment key={pack.baseKey}>
+                                              {mConf && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    handleSwitchSys(mKey);
+                                                    closePanelFloatingMenu();
+                                                  }}
+                                                  className="min-h-[42px] px-2.5 rounded-xl border-2 bg-[#ffffff] hover:bg-[#f1f5f9] border-[#94a3b8] text-[#000000] text-sm font-black tabular-nums truncate cursor-pointer"
+                                                >
+                                                  {mConf.name} ({sysCounts[mKey] || 0})
+                                                </button>
+                                              )}
+                                              {tConf && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    handleSwitchSys(tKey);
+                                                    closePanelFloatingMenu();
+                                                  }}
+                                                  className="min-h-[42px] px-2.5 rounded-xl border-2 bg-[#ffffff] hover:bg-[#f1f5f9] border-[#94a3b8] text-[#000000] text-sm font-black tabular-nums truncate cursor-pointer"
+                                                >
+                                                  {tConf.name} ({sysCounts[tKey] || 0})
+                                                </button>
+                                              )}
+                                            </React.Fragment>
+                                          );
+                                        })}
+                                      </>
+                                    )}
+                                  </div>
+                                </div>
+
+                                {/* Dynamic Date Filter (when module has date fields) */}
+                                {hasDateFieldInActive && (
+                                  <div className="pt-2.5 border-t-2 border-[#e2e8f0] space-y-2">
+                                    <div className="text-sm font-black text-[#000000] flex items-center gap-1">
+                                      <Calendar className="w-4 h-4 text-[#000000]" />
+                                      <span>日期快篩</span>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-1.5">
+                                      {[
+                                        { id: 'ALL' as DateFilterMode, label: '全部日期' },
+                                        {
+                                          id: 'TODAY' as DateFilterMode,
+                                          label: `今日 (${getOffsetDateStr(0).slice(5)})`,
+                                        },
+                                        {
+                                          id: 'TOMORROW' as DateFilterMode,
+                                          label: `明天 (${getOffsetDateStr(1).slice(5)})`,
+                                        },
+                                        {
+                                          id: 'DAY_AFTER' as DateFilterMode,
+                                          label: `後天 (${getOffsetDateStr(2).slice(5)})`,
+                                        },
+                                        { id: 'WEEK' as DateFilterMode, label: '今起一週內' },
+                                      ].map((df) => (
+                                        <button
+                                          key={df.id}
+                                          type="button"
+                                          onClick={() => {
+                                            setDateFilter(df.id);
+                                            closePanelFloatingMenu();
+                                          }}
+                                          className={`min-h-[40px] px-2.5 rounded-xl border-2 text-sm font-black tabular-nums cursor-pointer transition-colors ${
+                                            dateFilter === df.id
+                                              ? 'bg-[#a7f3d0] border-[#059669] text-[#000000] shadow-xs'
+                                              : 'bg-[#ffffff] hover:bg-[#f1f5f9] border-[#94a3b8] text-[#000000]'
+                                          }`}
+                                        >
+                                          {df.label}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+
+                                {/* Quick Search + Mobile 單圖/雙圖 Toggle */}
+                                <div className="pt-2.5 border-t-2 border-[#e2e8f0] space-y-2.5">
+                                  <div className="flex items-center gap-1.5">
+                                    <div className="relative flex-1">
+                                      <Search className="w-4 h-4 text-[#000000] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                      <input
+                                        type="text"
+                                        value={searchTerm}
+                                        onChange={(e) => setSearchTerm(e.target.value)}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter') {
+                                            closePanelFloatingMenu();
+                                          }
+                                        }}
+                                        placeholder={
+                                          activeConf
+                                            ? activeConf.searchMsg.replace('🔍 ', '')
+                                            : '快搜標題、編號、狀態...'
+                                        }
+                                        aria-label="快搜資料圖卡"
+                                        className="w-full h-11 pl-9 pr-8 rounded-xl bg-[#ffffff] border-2 border-[#64748b] focus:border-[#059669] text-sm font-black text-[#000000] placeholder:text-[#475569] outline-none transition-colors"
+                                      />
+                                      {searchTerm && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setSearchTerm('')}
+                                          aria-label="清除搜尋"
+                                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#000000] cursor-pointer"
+                                        >
+                                          <X className="w-4 h-4" />
+                                        </button>
+                                      )}
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={closePanelFloatingMenu}
+                                      className="h-11 px-4 rounded-xl bg-[#86efac] hover:bg-[#4ade80] border-2 border-[#047857] text-[#000000] text-sm font-black shrink-0 cursor-pointer shadow-xs"
+                                    >
+                                      套用
+                                    </button>
+                                  </div>
+
+                                  {aspectMode !== 'detail' && (
+                                    <div
+                                      className="grid grid-cols-2 gap-1.5"
+                                      role="group"
+                                      aria-label="手機圖卡欄位切換"
+                                    >
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          handleSelectMobileCardCols(1);
+                                          closePanelFloatingMenu();
+                                        }}
+                                        aria-pressed={mobileCardCols === 1}
+                                        className={`min-h-[42px] px-3 rounded-xl border-2 text-sm font-black inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                                          mobileCardCols === 1
+                                            ? 'bg-[#a7f3d0] border-[#059669] text-[#000000] shadow-xs'
+                                            : 'bg-[#ffffff] hover:bg-[#f1f5f9] border-[#94a3b8] text-[#000000]'
+                                        }`}
+                                      >
+                                        <Square className="w-4 h-4 text-[#000000]" />
+                                        <span>單圖大卡</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          handleSelectMobileCardCols(2);
+                                          closePanelFloatingMenu();
+                                        }}
+                                        aria-pressed={mobileCardCols === 2}
+                                        className={`min-h-[42px] px-3 rounded-xl border-2 text-sm font-black inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                                          mobileCardCols === 2
+                                            ? 'bg-[#a7f3d0] border-[#059669] text-[#000000] shadow-xs'
+                                            : 'bg-[#ffffff] hover:bg-[#f1f5f9] border-[#94a3b8] text-[#000000]'
+                                        }`}
+                                      >
+                                        <LayoutGrid className="w-4 h-4 text-[#000000]" />
+                                        <span>雙圖並排</span>
+                                      </button>
+                                    </div>
+                                  )}
+
+                                  {hasActivePanelFilters && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setStatusFilter('ALL');
+                                        setDateFilter('ALL');
+                                        setSearchTerm('');
+                                        closePanelFloatingMenu();
+                                      }}
+                                      className="w-full min-h-[42px] px-3 rounded-xl bg-[#fecdd3] hover:bg-[#fda4af] border-2 border-[#e11d48] text-[#000000] text-sm font-black cursor-pointer transition-colors"
+                                    >
+                                      重設全部篩選（回到全部）
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </div>,
+                          panelPortalTarget
+                        )}
 
                   {/* 2.5 活動花絮副檔 (EVENT_T) 專屬快速按鈕列（可修改／新增，一鍵開啟拍照簽收） */}
                   {activeSys === 'EVENT_T' && (
@@ -5144,39 +5491,7 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                     </div>
                   )}
 
-                  {/* 3. Dynamic Date Filter Row (when module has date fields) */}
-                  {hasDateFieldInActive && (
-                    <HorizontalScrollStrip
-                      theme="dark"
-                      ariaLabel="日期快篩"
-                      className="gap-1.5 py-0.5"
-                    >
-                      <span className="shrink-0 text-[11px] font-bold text-slate-400 whitespace-nowrap flex items-center gap-1 mr-1">
-                        <Calendar className="w-3.5 h-3.5 text-sky-400" />
-                        <span>日期：</span>
-                      </span>
-                      {[
-                        { id: 'ALL' as DateFilterMode, label: '全部日期' },
-                        { id: 'TODAY' as DateFilterMode, label: `今日 (${getOffsetDateStr(0).slice(5)})` },
-                        { id: 'TOMORROW' as DateFilterMode, label: `明天 (${getOffsetDateStr(1).slice(5)})` },
-                        { id: 'DAY_AFTER' as DateFilterMode, label: `後天 (${getOffsetDateStr(2).slice(5)})` },
-                        { id: 'WEEK' as DateFilterMode, label: '今起一週內' },
-                      ].map((df) => (
-                        <button
-                          key={df.id}
-                          type="button"
-                          onClick={() => setDateFilter(df.id)}
-                          className={`shrink-0 px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap border transition-colors cursor-pointer ${
-                            dateFilter === df.id
-                              ? 'bg-emerald-600 text-white border-emerald-500'
-                              : 'bg-slate-950/85 text-slate-300 border-slate-800 hover:bg-slate-800'
-                          }`}
-                        >
-                          {df.label}
-                        </button>
-                      ))}
-                    </HorizontalScrollStrip>
-                  )}
+                  {/* 3. Dynamic Date Filter is now housed inside the white backed floating menu card */}
 
                   {/* 4. Visual 4:3 Photo Card Grid (Identical to AI選單明細) */}
                   {filteredItems.length === 0 ? (
@@ -5530,7 +5845,9 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                       })}
                     </div>
                   )}
-                </section>
+                    </section>
+                  );
+                })()}
               </div>
             );
           })()}
@@ -7141,6 +7458,8 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
         <LightBoxCameraStudioView
           asModal
           photoOnly={lightBoxModalConfig.mode === 'form'}
+          initialCaptureKind={lightBoxModalConfig.initialCaptureKind || 'photo'}
+          initialTab={lightBoxModalConfig.initialTab || 'studio'}
           returnTargetLabel={lightBoxModalConfig.systemLabel}
           exitLabel={`返回${lightBoxModalConfig.systemLabel}`}
           autoReturnOnAttach

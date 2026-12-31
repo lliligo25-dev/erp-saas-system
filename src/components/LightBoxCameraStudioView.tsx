@@ -109,6 +109,8 @@ export interface LightBoxCameraStudioViewProps {
   autoReturnOnAttach?: boolean;
   asModal?: boolean;
   photoOnly?: boolean;
+  initialCaptureKind?: 'photo' | 'video';
+  initialTab?: LightBoxMainTab;
   defaultInterfaceMode?: LightBoxInterfaceMode;
 }
 
@@ -121,13 +123,19 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
   autoReturnOnAttach,
   asModal = false,
   photoOnly = false,
+  initialCaptureKind = 'photo',
+  initialTab = 'studio',
   defaultInterfaceMode = 'standard',
 }) => {
   // Navigation & Drawers
-  const [activeTab, setActiveTab] = useState<LightBoxMainTab>('studio');
+  const [activeTab, setActiveTab] = useState<LightBoxMainTab>(initialTab);
   const [livePhase, setLivePhase] = useState<'lobby' | 'connecting' | 'live'>('lobby');
   const [leftDrawerOpen, setLeftDrawerOpen] = useState(false);
   const [rightDrawerOpen, setRightDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
 
   useEffect(() => {
     if (activeTab !== 'live') {
@@ -197,7 +205,12 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
   );
 
   // Camera & Optical Controls
-  const [captureKind, setCaptureKind] = useState<'photo' | 'video'>('photo');
+  const [captureKind, setCaptureKind] = useState<'photo' | 'video'>(
+    photoOnly ? 'photo' : initialCaptureKind
+  );
+  useEffect(() => {
+    setCaptureKind(photoOnly ? 'photo' : initialCaptureKind);
+  }, [photoOnly, initialCaptureKind]);
   const [cameraSource, setCameraSource] = useState<'hardware' | 'virtual'>('virtual');
   const [cameraNotice, setCameraNotice] = useState<string | null>(null);
   const [facingMode, setFacingMode] = useState<'environment' | 'user'>('environment');
@@ -2371,9 +2384,15 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
             accountKey={erpContext.distributorId || 'MEMBER-DEMO-01'}
             defaultDisplayName={settings.watermarkOperator || erpContext.operatorName || '主播'}
             latestItem={latestItem}
-            onExit={() => setActiveTab('studio')}
+            onExit={() => {
+              if (initialTab === 'live' && onExit) {
+                onExit();
+              } else {
+                setActiveTab('studio');
+              }
+            }}
             onPhaseChange={setLivePhase}
-            exitLabel="回到拍攝工作台"
+            exitLabel={initialTab === 'live' && onExit ? exitLabel : '回到拍攝工作台'}
             isSenior={isSenior}
           />
         )}

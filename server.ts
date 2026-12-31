@@ -123,6 +123,8 @@ import {
   type GasHydrationStatus,
 } from './server/services/gasBridgeForwarder.ts';
 import {
+  buildCodeOnlySourceZip,
+  buildGitHubWebPart3HalfZip,
   buildGitHubWebPartZip,
   buildProjectSourceZip,
   buildStandaloneBreakfastPosZip,
@@ -2805,9 +2807,14 @@ async function startServer() {
     }
   });
 
-  // 4a-1c. HQ-Only Chunked Large-Archive Download (8 MiB/chunk — bypasses Cloud Run 32 MiB HTTP/1.1 response limit)
-  const HQ_ARCHIVE_CHUNK_SIZE = 8 * 1024 * 1024;
-  const HQ_ARCHIVE_TTL_MS = 180_000;
+  // 4a-1c. HQ-Only Chunked Large-Archive Download (4 MiB/chunk — bypasses Cloud Run 32 MiB HTTP/1.1 response limit & resilient across instances)
+  const HQ_ARCHIVE_CHUNK_SIZE = 4 * 1024 * 1024;
+  const HQ_ARCHIVE_TTL_MS = 600_000;
+  const HQ_DIRECT_TICKET_SECRET = crypto
+    .createHash('sha256')
+    .update(process.env.SESSION_SECRET || process.env.HQ_STAFF_PASSCODE || 'erp-hq-dl-ticket-v4')
+    .digest();
+
   const hqArchiveCache = new Map<
     string,
     {
@@ -2815,9 +2822,141 @@ async function startServer() {
       filename: string;
       fileCount: number;
       userId: string;
+      kind: string;
       createdAt: number;
     }
   >();
+
+  function buildHqArchiveByKind(kindRaw: string): {
+    buffer: Buffer;
+    fileCount: number;
+    filename: string;
+    contentType: string;
+    kind: string;
+  } {
+    const kind = String(kindRaw || 'full').trim().toLowerCase();
+    if (kind === 'gas') {
+      const buffer = Buffer.from(GOOGLE_APPS_SCRIPT_CODE, 'utf8');
+      return {
+        buffer,
+        fileCount: 1,
+        filename: 'Code-v4.0.gs',
+        contentType: 'text/plain; charset=utf-8',
+        kind: 'gas',
+      };
+    }
+    if (kind === 'codeonly') {
+      const built = buildCodeOnlySourceZip(process.cwd(), [
+        { relPath: 'Code-v4.0.gs', content: GOOGLE_APPS_SCRIPT_CODE },
+      ]);
+      return {
+        ...built,
+        filename: 'erp-saas-code-only-v4.0.zip',
+        contentType: 'application/zip',
+        kind: 'codeonly',
+      };
+    }
+    if (kind === 'part1') {
+      const built = buildGitHubWebPartZip(1, process.cwd(), [
+        { relPath: 'Code-v4.0.gs', content: GOOGLE_APPS_SCRIPT_CODE },
+      ]);
+      return {
+        ...built,
+        filename: 'github-part1-core-v4.0.zip',
+        contentType: 'application/zip',
+        kind: 'part1',
+      };
+    }
+    if (kind === 'part2') {
+      const built = buildGitHubWebPartZip(2, process.cwd(), []);
+      return {
+        ...built,
+        filename: 'github-part2-modules-v4.0.zip',
+        contentType: 'application/zip',
+        kind: 'part2',
+      };
+    }
+    if (kind === 'part3a') {
+      const built = buildGitHubWebPart3HalfZip('a', process.cwd());
+      return {
+        ...built,
+        filename: 'github-part3a-images-v4.0.zip',
+        contentType: 'application/zip',
+        kind: 'part3a',
+      };
+    }
+    if (kind === 'part3b') {
+      const built = buildGitHubWebPart3HalfZip('b', process.cwd());
+      return {
+        ...built,
+        filename: 'github-part3b-images-v4.0.zip',
+        contentType: 'application/zip',
+        kind: 'part3b',
+      };
+    }
+    if (kind === 'part3') {
+      const built = buildGitHubWebPartZip(3, process.cwd(), []);
+      return {
+        ...built,
+        filename: 'github-part3-images-v4.0.zip',
+        contentType: 'application/zip',
+        kind: 'part3',
+      };
+    }
+    if (kind === 'breakfast') {
+      const built = buildStandaloneBreakfastPosZip(process.cwd());
+      return {
+        ...built,
+        filename: 'breakfast-pos-standalone-template.zip',
+        contentType: 'application/zip',
+        kind: 'breakfast',
+      };
+    }
+    const built = buildProjectSourceZip(process.cwd(), [
+      { relPath: 'Code-v4.0.gs', content: GOOGLE_APPS_SCRIPT_CODE },
+    ]);
+    return {
+      ...built,
+      filename: 'erp-saas-system-v4.0.zip',
+      contentType: 'application/zip',
+      kind: 'full',
+    };
+  }
+
+  function signHqDownloadTicket(kind: string, userId: string): string {
+    const payload = Buffer.from(
+      JSON.stringify({ kind, userId, exp: Date.now() + 15 * 60_000 }),
+      'utf8'
+    ).toString('base64url');
+    const sig = crypto
+      .createHmac('sha256', HQ_DIRECT_TICKET_SECRET)
+      .update(payload)
+      .digest('base64url');
+    return `${payload}.${sig}`;
+  }
+
+  function verifyHqDownloadTicket(ticket: string): { kind: string; userId: string } | null {
+    const parts = String(ticket || '').split('.');
+    if (parts.length !== 2) return null;
+    const [payload, sig] = parts;
+    const expected = crypto
+      .createHmac('sha256', HQ_DIRECT_TICKET_SECRET)
+      .update(payload)
+      .digest('base64url');
+    if (sig.length !== expected.length) return null;
+    if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+    try {
+      const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as {
+        kind?: string;
+        userId?: string;
+        exp?: number;
+      };
+      if (!parsed.kind || !parsed.exp || Date.now() > parsed.exp) return null;
+      return { kind: parsed.kind, userId: parsed.userId || 'HQ' };
+    } catch {
+      return null;
+    }
+  }
 
   function pruneHqArchiveCache(): void {
     const now = Date.now();
@@ -2826,64 +2965,115 @@ async function startServer() {
         hqArchiveCache.delete(key);
       }
     }
-    while (hqArchiveCache.size > 4) {
+    while (hqArchiveCache.size > 6) {
       const oldestKey = hqArchiveCache.keys().next().value;
       if (!oldestKey) break;
       hqArchiveCache.delete(oldestKey);
     }
   }
 
+  const DIRECT_TICKET_KINDS = new Set([
+    'codeonly',
+    'part1',
+    'part2',
+    'part3a',
+    'part3b',
+    'gas',
+    'breakfast',
+  ]);
+
+  app.post('/api/hq/download-ticket', requireHqRole, (req, res) => {
+    try {
+      const session = getRequestSession(req);
+      const kind = String(req.body?.kind || 'codeonly').trim().toLowerCase();
+      if (!DIRECT_TICKET_KINDS.has(kind)) {
+        res.status(400).json({ ok: false, error: '此檔案大於 32MB，請改下載「純代碼整包」或 Part 3A / Part 3B' });
+        return;
+      }
+      const ticket = signHqDownloadTicket(kind, session?.userId || 'HQ');
+      const filename =
+        kind === 'gas'
+          ? 'Code-v4.0.gs'
+          : kind === 'codeonly'
+            ? 'erp-saas-code-only-v4.0.zip'
+            : kind === 'part1'
+              ? 'github-part1-core-v4.0.zip'
+              : kind === 'part2'
+                ? 'github-part2-modules-v4.0.zip'
+                : kind === 'part3a'
+                  ? 'github-part3a-images-v4.0.zip'
+                  : kind === 'part3b'
+                    ? 'github-part3b-images-v4.0.zip'
+                    : 'breakfast-pos-standalone-template.zip';
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.json({
+        ok: true,
+        directUrl: `/api/hq/direct-download/${encodeURIComponent(ticket)}`,
+        filename,
+      });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || '產生直接下載連結失敗' });
+    }
+  });
+
+  app.get('/api/hq/direct-download/:ticket', (req, res) => {
+    try {
+      const verified = verifyHqDownloadTicket(String(req.params.ticket || ''));
+      if (!verified) {
+        res.status(403).send('下載連結已過期或無效，請回系統重新點擊下載按鈕。');
+        return;
+      }
+      const built = buildHqArchiveByKind(verified.kind);
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+      res.setHeader('Pragma', 'no-cache');
+      res.setHeader('Expires', '0');
+      res.setHeader('Content-Type', built.contentType);
+      res.setHeader('Content-Disposition', `attachment; filename="${built.filename}"`);
+      res.setHeader('X-Export-Version', 'v4.0');
+      res.setHeader('X-Exported-File-Count', String(built.fileCount));
+      res.setHeader('Content-Length', String(built.buffer.length));
+      res.send(built.buffer);
+    } catch (err: any) {
+      res.status(500).send(err?.message || '產生下載檔案失敗');
+    }
+  });
+
   app.post('/api/hq/download-archive-init', requireHqRole, (req, res) => {
     try {
       pruneHqArchiveCache();
       const session = getRequestSession(req);
-      const kind = String(req.body?.kind || 'full').trim().toLowerCase();
-      let built: { buffer: Buffer; fileCount: number };
-      let filename: string;
-
-      if (kind === 'part1') {
-        built = buildGitHubWebPartZip(1, process.cwd(), [
-          { relPath: 'Code-v4.0.gs', content: GOOGLE_APPS_SCRIPT_CODE },
-        ]);
-        filename = 'github-part1-core-v4.0.zip';
-      } else if (kind === 'part2') {
-        built = buildGitHubWebPartZip(2, process.cwd(), []);
-        filename = 'github-part2-modules-v4.0.zip';
-      } else if (kind === 'part3') {
-        built = buildGitHubWebPartZip(3, process.cwd(), []);
-        filename = 'github-part3-images-v4.0.zip';
-      } else if (kind === 'breakfast') {
-        built = buildStandaloneBreakfastPosZip(process.cwd());
-        filename = 'breakfast-pos-standalone-template.zip';
-      } else {
-        built = buildProjectSourceZip(process.cwd(), [
-          { relPath: 'Code-v4.0.gs', content: GOOGLE_APPS_SCRIPT_CODE },
-        ]);
-        filename = 'erp-saas-system-v4.0.zip';
-      }
+      const built = buildHqArchiveByKind(String(req.body?.kind || 'full'));
+      const userId = session?.userId || 'HQ';
 
       const token = crypto.randomBytes(16).toString('hex');
       hqArchiveCache.set(token, {
         buffer: built.buffer,
-        filename,
+        filename: built.filename,
         fileCount: built.fileCount,
-        userId: session?.userId || 'HQ',
+        userId,
+        kind: built.kind,
         createdAt: Date.now(),
       });
       pruneHqArchiveCache();
 
       const totalBytes = built.buffer.length;
       const totalChunks = Math.max(1, Math.ceil(totalBytes / HQ_ARCHIVE_CHUNK_SIZE));
+      const directUrl =
+        totalBytes <= 24 * 1024 * 1024 && DIRECT_TICKET_KINDS.has(built.kind)
+          ? `/api/hq/direct-download/${encodeURIComponent(signHqDownloadTicket(built.kind, userId))}`
+          : undefined;
 
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
       res.json({
         ok: true,
         token,
-        filename,
+        kind: built.kind,
+        filename: built.filename,
         fileCount: built.fileCount,
         totalBytes,
         chunkSize: HQ_ARCHIVE_CHUNK_SIZE,
         totalChunks,
+        directUrl,
         version: 'v4.0',
       });
     } catch (err: any) {
@@ -2897,9 +3087,29 @@ async function startServer() {
       const session = getRequestSession(req);
       const token = String(req.params.token || '').trim();
       const chunkIndex = Number(req.params.index);
-      const entry = hqArchiveCache.get(token);
+      const userId = session?.userId || 'HQ';
+      let entry = hqArchiveCache.get(token);
 
-      if (!entry || entry.userId !== (session?.userId || 'HQ')) {
+      // Multi-instance Cloud Run resilience: if this container does not hold the in-memory token yet, rebuild deterministically from ?kind=
+      const fallbackKind = typeof req.query.kind === 'string' ? req.query.kind.trim().toLowerCase() : '';
+      if (
+        !entry &&
+        fallbackKind &&
+        ['full', 'codeonly', 'part1', 'part2', 'part3', 'part3a', 'part3b', 'breakfast'].includes(fallbackKind)
+      ) {
+        const rebuilt = buildHqArchiveByKind(fallbackKind);
+        entry = {
+          buffer: rebuilt.buffer,
+          filename: rebuilt.filename,
+          fileCount: rebuilt.fileCount,
+          userId,
+          kind: rebuilt.kind,
+          createdAt: Date.now(),
+        };
+        hqArchiveCache.set(token, entry);
+      }
+
+      if (!entry || entry.userId !== userId) {
         res.status(404).json({ ok: false, error: '下載工作階段已逾時，請重新點擊下載按鈕' });
         return;
       }
@@ -2926,7 +3136,7 @@ async function startServer() {
       if (chunkIndex === totalChunks - 1) {
         setTimeout(() => {
           hqArchiveCache.delete(token);
-        }, 15_000);
+        }, 30_000);
       }
     } catch (err: any) {
       res.status(500).json({ ok: false, error: err?.message || '讀取壓縮檔分片失敗' });

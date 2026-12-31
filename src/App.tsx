@@ -50,6 +50,8 @@ import {
 import {
   loadScrollbarPreferences,
   applyScrollbarPreferencesToDocument,
+  loadMobileHideDescriptions,
+  applyMobileHideDescriptionsToDocument,
 } from './services/scrollbarPreferences';
 import {
   loadRestorableBootLayout,
@@ -520,6 +522,7 @@ export default function App() {
   useEffect(() => {
     applyFontPreferencesToDocument(fontPrefs);
     applyScrollbarPreferencesToDocument(loadScrollbarPreferences());
+    applyMobileHideDescriptionsToDocument(loadMobileHideDescriptions());
     const onFontUpdated = (ev: Event) => {
       const detail = (ev as CustomEvent<FontPreferences>).detail;
       if (detail) {

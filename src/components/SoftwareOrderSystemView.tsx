@@ -1053,7 +1053,7 @@ export const SoftwareOrderSystemView: React.FC<SoftwareOrderSystemViewProps> = (
             <h2 className="text-xl sm:text-2xl font-bold text-white">
               AI 軟體完整雙軌模組架構 訂購系統
             </h2>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-3xl leading-relaxed">
+            <p className="ais-mobile-hide-desc text-xs sm:text-sm text-slate-300 max-w-3xl leading-relaxed">
               新會員已內建「1+1 AI 軟體」（通訊錄 CRM + 活動行銷）；可於下方 <strong className="text-emerald-300">AI 軟體完整雙軌模組架構（個人預約系統 BOOKING_M/T ＋ 代辦事項系統 TODO_M/T ＋ 8 大產業雙軌模組）</strong> 自由開通主檔 (`_M`) 與流水 (`_T`)，全品項均享 <strong className="text-amber-300">30 天免費體驗 · 期滿月租 100 元</strong>（100% 進入閉環分潤撥發）。
             </p>
           </div>

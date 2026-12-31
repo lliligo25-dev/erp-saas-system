@@ -43,6 +43,7 @@ import {
   GasBridgeRemoteState,
   GasHydrationStatusRemote,
   HqZipSummary,
+  apiDownloadHqCodeOnlyZip,
   apiDownloadHqGasCode,
   apiDownloadHqGitHubPartZip,
   apiDownloadHqProjectZip,
@@ -171,7 +172,8 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
   } | null>(null);
   const [hydrationFeedback, setHydrationFeedback] = useState<GasHydrationStatusRemote | null>(null);
   const [zipDownloading, setZipDownloading] = useState<boolean>(false);
-  const [githubPartDownloading, setGithubPartDownloading] = useState<1 | 2 | 3 | null>(null);
+  const [codeOnlyDownloading, setCodeOnlyDownloading] = useState<boolean>(false);
+  const [githubPartDownloading, setGithubPartDownloading] = useState<1 | 2 | 3 | '3a' | '3b' | null>(null);
   const [zipProgressPct, setZipProgressPct] = useState<number>(0);
   const [zipSummary, setZipSummary] = useState<HqZipSummary>({
     totalFiles: 212,
@@ -184,9 +186,15 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
   const [gsDownloading, setGsDownloading] = useState<boolean>(false);
   const [gsCopying, setGsCopying] = useState<boolean>(false);
   const [gsCopied, setGsCopied] = useState<boolean>(false);
+  const [copiedDirectUrl, setCopiedDirectUrl] = useState<boolean>(false);
   const [zipFeedback, setZipFeedback] = useState<{
     ok: boolean;
     message: string;
+    downloadUrl?: string;
+    fullUrl?: string;
+    filename?: string;
+    sizeLabel?: string;
+    isDirectHttp?: boolean;
   } | null>(null);
 
   useEffect(() => {
@@ -426,6 +434,31 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     a.click();
   };
 
+  const handleDownloadCodeOnlyZip = async () => {
+    if (!isHqStaff || codeOnlyDownloading) return;
+    setCodeOnlyDownloading(true);
+    setZipFeedback(null);
+    const res = await apiDownloadHqCodeOnlyZip();
+    setCodeOnlyDownloading(false);
+    if (!res.ok) {
+      setZipFeedback({
+        ok: false,
+        message: res.error || '無法下載純代碼壓縮檔，請確認已登入總部帳號。',
+      });
+      return;
+    }
+    setZipFeedback({
+      ok: true,
+      message:
+        '已產生「純代碼完整壓縮檔 erp-saas-code-only-v4.0.zip（含最新 Code-v4.0.gs・約 1.6 MB）」直連下載！請點下方黃色按鈕直連存回本機，或複製下載網址貼到瀏覽器網址列即存。',
+      downloadUrl: res.directUrl || res.blobUrl,
+      fullUrl: res.fullUrl,
+      filename: res.filename || 'erp-saas-code-only-v4.0.zip',
+      sizeLabel: '約 1.6 MB',
+      isDirectHttp: Boolean(res.directUrl),
+    });
+  };
+
   const handleDownloadProjectZip = async () => {
     if (!isHqStaff || zipDownloading) return;
     setZipDownloading(true);
@@ -444,11 +477,16 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     const mbLabel = res.totalBytes ? `・${(res.totalBytes / 1024 / 1024).toFixed(1)} MB` : '';
     setZipFeedback({
       ok: true,
-      message: `已下載完整最新版專案壓縮檔 (erp-saas-system-v4.0.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案${mbLabel}` : ''}，完整含關機自動儲存最後版面／開機自動開啟最後版面、主導覽浮貼 AI 產品永存帳本〔新增購買＋已過期可查詢＋拖曳／按鈕移動卡片位置〕、老中青適用滾動條大小顏色全站調控、專屬個人月租合購中心、1080p 高清錄影回放、早餐店 POS、美髮沙龍 POS、家庭收支進銷存、高管 AI 會議室、光匣與雲端百貨，並內含最新 Code-v4.0.gs)。若使用 GitHub 網頁版拖拉上傳，請依序下載下方「GitHub Part 1 → Part 2 → Part 3」（每包皆小於 100 檔，100% 通過 GitHub 網頁版上傳限制）。`,
+      message: `已打包完整含圖壓縮檔 (erp-saas-system-v4.0.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案${mbLabel}` : ''})！若 AI Studio 預覽框擋住大檔存本機，請改用上方「純代碼整包 ZIP (1.6MB)」＋「Part 3A / 3B」直連下載，或在新分頁開啟本系統下載。`,
+      downloadUrl: res.directUrl || res.blobUrl,
+      fullUrl: res.fullUrl,
+      filename: res.filename || 'erp-saas-system-v4.0.zip',
+      sizeLabel: res.totalBytes ? `${(res.totalBytes / 1024 / 1024).toFixed(1)} MB` : undefined,
+      isDirectHttp: Boolean(res.directUrl),
     });
   };
 
-  const handleDownloadGitHubPart = async (part: 1 | 2 | 3) => {
+  const handleDownloadGitHubPart = async (part: 1 | 2 | 3 | '3a' | '3b') => {
     if (!isHqStaff || githubPartDownloading !== null) return;
     setGithubPartDownloading(part);
     setZipProgressPct(0);
@@ -463,15 +501,33 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
       });
       return;
     }
-    const mbLabel = res.totalBytes ? `・${(res.totalBytes / 1024 / 1024).toFixed(1)} MB` : '';
+    const sizeHint =
+      part === 1
+        ? '約 0.8 MB'
+        : part === 2
+          ? '約 0.8 MB'
+          : part === '3a' || part === '3b'
+            ? '約 19 MB'
+            : res.totalBytes
+              ? `${(res.totalBytes / 1024 / 1024).toFixed(1)} MB`
+              : undefined;
     setZipFeedback({
       ok: true,
       message:
         part === 1
-          ? `已下載 GitHub Part 1 (${res.filename}，共 ${res.fileCount ?? zipSummary.part1Files} 個核心程式檔＋最新 Code-v4.0.gs${mbLabel}，低於 GitHub 網頁 100 檔上限)！請解壓後將資料夾內全部檔案拖入 GitHub 倉庫根目錄並 Commit，接著上傳 Part 2。`
+          ? `已產生 GitHub Part 1 (${res.filename}，核心程式＋最新 Code-v4.0.gs) 直連下載！若瀏覽器未自動儲存回本機，請點下方黃色按鈕或複製網址貼到新分頁。`
           : part === 2
-            ? `已下載 GitHub Part 2 (${res.filename}，共 ${res.fileCount ?? zipSummary.part2Files} 個檔案${mbLabel}，含 server/services 後端服務與高管會議室、家庭收支進銷存、光匣、直播百貨、舞台主持、節慶圖卡、選服、視訊教學元件，低於 100 檔上限)！請解壓後把裡面的 server 與 src 資料夾拖入 GitHub 倉庫根目錄並 Commit，接著上傳 Part 3。`
-            : `已下載 GitHub Part 3 (${res.filename}，共 ${res.fileCount ?? zipSummary.part3Files} 張高畫質產品與系統封面圖片資源${mbLabel}，已自動分片高速下載完成)！請解壓後將 src 資料夾拖入 GitHub 倉庫根目錄並 Commit，即完成 100% 最新完整程式碼上架。`,
+            ? `已產生 GitHub Part 2 (${res.filename}，後端服務＋獨立模組) 直連下載！若未自動存檔，請點下方黃色按鈕直連存回本機。`
+            : part === '3a'
+              ? `已產生 GitHub Part 3A (${res.filename}，前 23 張高畫質圖片・約 18.9 MB) 直連下載！`
+              : part === '3b'
+                ? `已產生 GitHub Part 3B (${res.filename}，後 23 張高畫質圖片・約 18.6 MB) 直連下載！`
+                : `已打包 GitHub Part 3 (${res.filename})！`,
+      downloadUrl: res.directUrl || res.blobUrl,
+      fullUrl: res.fullUrl,
+      filename: res.filename,
+      sizeLabel: sizeHint,
+      isDirectHttp: Boolean(res.directUrl),
     });
   };
 
@@ -490,7 +546,12 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     }
     setZipFeedback({
       ok: true,
-      message: `已下載獨立早餐店 POS 客製樣本 (breakfast-pos-standalone-template.zip${res.fileCount ? `，共 ${res.fileCount} 個檔案` : ''}，已完全抽離總部 ERP)！解壓後推上 GitHub 並在 Google AI Studio 選「Import from GitHub」，即可在 My Apps 建立全新獨立專案自由客製。`,
+      message: `已產生獨立早餐店 POS 客製樣本 (${res.filename || 'breakfast-pos-standalone-template.zip'}) 直連下載！`,
+      downloadUrl: res.directUrl || res.blobUrl,
+      fullUrl: res.fullUrl,
+      filename: res.filename || 'breakfast-pos-standalone-template.zip',
+      sizeLabel: '約 1.2 MB',
+      isDirectHttp: Boolean(res.directUrl),
     });
   };
 
@@ -510,7 +571,12 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
     setZipFeedback({
       ok: true,
       message:
-        '已下載完整最新版 Code-v4.0.gs（含關機自動儲存最後版面／開機自動開啟最後版面、主導覽浮貼 AI 產品永存帳本〔新增購買＋已過期可查詢＋拖曳／按鈕移動卡片位置〕、老中青適用滾動條大小顏色設定同步、專屬個人月租合購中心、1080p 高清錄影回放、早餐店 POS、長輩視訊、TODO_T 派工、光匣與雲端百貨 · 已通過全文語法檢驗）！請貼入 Google Apps Script 並建立新版本部署。',
+        '已產生完整最新版 Code-v4.0.gs 直連下載（已通過全文語法檢驗，15 分鐘有效）！請點下方黃色按鈕直連存回本機，或複製直連網址貼到瀏覽器網址列下載。',
+      downloadUrl: res.directUrl || res.blobUrl,
+      fullUrl: res.fullUrl,
+      filename: res.filename || 'Code-v4.0.gs',
+      sizeLabel: res.bytes ? `${Math.round(res.bytes / 1024)} KB` : '約 150 KB',
+      isDirectHttp: Boolean(res.directUrl),
     });
   };
 
@@ -930,49 +996,73 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <button
                         type="button"
+                        onClick={handleDownloadCodeOnlyZip}
+                        disabled={codeOnlyDownloading || githubPartDownloading !== null || breakfastZipDownloading || zipDownloading || gsDownloading || gsCopying}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#fde68a] hover:bg-[#fcd34d] border-2 border-[#b45309] text-[#000000] font-black font-sans text-xs cursor-pointer transition-colors shadow-lg shrink-0 disabled:opacity-60"
+                      >
+                        <Download className={`w-4 h-4 text-[#000000] ${codeOnlyDownloading ? 'animate-bounce' : ''}`} />
+                        <span>
+                          {codeOnlyDownloading
+                            ? '產生直連下載...'
+                            : '純代碼整包 ZIP（含 Code-v4.0.gs・1.6MB・最推薦）'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
                         onClick={() => handleDownloadGitHubPart(1)}
-                        disabled={githubPartDownloading !== null || breakfastZipDownloading || zipDownloading || gsDownloading || gsCopying}
+                        disabled={codeOnlyDownloading || githubPartDownloading !== null || breakfastZipDownloading || zipDownloading || gsDownloading || gsCopying}
                         className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs cursor-pointer transition-colors shadow-lg shrink-0 disabled:opacity-60"
                       >
                         <Download className={`w-4 h-4 ${githubPartDownloading === 1 ? 'animate-bounce' : ''}`} />
                         <span>
                           {githubPartDownloading === 1
-                            ? '打包 Part 1...'
+                            ? '產生 Part 1...'
                             : `GitHub Part 1 (核心程式＋.gs・${zipSummary.part1Files}檔)`}
                         </span>
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDownloadGitHubPart(2)}
-                        disabled={githubPartDownloading !== null || breakfastZipDownloading || zipDownloading || gsDownloading || gsCopying}
+                        disabled={codeOnlyDownloading || githubPartDownloading !== null || breakfastZipDownloading || zipDownloading || gsDownloading || gsCopying}
                         className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-bold text-xs cursor-pointer transition-colors shadow-lg shrink-0 disabled:opacity-60"
                       >
                         <Download className={`w-4 h-4 ${githubPartDownloading === 2 ? 'animate-bounce' : ''}`} />
                         <span>
                           {githubPartDownloading === 2
-                            ? '打包 Part 2...'
+                            ? '產生 Part 2...'
                             : `GitHub Part 2 (後端服務＋獨立模組・${zipSummary.part2Files}檔)`}
                         </span>
                       </button>
                       <button
                         type="button"
-                        onClick={() => handleDownloadGitHubPart(3)}
-                        disabled={githubPartDownloading !== null || breakfastZipDownloading || zipDownloading || gsDownloading || gsCopying}
+                        onClick={() => handleDownloadGitHubPart('3a')}
+                        disabled={codeOnlyDownloading || githubPartDownloading !== null || breakfastZipDownloading || zipDownloading || gsDownloading || gsCopying}
                         className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-bold text-xs cursor-pointer transition-colors shadow-lg shrink-0 disabled:opacity-60"
                       >
-                        <Download className={`w-4 h-4 ${githubPartDownloading === 3 ? 'animate-bounce' : ''}`} />
+                        <Download className={`w-4 h-4 ${githubPartDownloading === '3a' ? 'animate-bounce' : ''}`} />
                         <span>
-                          {githubPartDownloading === 3
-                            ? zipProgressPct > 0
-                              ? `下載 Part 3... ${zipProgressPct}%`
-                              : '打包 Part 3...'
-                            : `GitHub Part 3 (高畫質圖片資源・${zipSummary.part3Files}檔)`}
+                          {githubPartDownloading === '3a'
+                            ? '產生 Part 3A...'
+                            : 'GitHub Part 3A (圖片上半・18.9MB)'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadGitHubPart('3b')}
+                        disabled={codeOnlyDownloading || githubPartDownloading !== null || breakfastZipDownloading || zipDownloading || gsDownloading || gsCopying}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs cursor-pointer transition-colors shadow-lg shrink-0 disabled:opacity-60"
+                      >
+                        <Download className={`w-4 h-4 ${githubPartDownloading === '3b' ? 'animate-bounce' : ''}`} />
+                        <span>
+                          {githubPartDownloading === '3b'
+                            ? '產生 Part 3B...'
+                            : 'GitHub Part 3B (圖片下半・18.6MB)'}
                         </span>
                       </button>
                       <button
                         type="button"
                         onClick={handleDownloadProjectZip}
-                        disabled={zipDownloading || githubPartDownloading !== null || breakfastZipDownloading || gsDownloading || gsCopying}
+                        disabled={codeOnlyDownloading || zipDownloading || githubPartDownloading !== null || breakfastZipDownloading || gsDownloading || gsCopying}
                         className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs cursor-pointer transition-colors shadow-lg shrink-0 disabled:opacity-60"
                       >
                         <Download className={`w-4 h-4 ${zipDownloading ? 'animate-bounce' : ''}`} />
@@ -981,22 +1071,22 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                             ? zipProgressPct > 0
                               ? `下載中... ${zipProgressPct}%`
                               : '正在打包壓縮...'
-                            : `完整最新壓縮版 erp-saas-system-v4.0.zip (${zipSummary.totalFiles}檔)`}
+                            : `完整含圖整包 erp-saas-system-v4.0.zip (${zipSummary.totalFiles}檔・39MB)`}
                         </span>
                       </button>
                       <button
                         type="button"
                         onClick={handleDownloadGasCode}
-                        disabled={gsDownloading || githubPartDownloading !== null || breakfastZipDownloading || zipDownloading || gsCopying}
+                        disabled={codeOnlyDownloading || gsDownloading || githubPartDownloading !== null || breakfastZipDownloading || zipDownloading || gsCopying}
                         className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs cursor-pointer transition-colors shadow-lg shrink-0 disabled:opacity-60"
                       >
                         <Code2 className={`w-4 h-4 ${gsDownloading ? 'animate-bounce' : ''}`} />
-                        <span>{gsDownloading ? '正在下載最新 .gs...' : '下載完整最新 Code-v4.0.gs'}</span>
+                        <span>{gsDownloading ? '正在建立 .gs...' : '下載完整最新 Code-v4.0.gs'}</span>
                       </button>
                       <button
                         type="button"
                         onClick={handleCopyGasCode}
-                        disabled={gsCopying || githubPartDownloading !== null || breakfastZipDownloading || zipDownloading || gsDownloading}
+                        disabled={codeOnlyDownloading || gsCopying || githubPartDownloading !== null || breakfastZipDownloading || zipDownloading || gsDownloading}
                         className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs cursor-pointer transition-colors shadow-lg shrink-0 disabled:opacity-60"
                       >
                         {gsCopied ? (
@@ -1015,7 +1105,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                       <button
                         type="button"
                         onClick={handleDownloadBreakfastTemplateZip}
-                        disabled={breakfastZipDownloading || githubPartDownloading !== null || zipDownloading || gsDownloading || gsCopying}
+                        disabled={codeOnlyDownloading || breakfastZipDownloading || githubPartDownloading !== null || zipDownloading || gsDownloading || gsCopying}
                         className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs cursor-pointer transition-colors shadow-lg shrink-0 disabled:opacity-60"
                       >
                         <UtensilsCrossed
@@ -1023,7 +1113,7 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
                         />
                         <span>
                           {breakfastZipDownloading
-                            ? '正在打包獨立樣本...'
+                            ? '正在建立樣本...'
                             : '下載獨立早餐店 POS 客製樣本 (.zip)'}
                         </span>
                       </button>
@@ -1038,18 +1128,59 @@ export const PublicShareDeployModal: React.FC<PublicShareDeployModalProps> = ({
 
                 {zipFeedback && (
                   <div
-                    className={`p-2.5 rounded-lg border text-[11px] flex items-start gap-2 ${
+                    className={`p-2.5 rounded-lg border text-[11px] space-y-2 ${
                       zipFeedback.ok
                         ? 'bg-emerald-950/50 border-emerald-600/60 text-emerald-200'
                         : 'bg-amber-950/50 border-amber-600/60 text-amber-200'
                     }`}
                   >
-                    {zipFeedback.ok ? (
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-                    ) : (
-                      <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <div className="flex items-start gap-2">
+                      {zipFeedback.ok ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+                      ) : (
+                        <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      )}
+                      <span>{zipFeedback.message}</span>
+                    </div>
+                    {zipFeedback.ok && zipFeedback.downloadUrl && zipFeedback.filename && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <a
+                          href={zipFeedback.downloadUrl}
+                          download={zipFeedback.filename}
+                          target={zipFeedback.isDirectHttp ? '_blank' : undefined}
+                          rel={zipFeedback.isDirectHttp ? 'noopener noreferrer' : 'noopener'}
+                          className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#fde68a] hover:bg-[#fcd34d] border-2 border-[#b45309] text-[#000000] text-xs font-black font-sans no-underline transition-colors"
+                        >
+                          <Download className="w-4 h-4 text-[#000000] shrink-0" />
+                          <span>
+                            點此直連下載回本機：{zipFeedback.filename}
+                            {zipFeedback.sizeLabel ? ` (${zipFeedback.sizeLabel})` : ''}
+                          </span>
+                        </a>
+                        {zipFeedback.isDirectHttp && zipFeedback.fullUrl && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await navigator.clipboard.writeText(zipFeedback.fullUrl!);
+                                setCopiedDirectUrl(true);
+                                window.setTimeout(() => setCopiedDirectUrl(false), 2500);
+                              } catch {
+                                // ignore
+                              }
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#ffffff] hover:bg-[#f1f5f9] border-2 border-[#059669] text-[#000000] text-xs font-black font-sans cursor-pointer transition-colors"
+                          >
+                            <Copy className="w-3.5 h-3.5 text-[#000000] shrink-0" />
+                            <span>
+                              {copiedDirectUrl
+                                ? '已複製直連網址！貼到新分頁即下載'
+                                : '複製直連下載網址'}
+                            </span>
+                          </button>
+                        )}
+                      </div>
                     )}
-                    <span>{zipFeedback.message}</span>
                   </div>
                 )}
               </div>

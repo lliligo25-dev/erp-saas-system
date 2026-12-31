@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   ArrowRight,
@@ -11,13 +12,16 @@ import {
   CalendarClock,
   CheckCircle2,
   Clock,
+  ExternalLink,
   GripVertical,
   History,
+  LayoutGrid,
   Move,
   Plus,
   RotateCcw,
   ShoppingBag,
   Sparkles,
+  Square,
   X,
 } from 'lucide-react';
 import {
@@ -56,6 +60,15 @@ export interface FloatingAiProductCardsPanelProps {
   onOpenFullOrderStore?: () => void;
   onAfterPurchaseOrSync?: () => void;
   onNotify?: (msg: string) => void;
+  floatingMenuOpen?: boolean;
+  onCloseFloatingMenu?: () => void;
+  overlayHostRef?: React.RefObject<HTMLDivElement | null>;
+  viewTabs?: Array<{
+    id: string;
+    label: string;
+    active: boolean;
+    onSelect: () => void;
+  }>;
 }
 
 type StatusFilter = 'all' | 'purchased' | 'trial' | 'expired';
@@ -96,6 +109,10 @@ export const FloatingAiProductCardsPanel: React.FC<FloatingAiProductCardsPanelPr
   onOpenFullOrderStore,
   onAfterPurchaseOrSync,
   onNotify,
+  floatingMenuOpen = false,
+  onCloseFloatingMenu,
+  overlayHostRef,
+  viewTabs,
 }) => {
   const [ledger, setLedger] = useState<Record<string, FloatingAiCardLedgerEntry>>(() =>
     loadFloatingCardLedger(memberMid)
@@ -108,6 +125,9 @@ export const FloatingAiProductCardsPanel: React.FC<FloatingAiProductCardsPanelPr
   const [quickFormOpen, setQuickFormOpen] = useState(false);
   const [inspectEntry, setInspectEntry] = useState<FloatingAiCardLedgerEntry | null>(null);
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
+  const [selectedActionCardId, setSelectedActionCardId] = useState<string>('');
+  const [gridLayout, setGridLayout] = useState<'single' | 'multi'>('multi');
+  const panelRootRef = useRef<HTMLDivElement | null>(null);
 
   const [form, setForm] = useState<QuickFormState>(() => ({
     mode: 'existing',
@@ -140,6 +160,19 @@ export const FloatingAiProductCardsPanel: React.FC<FloatingAiProductCardsPanelPr
     const t = window.setTimeout(() => setBannerMsg(null), 4000);
     return () => window.clearTimeout(t);
   }, [bannerMsg]);
+
+  // Esc closes the transparent floating buttons overlay before closing the parent modal
+  useEffect(() => {
+    if (!floatingMenuOpen) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.stopPropagation();
+        onCloseFloatingMenu?.();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [floatingMenuOpen, onCloseFloatingMenu]);
 
   const showFeedback = (msg: string) => {
     setBannerMsg(msg);
@@ -441,131 +474,421 @@ export const FloatingAiProductCardsPanel: React.FC<FloatingAiProductCardsPanelPr
     showFeedback('已還原照片卡片預設排序');
   };
 
-  return (
-    <div className="space-y-3">
-      {/* Status Query Filter Bar + Quick Purchase & Reorder Controls */}
-      <div className="rounded-xl bg-white border border-[#cbd5e1] p-2.5 sm:p-3 shadow-xs space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          {/* Status Query Tabs */}
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="購買與過期狀態查詢">
-            <button
-              type="button"
-              onClick={() => setStatusFilter('all')}
-              className={`h-8 px-2.5 rounded-lg border text-xs cursor-pointer tabular-nums inline-flex items-center gap-1 ${
-                statusFilter === 'all'
-                  ? 'bg-[#0f172a] border-[#0f172a] text-white font-extrabold shadow-xs'
-                  : 'bg-white hover:bg-[#f1f5f9] border-[#94a3b8] text-black font-bold'
-              }`}
-            >
-              <span>全部永存 ({counts.all})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusFilter('purchased')}
-              className={`h-8 px-2.5 rounded-lg border text-xs cursor-pointer tabular-nums inline-flex items-center gap-1 ${
-                statusFilter === 'purchased'
-                  ? 'bg-[#059669] border-[#047857] text-white font-extrabold shadow-xs'
-                  : 'bg-white hover:bg-[#ecfdf5] border-[#10b981] text-black font-bold'
-              }`}
-            >
-              <CheckCircle2
-                className={`w-3.5 h-3.5 ${statusFilter === 'purchased' ? 'text-white' : 'text-[#059669]'}`}
-              />
-              <span>已購買 ({counts.purchased})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusFilter('trial')}
-              className={`h-8 px-2.5 rounded-lg border text-xs cursor-pointer tabular-nums inline-flex items-center gap-1 ${
-                statusFilter === 'trial'
-                  ? 'bg-[#0284c7] border-[#0369a1] text-white font-extrabold shadow-xs'
-                  : 'bg-white hover:bg-[#f0f9ff] border-[#0284c7] text-black font-bold'
-              }`}
-            >
-              <Sparkles
-                className={`w-3.5 h-3.5 ${statusFilter === 'trial' ? 'text-white' : 'text-[#0284c7]'}`}
-              />
-              <span>免費體驗中 ({counts.trial})</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setStatusFilter('expired')}
-              className={`h-8 px-2.5 rounded-lg border text-xs cursor-pointer tabular-nums inline-flex items-center gap-1 ${
-                statusFilter === 'expired'
-                  ? 'bg-[#dc2626] border-[#b91c1c] text-white font-extrabold shadow-xs'
-                  : 'bg-white hover:bg-[#fef2f2] border-[#dc2626] text-black font-bold'
-              }`}
-            >
-              <History
-                className={`w-3.5 h-3.5 ${statusFilter === 'expired' ? 'text-white' : 'text-[#dc2626]'}`}
-              />
-              <span>已過期・可查詢 ({counts.expired})</span>
-            </button>
+  const navigateCardNow = (prod: FloatingAiProductCardData) => {
+    if (prod.isCustom) {
+      const entry = ledger[prod.id];
+      if (entry) {
+        setInspectEntry(entry);
+        return;
+      }
+    }
+    onCardNavigate(prod);
+  };
+
+  // Clicking a product photo card directly enters that system (不是點購買卡片彈出浮貼按鈕)
+  const handleCardTap = (ev: React.MouseEvent, prod: FloatingAiProductCardData) => {
+    if (moveMode) return;
+    ev.stopPropagation();
+    setSelectedActionCardId(prod.id);
+    navigateCardNow(prod);
+  };
+
+  // Keep target card for floating action buttons valid (default: active card or first card)
+  const targetActionCard = useMemo(() => {
+    if (selectedActionCardId) {
+      const found = orderedCards.find((c) => c.id === selectedActionCardId);
+      if (found) return found;
+    }
+    return orderedCards.find((c) => c.isActive) || orderedCards[0] || null;
+  }, [selectedActionCardId, orderedCards]);
+
+  const targetActionIndex = targetActionCard
+    ? orderedCards.findIndex((c) => c.id === targetActionCard.id)
+    : -1;
+
+  const closeFloatingMenu = () => {
+    onCloseFloatingMenu?.();
+  };
+
+  const hostEl = overlayHostRef?.current || null;
+  const fallbackPortalTarget =
+    typeof document !== 'undefined'
+      ? (panelRootRef.current?.closest('.ais-viewport-frame') as HTMLElement | null) ||
+        document.body
+      : null;
+
+  const renderFloatingMenuCard = () => (
+    <div
+      data-no-triple-tap="true"
+      onClick={(e) => e.stopPropagation()}
+      className="w-full max-w-[400px] max-h-full overflow-y-auto rounded-2xl bg-[#ffffff] border-2 border-[#059669] shadow-2xl text-[#000000] font-sans"
+    >
+      {/* Backed Card Header Bar */}
+      <div className="sticky top-0 z-10 px-3.5 py-2.5 bg-[#ecfdf5] border-b-2 border-[#a7f3d0] flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <div className="text-sm sm:text-base font-black text-[#000000] truncate">
+            AI 產品（已購買與免費體驗）功能選單
           </div>
+        </div>
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            closeFloatingMenu();
+          }}
+          aria-label="隱藏浮貼功能卡片"
+          className="h-8 px-3 rounded-lg bg-[#e2e8f0] hover:bg-[#cbd5e1] border-2 border-[#334155] text-[#000000] text-xs sm:text-sm font-black inline-flex items-center gap-1 cursor-pointer shrink-0 shadow-xs"
+        >
+          <X className="w-4 h-4 text-[#000000]" />
+          <span>隱藏</span>
+        </button>
+      </div>
 
-          {/* Right Action Controls: Add Purchase + Move Card Position */}
-          <div className="flex flex-wrap items-center gap-1.5">
+      {/* Backed Card Body */}
+      <div className="p-3.5 space-y-3 bg-[#ffffff] text-[#000000]">
+        {/* Optional View Tabs (原標題列下方的 已購／免費體驗・核心導覽・主檔・副檔 收納於此背板卡片內) */}
+        {viewTabs && viewTabs.length > 0 && (
+          <div className="grid grid-cols-2 gap-1.5 pb-2.5 border-b-2 border-[#e2e8f0]">
+            {viewTabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  closeFloatingMenu();
+                  tab.onSelect();
+                }}
+                className={`min-h-[40px] px-2.5 rounded-xl border-2 text-xs sm:text-sm font-black tabular-nums truncate cursor-pointer transition-colors ${
+                  tab.active
+                    ? 'bg-[#a7f3d0] border-[#059669] text-[#000000] shadow-xs'
+                    : 'bg-[#ffffff] hover:bg-[#f1f5f9] border-[#94a3b8] text-[#000000]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Target Product Selector for Enter / Buy / Move Top / Prev / Next */}
+        {orderedCards.length > 0 && targetActionCard && (
+          <div className="space-y-2">
+            <select
+              aria-label="選擇要操作的 AI 產品卡片"
+              value={targetActionCard.id}
+              onChange={(e) => setSelectedActionCardId(e.target.value)}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full h-11 px-3 rounded-xl bg-[#ffffff] border-2 border-[#64748b] focus:border-[#059669] text-[#000000] text-sm font-black focus:outline-none cursor-pointer"
+            >
+              {orderedCards.map((c, idx) => (
+                <option key={c.id} value={c.id} className="bg-[#ffffff] text-[#000000]">
+                  #{idx + 1} {c.title}（
+                  {c.statusType === 'purchased'
+                    ? '已購買'
+                    : c.statusType === 'trial'
+                      ? '免費體驗'
+                      : '已過期'}
+                  ）
+                </option>
+              ))}
+            </select>
+
+            {/* Primary Action Buttons (進入系統 + 購買／續約) */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  closeFloatingMenu();
+                  navigateCardNow(targetActionCard);
+                }}
+                className="min-h-[44px] px-3 rounded-xl bg-[#86efac] hover:bg-[#4ade80] border-2 border-[#047857] text-[#000000] text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer shadow-xs transition-colors"
+              >
+                <ExternalLink className="w-4 h-4 text-[#000000] shrink-0" />
+                <span className="truncate">
+                  {targetActionCard.statusType === 'expired' ? '查詢歷史資料' : '進入系統'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  closeFloatingMenu();
+                  openQuickPurchaseForCard(targetActionCard, 'purchased');
+                }}
+                className="min-h-[44px] px-3 rounded-xl bg-[#bae6fd] hover:bg-[#7dd3fc] border-2 border-[#0284c7] text-[#000000] text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer shadow-xs transition-colors"
+              >
+                <ShoppingBag className="w-4 h-4 text-[#000000] shrink-0" />
+                <span className="truncate">
+                  {targetActionCard.statusType === 'expired'
+                    ? '一鍵續購'
+                    : targetActionCard.statusType === 'purchased'
+                      ? '購買／續約'
+                      : '立即購買'}
+                </span>
+              </button>
+            </div>
+
+            {/* Position Move Row (置頂 / 前移 / 後移) */}
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                disabled={targetActionIndex <= 0}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleStepMove(targetActionCard.id, 'top');
+                }}
+                className="min-h-[40px] px-2 rounded-xl bg-[#ffffff] hover:bg-[#f1f5f9] disabled:opacity-40 border-2 border-[#94a3b8] text-[#000000] text-sm font-black flex items-center justify-center gap-1 cursor-pointer transition-colors"
+              >
+                <ArrowUpToLine className="w-4 h-4 text-[#000000]" />
+                <span>置頂</span>
+              </button>
+              <button
+                type="button"
+                disabled={targetActionIndex <= 0}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleStepMove(targetActionCard.id, 'prev');
+                }}
+                className="min-h-[40px] px-2 rounded-xl bg-[#ffffff] hover:bg-[#f1f5f9] disabled:opacity-40 border-2 border-[#94a3b8] text-[#000000] text-sm font-black flex items-center justify-center gap-1 cursor-pointer transition-colors"
+              >
+                <ArrowLeft className="w-4 h-4 text-[#000000]" />
+                <span>前移</span>
+              </button>
+              <button
+                type="button"
+                disabled={targetActionIndex >= orderedCards.length - 1}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleStepMove(targetActionCard.id, 'next');
+                }}
+                className="min-h-[40px] px-2 rounded-xl bg-[#ffffff] hover:bg-[#f1f5f9] disabled:opacity-40 border-2 border-[#94a3b8] text-[#000000] text-sm font-black flex items-center justify-center gap-1 cursor-pointer transition-colors"
+              >
+                <span>後移</span>
+                <ArrowRight className="w-4 h-4 text-[#000000]" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Status Filter Row (狀態篩選：全部 / 已購買 / 免費體驗 / 已過期) */}
+        <div className="grid grid-cols-2 gap-1.5 pt-2.5 border-t-2 border-[#e2e8f0]">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setStatusFilter('all');
+              closeFloatingMenu();
+            }}
+            className={`min-h-[40px] px-2.5 rounded-xl border-2 text-sm font-black tabular-nums flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+              statusFilter === 'all'
+                ? 'bg-[#a7f3d0] border-[#059669] text-[#000000] shadow-xs'
+                : 'bg-[#ffffff] hover:bg-[#f1f5f9] border-[#94a3b8] text-[#000000]'
+            }`}
+          >
+            <span>全部 ({counts.all})</span>
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setStatusFilter('purchased');
+              closeFloatingMenu();
+            }}
+            className={`min-h-[40px] px-2.5 rounded-xl border-2 text-sm font-black tabular-nums flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+              statusFilter === 'purchased'
+                ? 'bg-[#a7f3d0] border-[#059669] text-[#000000] shadow-xs'
+                : 'bg-[#ffffff] hover:bg-[#ecfdf5] border-[#94a3b8] text-[#000000]'
+            }`}
+          >
+            <CheckCircle2 className="w-4 h-4 text-[#047857]" />
+            <span>已購買 ({counts.purchased})</span>
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setStatusFilter('trial');
+              closeFloatingMenu();
+            }}
+            className={`min-h-[40px] px-2.5 rounded-xl border-2 text-sm font-black tabular-nums flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+              statusFilter === 'trial'
+                ? 'bg-[#bae6fd] border-[#0284c7] text-[#000000] shadow-xs'
+                : 'bg-[#ffffff] hover:bg-[#f0f9ff] border-[#94a3b8] text-[#000000]'
+            }`}
+          >
+            <Sparkles className="w-4 h-4 text-[#0369a1]" />
+            <span>免費體驗 ({counts.trial})</span>
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setStatusFilter('expired');
+              closeFloatingMenu();
+            }}
+            className={`min-h-[40px] px-2.5 rounded-xl border-2 text-sm font-black tabular-nums flex items-center justify-center gap-1 cursor-pointer transition-colors ${
+              statusFilter === 'expired'
+                ? 'bg-[#fecdd3] border-[#e11d48] text-[#000000] shadow-xs'
+                : 'bg-[#ffffff] hover:bg-[#fff1f2] border-[#94a3b8] text-[#000000]'
+            }`}
+          >
+            <History className="w-4 h-4 text-[#be123c]" />
+            <span>已過期 ({counts.expired})</span>
+          </button>
+        </div>
+
+        {/* Extra Utility Row (新增補登、單欄大卡／標準多欄、拖曳排序、AI 購買選單、還原排序) */}
+        <div className="grid grid-cols-2 gap-1.5 pt-2.5 border-t-2 border-[#e2e8f0]">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              closeFloatingMenu();
+              openQuickPurchaseForCard(undefined, 'purchased');
+            }}
+            className="min-h-[42px] px-2.5 rounded-xl bg-[#ffffff] hover:bg-[#f1f5f9] border-2 border-[#94a3b8] text-[#000000] text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+          >
+            <Plus className="w-4 h-4 text-[#000000] shrink-0" />
+            <span className="truncate">新增補登</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setGridLayout((prev) => (prev === 'single' ? 'multi' : 'single'));
+              closeFloatingMenu();
+            }}
+            className="min-h-[42px] px-2.5 rounded-xl bg-[#ffffff] hover:bg-[#f1f5f9] border-2 border-[#94a3b8] text-[#000000] text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+          >
+            {gridLayout === 'single' ? (
+              <>
+                <LayoutGrid className="w-4 h-4 text-[#000000] shrink-0" />
+                <span className="truncate">標準多欄</span>
+              </>
+            ) : (
+              <>
+                <Square className="w-4 h-4 text-[#000000] shrink-0" />
+                <span className="truncate">單欄大卡</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              closeFloatingMenu();
+              setMoveMode((v) => !v);
+            }}
+            className={`min-h-[42px] px-2.5 rounded-xl border-2 text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+              moveMode
+                ? 'bg-[#c7d2fe] hover:bg-[#a5b4fc] border-[#4338ca] text-[#000000]'
+                : 'bg-[#ffffff] hover:bg-[#f1f5f9] border-[#94a3b8] text-[#000000]'
+            }`}
+          >
+            <Move className="w-4 h-4 text-[#000000] shrink-0" />
+            <span className="truncate">{moveMode ? '結束排序' : '拖曳排序'}</span>
+          </button>
+
+          {onOpenFullOrderStore ? (
             <button
               type="button"
-              onClick={() => {
-                if (quickFormOpen) {
-                  setQuickFormOpen(false);
-                } else {
-                  openQuickPurchaseForCard(undefined, 'purchased');
-                }
+              onClick={(e) => {
+                e.stopPropagation();
+                closeFloatingMenu();
+                onOpenFullOrderStore();
               }}
-              className="h-8 px-3 rounded-lg bg-[#059669] hover:bg-[#047857] border border-[#047857] text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs"
+              className="min-h-[42px] px-2.5 rounded-xl bg-[#ddd6fe] hover:bg-[#c4b5fd] border-2 border-[#6d28d9] text-[#000000] text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer shadow-xs transition-colors"
             >
-              <Plus className="w-3.5 h-3.5 text-white shrink-0" />
-              <span>{quickFormOpen ? '收合新增購買表單' : '新增購買／補登永存'}</span>
+              <ShoppingBag className="w-4 h-4 text-[#000000] shrink-0" />
+              <span className="truncate">AI 購買選單</span>
             </button>
-
+          ) : (
             <button
               type="button"
-              onClick={() => setMoveMode((v) => !v)}
-              className={`h-8 px-2.5 rounded-lg border text-xs inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
-                moveMode
-                  ? 'bg-[#4f46e5] hover:bg-[#4338ca] border-[#3730a3] text-white font-extrabold shadow-xs'
-                  : 'bg-white hover:bg-[#eef2ff] border-[#6366f1] text-black font-bold'
-              }`}
+              onClick={(e) => {
+                e.stopPropagation();
+                closeFloatingMenu();
+              }}
+              className="min-h-[42px] px-2.5 rounded-xl bg-[#e2e8f0] hover:bg-[#cbd5e1] border-2 border-[#334155] text-[#000000] text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              <Move className={`w-3.5 h-3.5 ${moveMode ? 'text-white' : 'text-[#4f46e5]'}`} />
-              <span>{moveMode ? '完成移動位置' : '移動卡片位置'}</span>
+              <X className="w-4 h-4 text-[#000000] shrink-0" />
+              <span>隱藏</span>
             </button>
+          )}
 
-            {savedOrder.length > 0 && (
+          {savedOrder.length > 0 && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleResetOrder();
+                closeFloatingMenu();
+              }}
+              className="col-span-2 min-h-[40px] px-2.5 rounded-xl bg-[#f1f5f9] hover:bg-[#e2e8f0] border-2 border-[#94a3b8] text-[#000000] text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+            >
+              <RotateCcw className="w-4 h-4 text-[#000000] shrink-0" />
+              <span>還原卡片預設排序</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div ref={panelRootRef} className="space-y-3">
+      {/* Active Move Mode or Non-All Filter Strip (按鈕預設全部隱藏，點上方「AI 產品（已購買與免費體驗）」區塊一下即浮貼透明框細邊功能按鈕) */}
+      {(moveMode || statusFilter !== 'all') && (
+        <div className="rounded-xl bg-white border-2 border-[#4f46e5] px-3 py-2 shadow-xs flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold text-black">
+            {moveMode && <span>移動位置模式中：拖曳卡片或點下方按鈕調整順序</span>}
+            {statusFilter !== 'all' && (
+              <span>
+                篩選：
+                {statusFilter === 'purchased'
+                  ? `已購買 (${counts.purchased})`
+                  : statusFilter === 'trial'
+                    ? `免費體驗中 (${counts.trial})`
+                    : `已過期・可查詢 (${counts.expired})`}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {statusFilter !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setStatusFilter('all')}
+                className="h-8 px-2.5 rounded-lg bg-[#059669] hover:bg-[#047857] text-white text-xs font-extrabold cursor-pointer"
+              >
+                顯示全部 ({counts.all})
+              </button>
+            )}
+            {moveMode && savedOrder.length > 0 && (
               <button
                 type="button"
                 onClick={handleResetOrder}
-                title="還原卡片預設位置順序"
-                className="h-8 px-2.5 rounded-lg bg-[#334155] hover:bg-[#1e293b] border border-[#1e293b] text-white text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer"
+                className="h-8 px-2.5 rounded-lg bg-[#334155] hover:bg-[#1e293b] text-white text-xs font-extrabold inline-flex items-center gap-1 cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5 text-white" />
                 <span>還原排序</span>
               </button>
             )}
+            {moveMode && (
+              <button
+                type="button"
+                onClick={() => setMoveMode(false)}
+                className="h-8 px-3 rounded-lg bg-[#4f46e5] hover:bg-[#4338ca] text-white text-xs font-extrabold cursor-pointer"
+              >
+                完成移動並隱藏按鈕
+              </button>
+            )}
           </div>
         </div>
-
-        {/* Helpful Tip Line */}
-        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-black pt-1 border-t border-[#e2e8f0]">
-          <span>
-            {moveMode
-              ? '移動位置模式已開啟：可直接拖曳照片卡片交換位置，或按卡片下方「置頂／前移／後移」按鈕調整順序（自動永久記憶）。'
-              : '所有已購買、免費體驗與已過期 AI 產品皆永久保存於主導覽浮貼方便隨時查詢；按住任一卡片即可拖曳移動位置。'}
-          </span>
-          {onOpenFullOrderStore && (
-            <button
-              type="button"
-              onClick={onOpenFullOrderStore}
-              className="px-2 py-0.5 rounded bg-[#0284c7] hover:bg-[#0369a1] text-white text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer shrink-0"
-            >
-              <ShoppingBag className="w-3 h-3 text-white" />
-              <span>完整 AI 購買選單</span>
-            </button>
-          )}
-        </div>
-      </div>
+      )}
 
       {/* Feedback Banner */}
       {bannerMsg && (
@@ -593,7 +916,7 @@ export const FloatingAiProductCardsPanel: React.FC<FloatingAiProductCardsPanelPr
               <h3 className="text-sm sm:text-base font-extrabold text-black">
                 新增購買 AI 產品／補登過期永存紀錄
               </h3>
-              <p className="text-[11px] font-bold text-black mt-0.5">
+              <p className="ais-mobile-hide-desc text-[11px] font-bold text-black mt-0.5">
                 完成後立即永久顯示於主導覽浮貼照片卡片；到期後自動轉為「已過期・永存可查詢」，絕不遺失。
               </p>
             </div>
@@ -898,7 +1221,13 @@ export const FloatingAiProductCardsPanel: React.FC<FloatingAiProductCardsPanelPr
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-3.5 pb-2">
+        <div
+          className={
+            gridLayout === 'single'
+              ? 'grid grid-cols-1 gap-4 max-w-[460px] mx-auto pb-2'
+              : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pb-2'
+          }
+        >
           {filteredCards.map((prod) => {
             const isPurchased = prod.statusType === 'purchased';
             const isExpired = prod.statusType === 'expired';
@@ -914,136 +1243,147 @@ export const FloatingAiProductCardsPanel: React.FC<FloatingAiProductCardsPanelPr
                 key={prod.id}
                 role="button"
                 tabIndex={0}
-                draggable
-                onDragStart={(e) => handleDragStart(e, prod.id)}
-                onDragOver={(e) => handleDragOver(e, prod.id)}
+                draggable={moveMode}
+                onDragStart={(e) => {
+                  if (!moveMode) return;
+                  handleDragStart(e, prod.id);
+                }}
+                onDragOver={(e) => {
+                  if (!moveMode) return;
+                  handleDragOver(e, prod.id);
+                }}
                 onDragLeave={() => {
                   if (dragOverId === prod.id) setDragOverId(null);
                 }}
-                onDrop={(e) => handleDrop(e, prod.id)}
+                onDrop={(e) => {
+                  if (!moveMode) return;
+                  handleDrop(e, prod.id);
+                }}
                 onDragEnd={() => {
                   setDraggingId(null);
                   setDragOverId(null);
                 }}
-                onClick={() => {
-                  if (moveMode) return;
-                  if (prod.isCustom) {
-                    const entry = ledger[prod.id];
-                    if (entry) {
-                      setInspectEntry(entry);
-                      return;
-                    }
-                  }
-                  onCardNavigate(prod);
-                }}
+                onClick={(e) => handleCardTap(e, prod)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
-                    if (!moveMode) onCardNavigate(prod);
+                    if (!moveMode) {
+                      navigateCardNow(prod);
+                    }
                   }
                 }}
-                className={`group relative rounded-xl overflow-hidden border-2 text-left transition-all flex flex-col bg-white shadow-sm select-none ${
+                className={`group relative rounded-2xl overflow-hidden border text-left transition-all duration-200 flex flex-col bg-white shadow-sm hover:shadow-xl hover:-translate-y-0.5 select-none touch-manipulation ${
                   isDragging
                     ? 'opacity-60 scale-[0.98] border-[#4f46e5] ring-2 ring-[#4f46e5] cursor-grabbing'
                     : isDragOver
                       ? 'border-[#059669] ring-4 ring-[#10b981]/60 -translate-y-1 shadow-lg cursor-copy'
                       : prod.isActive
-                        ? 'border-[#059669] ring-2 ring-emerald-400/50 shadow-md cursor-pointer'
+                        ? 'border-emerald-500 ring-2 ring-emerald-400/40 shadow-md cursor-pointer'
                         : isExpired
-                          ? 'border-[#dc2626] hover:border-[#b91c1c] hover:shadow-md hover:-translate-y-0.5 cursor-pointer'
+                          ? 'border-rose-300 hover:border-rose-500 cursor-pointer'
                           : isPurchased
-                            ? 'border-[#10b981] hover:border-[#047857] hover:shadow-md hover:-translate-y-0.5 cursor-pointer'
-                            : 'border-[#cbd5e1] hover:border-[#0284c7] hover:shadow-md hover:-translate-y-0.5 cursor-pointer'
+                            ? 'border-emerald-300 hover:border-emerald-500 cursor-pointer'
+                            : 'border-slate-200/90 hover:border-emerald-500 cursor-pointer'
                 }`}
               >
-                {/* Cover Photo */}
-                <div className="relative w-full aspect-[4/3] bg-[#e2e8f0] overflow-hidden">
+                {/* Standard Premium Cover Photo (16:10 正常優質卡片比例，點一下卡片直達該系統首頁) */}
+                <div className="relative w-full aspect-[16/10] bg-slate-100 overflow-hidden">
                   <img
                     src={prod.imageUrl}
                     alt={prod.title}
                     draggable={false}
-                    className={`w-full h-full object-cover transition-transform duration-300 ${
+                    className={`w-full h-full object-cover object-center transition-transform duration-300 pointer-events-none group-hover:scale-105 ${
                       isExpired ? 'grayscale-[35%] group-hover:grayscale-0' : ''
-                    } group-hover:scale-105`}
-                  />
-
-                  {/* Status Badge (Top Right) */}
-                  <span
-                    className={`absolute top-2 right-2 px-2 py-0.5 rounded-md border text-[10px] font-extrabold shadow-sm ${
-                      isExpired
-                        ? 'bg-[#dc2626] border-[#b91c1c] text-white'
-                        : isPurchased
-                          ? 'bg-[#059669] border-[#047857] text-white'
-                          : 'bg-[#0284c7] border-[#0369a1] text-white'
                     }`}
-                  >
-                    {prod.badgeLabel}
-                  </span>
+                  />
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-slate-950/45 via-slate-950/5 to-transparent" />
 
                   {/* Price / Expiry Tag (Top Left) */}
                   {prod.priceTag && (
                     <span
-                      className={`absolute top-2 left-2 px-2 py-0.5 rounded-md border text-[10px] font-extrabold shadow-sm tabular-nums ${
+                      className={`pointer-events-none absolute top-2.5 left-2.5 px-2.5 py-0.5 rounded-lg border text-[11px] font-extrabold shadow-sm backdrop-blur-xs tabular-nums ${
                         isExpired
-                          ? 'bg-[#7f1d1d] border-[#450a0a] text-white'
-                          : 'bg-[#d97706] border-[#b45309] text-white'
+                          ? 'bg-rose-900/90 border-rose-700/80 text-white'
+                          : 'bg-amber-600/95 border-amber-500/80 text-white'
                       }`}
                     >
                       {prod.priceTag}
                     </span>
                   )}
 
-                  {/* Drag Hint Badge (Bottom Left of Image) */}
+                  {/* Status Badge (Top Right) */}
                   <span
-                    title="按住拖曳可移動此照片卡片位置"
-                    className={`absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-[#0f172a]/85 text-white text-[10px] font-extrabold inline-flex items-center gap-0.5 transition-opacity ${
-                      moveMode ? 'opacity-100' : 'opacity-80 sm:opacity-0 sm:group-hover:opacity-100'
+                    className={`pointer-events-none absolute top-2.5 right-2.5 px-2.5 py-0.5 rounded-lg border text-[11px] font-extrabold shadow-sm backdrop-blur-xs ${
+                      isExpired
+                        ? 'bg-rose-600/95 border-rose-500/80 text-white'
+                        : isPurchased
+                          ? 'bg-emerald-600/95 border-emerald-500/80 text-white'
+                          : 'bg-sky-600/95 border-sky-500/80 text-white'
                     }`}
                   >
-                    <GripVertical className="w-3 h-3 text-white" />
-                    <span>#{globalIndex + 1} 拖曳移動</span>
+                    {prod.badgeLabel}
                   </span>
+
+                  {/* Drag Hint Badge (Only visible in Move Mode) */}
+                  {moveMode && (
+                    <span
+                      title="按住拖曳可移動此照片卡片位置"
+                      className="pointer-events-none absolute bottom-2 left-2 px-2 py-0.5 rounded-md bg-slate-950/85 text-white text-[11px] font-extrabold inline-flex items-center gap-0.5"
+                    >
+                      <GripVertical className="w-3.5 h-3.5 text-white" />
+                      <span>#{globalIndex + 1} 拖曳移動</span>
+                    </span>
+                  )}
                 </div>
 
-                {/* White Card Body (Bold Black Text) */}
-                <div className="p-2.5 sm:p-3 bg-white border-t border-[#e2e8f0] flex-1 flex flex-col justify-between gap-2">
+                {/* Premium White Card Body */}
+                <div className="p-3.5 sm:p-4 bg-white border-t border-slate-100 flex-1 flex flex-col justify-between gap-2.5">
                   <div>
-                    <div className="text-xs sm:text-sm font-extrabold text-black leading-snug line-clamp-1">
+                    <div className="text-[15px] sm:text-base font-extrabold text-slate-900 leading-snug line-clamp-1 group-hover:text-emerald-700 transition-colors">
                       {prod.title}
                     </div>
-                    <div className="text-[11px] font-bold text-black mt-0.5 line-clamp-1">
+                    <div className="ais-mobile-hide-desc text-xs font-medium text-slate-600 mt-1 line-clamp-2 leading-relaxed">
                       {prod.desc}
                     </div>
-
-                    {/* Purchase / Expiry Info Row */}
-                    {(shortExp || shortPurchased || isExpired) && (
-                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] font-bold text-black">
-                        {shortPurchased && (
-                          <span className="inline-flex items-center gap-0.5">
-                            <CalendarClock className="w-3 h-3 text-[#047857]" />
-                            購於 {shortPurchased}
-                          </span>
-                        )}
-                        {shortExp && (
-                          <span className="inline-flex items-center gap-0.5">
-                            <Clock
-                              className={`w-3 h-3 ${isExpired ? 'text-[#dc2626]' : 'text-[#0284c7]'}`}
-                            />
-                            {isExpired
-                              ? `已於 ${shortExp} 到期（永存可查）`
-                              : remainDays !== null && remainDays <= 7
-                                ? `${shortExp} 到期（剩 ${Math.max(0, remainDays)} 天）`
-                                : `到期 ${shortExp}`}
-                          </span>
-                        )}
-                      </div>
-                    )}
                   </div>
 
-                  {/* Move Position Controls Bar (When moveMode is ON) */}
-                  {moveMode ? (
+                  {/* Clean Metadata & Direct Enter Footer */}
+                  <div className="pt-2 border-t border-slate-100 flex items-center justify-between gap-2 text-[11px]">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-bold text-slate-600 min-w-0">
+                      {shortPurchased && (
+                        <span className="inline-flex items-center gap-0.5 truncate">
+                          <CalendarClock className="w-3 h-3 text-emerald-600 shrink-0" />
+                          購於 {shortPurchased}
+                        </span>
+                      )}
+                      {shortExp && (
+                        <span className="inline-flex items-center gap-0.5 truncate">
+                          <Clock
+                            className={`w-3 h-3 shrink-0 ${isExpired ? 'text-rose-600' : 'text-sky-600'}`}
+                          />
+                          {isExpired
+                            ? `已於 ${shortExp} 到期`
+                            : remainDays !== null && remainDays <= 7
+                              ? `剩 ${Math.max(0, remainDays)} 天`
+                              : `到期 ${shortExp}`}
+                        </span>
+                      )}
+                      {!shortPurchased && !shortExp && (
+                        <span className="text-slate-500 font-bold">
+                          {isPurchased ? '正式版授權' : isExpired ? '永存歷史紀錄' : '點一下即刻進入'}
+                        </span>
+                      )}
+                    </div>
+                    <span className="inline-flex items-center gap-0.5 font-extrabold text-emerald-700 group-hover:translate-x-0.5 transition-transform shrink-0">
+                      <span>{isExpired ? '查詢' : '進入'}</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
+
+                  {/* Move Position Controls Bar (Only rendered when moveMode is ON) */}
+                  {moveMode && (
                     <div
-                      className="pt-1.5 border-t border-[#e2e8f0] flex items-center justify-between gap-1"
+                      className="pt-2 border-t border-slate-200 flex items-center justify-between gap-1"
                       onClick={(e) => e.stopPropagation()}
                     >
                       <button
@@ -1051,7 +1391,7 @@ export const FloatingAiProductCardsPanel: React.FC<FloatingAiProductCardsPanelPr
                         disabled={globalIndex <= 0}
                         onClick={() => handleStepMove(prod.id, 'top')}
                         title="移到第一個位置"
-                        className="h-7 px-1.5 rounded bg-[#4f46e5] hover:bg-[#4338ca] disabled:opacity-35 text-white text-[10px] font-extrabold inline-flex items-center gap-0.5 cursor-pointer"
+                        className="h-7 px-2 rounded-md bg-[#4f46e5] hover:bg-[#4338ca] disabled:opacity-35 text-white text-[11px] font-extrabold inline-flex items-center gap-0.5 cursor-pointer"
                       >
                         <ArrowUpToLine className="w-3 h-3 text-white" />
                         <span>置頂</span>
@@ -1062,7 +1402,7 @@ export const FloatingAiProductCardsPanel: React.FC<FloatingAiProductCardsPanelPr
                           disabled={globalIndex <= 0}
                           onClick={() => handleStepMove(prod.id, 'prev')}
                           title="往前移動一格"
-                          className="h-7 px-2 rounded bg-[#0284c7] hover:bg-[#0369a1] disabled:opacity-35 text-white text-[10px] font-extrabold inline-flex items-center gap-0.5 cursor-pointer"
+                          className="h-7 px-2 rounded-md bg-[#0284c7] hover:bg-[#0369a1] disabled:opacity-35 text-white text-[11px] font-extrabold inline-flex items-center gap-0.5 cursor-pointer"
                         >
                           <ArrowLeft className="w-3 h-3 text-white" />
                           <span>前移</span>
@@ -1072,42 +1412,12 @@ export const FloatingAiProductCardsPanel: React.FC<FloatingAiProductCardsPanelPr
                           disabled={globalIndex >= orderedCards.length - 1}
                           onClick={() => handleStepMove(prod.id, 'next')}
                           title="往後移動一格"
-                          className="h-7 px-2 rounded bg-[#0284c7] hover:bg-[#0369a1] disabled:opacity-35 text-white text-[10px] font-extrabold inline-flex items-center gap-0.5 cursor-pointer"
+                          className="h-7 px-2 rounded-md bg-[#0284c7] hover:bg-[#0369a1] disabled:opacity-35 text-white text-[11px] font-extrabold inline-flex items-center gap-0.5 cursor-pointer"
                         >
                           <span>後移</span>
                           <ArrowRight className="w-3 h-3 text-white" />
                         </button>
                       </div>
-                    </div>
-                  ) : (
-                    /* Normal Footer: Direct Jump Prompt + Quick Purchase / Renew Action */
-                    <div className="pt-1.5 border-t border-[#e2e8f0] flex items-center justify-between gap-1.5">
-                      <span className="text-[11px] font-extrabold text-black truncate">
-                        {isExpired ? '點卡查詢歷史資料 →' : '點擊直達獨立系統首頁 →'}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openQuickPurchaseForCard(prod, 'purchased');
-                        }}
-                        title={
-                          isExpired
-                            ? '立即續購此 AI 產品'
-                            : isPurchased
-                              ? '管理購買／到期日期與永存備註'
-                              : '直接購買正式版並永存主導覽'
-                        }
-                        className={`h-6 px-2 rounded text-[10px] font-extrabold text-white whitespace-nowrap cursor-pointer shrink-0 shadow-xs ${
-                          isExpired
-                            ? 'bg-[#d97706] hover:bg-[#b45309]'
-                            : isPurchased
-                              ? 'bg-[#4f46e5] hover:bg-[#4338ca]'
-                              : 'bg-[#059669] hover:bg-[#047857]'
-                        }`}
-                      >
-                        {isExpired ? '一鍵續購' : isPurchased ? '續約／詳情' : '立即購買'}
-                      </button>
                     </div>
                   )}
                 </div>
@@ -1116,6 +1426,41 @@ export const FloatingAiProductCardsPanel: React.FC<FloatingAiProductCardsPanelPr
           })}
         </div>
       )}
+
+      {/* Backed Card Floating Option Menu Overlay (點上方「AI 產品（已購買與免費體驗）」區塊一下即浮貼背板功能卡片，再按一下隱藏) */}
+      {floatingMenuOpen &&
+        (hostEl
+          ? createPortal(
+              <div
+                data-no-triple-tap="true"
+                className="absolute inset-0 z-30 flex items-start sm:items-center justify-center p-3 sm:p-5 bg-slate-950/45 backdrop-blur-[2px]"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) {
+                    e.stopPropagation();
+                    closeFloatingMenu();
+                  }
+                }}
+              >
+                {renderFloatingMenuCard()}
+              </div>,
+              hostEl
+            )
+          : fallbackPortalTarget &&
+            createPortal(
+              <div
+                data-no-triple-tap="true"
+                className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-slate-950/50 backdrop-blur-[2px]"
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) {
+                    e.stopPropagation();
+                    closeFloatingMenu();
+                  }
+                }}
+              >
+                {renderFloatingMenuCard()}
+              </div>,
+              fallbackPortalTarget
+            ))}
     </div>
   );
 };

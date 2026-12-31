@@ -339,19 +339,115 @@ export interface HqArchiveDownloadProgress {
   totalChunks: number;
 }
 
-type HqArchiveKind = 'full' | 'part1' | 'part2' | 'part3' | 'breakfast';
+type HqArchiveKind = 'full' | 'codeonly' | 'part1' | 'part2' | 'part3' | 'part3a' | 'part3b' | 'breakfast';
+type HqDirectTicketKind = 'codeonly' | 'part1' | 'part2' | 'part3a' | 'part3b' | 'gas' | 'breakfast';
+
+export interface HqDownloadResult {
+  ok: boolean;
+  fileCount?: number;
+  filename?: string;
+  totalBytes?: number;
+  blobUrl?: string;
+  directUrl?: string;
+  fullUrl?: string;
+  error?: string;
+}
+
+const activeBlobUrls: string[] = [];
+function registerRetainedBlobUrl(blob: Blob): string {
+  const url = URL.createObjectURL(blob);
+  activeBlobUrls.push(url);
+  while (activeBlobUrls.length > 6) {
+    const old = activeBlobUrls.shift();
+    if (old) URL.revokeObjectURL(old);
+  }
+  return url;
+}
+
+function toAbsoluteUrl(relOrAbs?: string): string | undefined {
+  if (!relOrAbs) return undefined;
+  if (/^https?:\/\//i.test(relOrAbs)) return relOrAbs;
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    return `${window.location.origin}${relOrAbs.startsWith('/') ? '' : '/'}${relOrAbs}`;
+  }
+  return relOrAbs;
+}
+
+function triggerBrowserSave(href: string, filename: string, openTopLevel = false): void {
+  const a = document.createElement('a');
+  a.href = href;
+  a.download = filename;
+  if (openTopLevel && !href.startsWith('blob:')) {
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+  } else {
+    a.rel = 'noopener';
+  }
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+}
+
+/**
+ * Instant browser-native direct HTTP download (< 10ms ticket call, streams straight to local PC Downloads
+ * folder via top-level navigation — bypasses AI Studio cross-origin iframe Blob restrictions).
+ */
+export async function apiRequestHqDirectDownload(
+  kind: HqDirectTicketKind,
+  fallbackError: string
+): Promise<HqDownloadResult> {
+  try {
+    const res = await fetch(`/api/hq/download-ticket?t=${Date.now()}`, {
+      method: 'POST',
+      headers: buildAuthHeaders({
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+      }),
+      credentials: 'include',
+      cache: 'no-store',
+      body: JSON.stringify({ kind }),
+    });
+    if (!res.ok) {
+      let msg = `${fallbackError}（HTTP ${res.status}）`;
+      try {
+        const data = await res.json();
+        if (data?.error) msg = data.error;
+      } catch {
+        // ignore
+      }
+      return { ok: false, error: msg };
+    }
+    const data = (await res.json()) as {
+      ok?: boolean;
+      directUrl?: string;
+      filename?: string;
+      error?: string;
+    };
+    if (!data?.ok || !data.directUrl || !data.filename) {
+      return { ok: false, error: data?.error || fallbackError };
+    }
+    const fullUrl = toAbsoluteUrl(data.directUrl);
+    triggerBrowserSave(data.directUrl, data.filename, true);
+    return {
+      ok: true,
+      filename: data.filename,
+      directUrl: data.directUrl,
+      fullUrl,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message ? `${fallbackError}（${err.message}）` : fallbackError,
+    };
+  }
+}
 
 async function downloadHqArchiveChunked(
   kind: HqArchiveKind,
   fallbackError: string,
   onProgress?: (progress: HqArchiveDownloadProgress) => void
-): Promise<{
-  ok: boolean;
-  fileCount?: number;
-  filename?: string;
-  totalBytes?: number;
-  error?: string;
-}> {
+): Promise<HqDownloadResult> {
   try {
     const initRes = await fetch(`/api/hq/download-archive-init?t=${Date.now()}`, {
       method: 'POST',
@@ -364,7 +460,45 @@ async function downloadHqArchiveChunked(
       body: JSON.stringify({ kind }),
     });
     if (!initRes.ok) {
-      let msg = fallbackError;
+      if (
+        initRes.status !== 401 &&
+        initRes.status !== 403 &&
+        (kind === 'part1' || kind === 'part2' || kind === 'breakfast')
+      ) {
+        const directEndpoint =
+          kind === 'part1'
+            ? '/api/hq/download-github-part/1'
+            : kind === 'part2'
+              ? '/api/hq/download-github-part/2'
+              : '/api/hq/download-breakfast-pos-zip';
+        const directRes = await fetch(`${directEndpoint}?t=${Date.now()}`, {
+          method: 'GET',
+          headers: buildAuthHeaders(),
+          credentials: 'include',
+          cache: 'no-store',
+        });
+        if (directRes.ok) {
+          const blob = await directRes.blob();
+          const filename =
+            kind === 'part1'
+              ? 'github-part1-core-v4.0.zip'
+              : kind === 'part2'
+                ? 'github-part2-modules-v4.0.zip'
+                : 'breakfast-pos-standalone-template.zip';
+          const blobUrl = registerRetainedBlobUrl(blob);
+          triggerBrowserSave(blobUrl, filename, false);
+          const countHdr = Number(directRes.headers.get('X-Exported-File-Count') || '0');
+          return {
+            ok: true,
+            fileCount: countHdr || undefined,
+            filename,
+            totalBytes: blob.size,
+            blobUrl,
+          };
+        }
+      }
+
+      let msg = `${fallbackError}（HTTP ${initRes.status}）`;
       try {
         const data = await initRes.json();
         if (data?.error) msg = data.error;
@@ -381,11 +515,33 @@ async function downloadHqArchiveChunked(
       fileCount?: number;
       totalBytes?: number;
       totalChunks?: number;
+      directUrl?: string;
       error?: string;
     };
 
     if (!meta?.ok || !meta.token || !meta.filename || !meta.totalChunks || !meta.totalBytes) {
       return { ok: false, error: meta?.error || fallbackError };
+    }
+
+    // If the server issued a direct HTTP URL (< 24 MB), immediately save natively via top-level browser download!
+    if (meta.directUrl) {
+      const fullUrl = toAbsoluteUrl(meta.directUrl);
+      triggerBrowserSave(meta.directUrl, meta.filename, true);
+      onProgress?.({
+        loadedBytes: meta.totalBytes,
+        totalBytes: meta.totalBytes,
+        percent: 100,
+        chunkIndex: 1,
+        totalChunks: 1,
+      });
+      return {
+        ok: true,
+        fileCount: meta.fileCount,
+        filename: meta.filename,
+        totalBytes: meta.totalBytes,
+        directUrl: meta.directUrl,
+        fullUrl,
+      };
     }
 
     const chunks: ArrayBuffer[] = [];
@@ -398,7 +554,7 @@ async function downloadHqArchiveChunked(
       for (let attempt = 0; attempt < 3; attempt++) {
         try {
           const chunkRes = await fetch(
-            `/api/hq/download-archive-chunk/${encodeURIComponent(meta.token)}/${i}?t=${Date.now()}`,
+            `/api/hq/download-archive-chunk/${encodeURIComponent(meta.token)}/${i}?kind=${encodeURIComponent(kind)}&t=${Date.now()}`,
             {
               method: 'GET',
               headers: buildAuthHeaders(),
@@ -415,7 +571,7 @@ async function downloadHqArchiveChunked(
               // ignore non-json error body
             }
             lastErr = errMsg;
-            if (chunkRes.status === 401 || chunkRes.status === 403 || chunkRes.status === 404) {
+            if (chunkRes.status === 401 || chunkRes.status === 403) {
               return { ok: false, error: errMsg };
             }
             continue;
@@ -453,35 +609,34 @@ async function downloadHqArchiveChunked(
     }
 
     const blob = new Blob(chunks, { type: 'application/zip' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = meta.filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    const blobUrl = registerRetainedBlobUrl(blob);
+    triggerBrowserSave(blobUrl, meta.filename, false);
 
     return {
       ok: true,
       fileCount: meta.fileCount,
       filename: meta.filename,
       totalBytes: meta.totalBytes,
+      blobUrl,
     };
-  } catch {
-    return { ok: false, error: fallbackError };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message ? `${fallbackError}（${err.message}）` : fallbackError,
+    };
   }
+}
+
+export async function apiDownloadHqCodeOnlyZip(): Promise<HqDownloadResult> {
+  return apiRequestHqDirectDownload(
+    'codeonly',
+    '下載純代碼完整壓縮檔失敗，請確認已登入總部帳號後再試'
+  );
 }
 
 export async function apiDownloadHqProjectZip(
   onProgress?: (progress: HqArchiveDownloadProgress) => void
-): Promise<{
-  ok: boolean;
-  fileCount?: number;
-  filename?: string;
-  totalBytes?: number;
-  error?: string;
-}> {
+): Promise<HqDownloadResult> {
   return downloadHqArchiveChunked(
     'full',
     '下載專案壓縮檔失敗，請確認已登入總部帳號後再試',
@@ -529,18 +684,19 @@ export async function apiFetchHqZipSummary(): Promise<{
 }
 
 export async function apiDownloadHqGitHubPartZip(
-  part: 1 | 2 | 3,
+  part: 1 | 2 | 3 | '3a' | '3b',
   onProgress?: (progress: HqArchiveDownloadProgress) => void
-): Promise<{
-  ok: boolean;
-  fileCount?: number;
-  filename?: string;
-  totalBytes?: number;
-  error?: string;
-}> {
-  const kind: HqArchiveKind = part === 1 ? 'part1' : part === 2 ? 'part2' : 'part3';
+): Promise<HqDownloadResult> {
+  if (part === 1 || part === 2 || part === '3a' || part === '3b') {
+    const ticketKind: HqDirectTicketKind =
+      part === 1 ? 'part1' : part === 2 ? 'part2' : part === '3a' ? 'part3a' : 'part3b';
+    return apiRequestHqDirectDownload(
+      ticketKind,
+      '下載 GitHub 分批壓縮檔失敗，請確認已登入總部帳號後再試'
+    );
+  }
   return downloadHqArchiveChunked(
-    kind,
+    'part3',
     '下載 GitHub 分批壓縮檔失敗，請確認已登入總部帳號後再試',
     onProgress
   );
@@ -549,8 +705,25 @@ export async function apiDownloadHqGitHubPartZip(
 export async function apiDownloadHqGasCode(): Promise<{
   ok: boolean;
   bytes?: number;
+  filename?: string;
+  blobUrl?: string;
+  directUrl?: string;
+  fullUrl?: string;
   error?: string;
 }> {
+  const direct = await apiRequestHqDirectDownload(
+    'gas',
+    '僅限總部授權人員下載最新版 Code-v4.0.gs'
+  );
+  if (direct.ok) {
+    return {
+      ok: true,
+      filename: direct.filename || 'Code-v4.0.gs',
+      directUrl: direct.directUrl,
+      fullUrl: direct.fullUrl,
+    };
+  }
+  // Fallback to direct fetch blob
   try {
     const res = await fetch(`/api/hq/download-gas-code?t=${Date.now()}`, {
       method: 'GET',
@@ -559,7 +732,7 @@ export async function apiDownloadHqGasCode(): Promise<{
       cache: 'no-store',
     });
     if (!res.ok) {
-      let msg = '僅限總部授權人員下載最新版 Code-v4.0.gs';
+      let msg = direct.error || '僅限總部授權人員下載最新版 Code-v4.0.gs';
       try {
         const data = await res.json();
         if (data?.error) msg = data.error;
@@ -569,33 +742,23 @@ export async function apiDownloadHqGasCode(): Promise<{
       return { ok: false, error: msg };
     }
     const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'Code-v4.0.gs';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    setTimeout(() => URL.revokeObjectURL(url), 15_000);
-    return { ok: true, bytes: blob.size };
-  } catch {
-    return { ok: false, error: '下載最新版 Code-v4.0.gs 失敗，請稍後再試' };
+    const blobUrl = registerRetainedBlobUrl(blob);
+    triggerBrowserSave(blobUrl, 'Code-v4.0.gs', false);
+    return { ok: true, bytes: blob.size, filename: 'Code-v4.0.gs', blobUrl };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error: err?.message
+        ? `下載最新版 Code-v4.0.gs 失敗（${err.message}）`
+        : '下載最新版 Code-v4.0.gs 失敗，請稍後再試',
+    };
   }
 }
 
-export async function apiDownloadStandaloneBreakfastPosZip(
-  onProgress?: (progress: HqArchiveDownloadProgress) => void
-): Promise<{
-  ok: boolean;
-  fileCount?: number;
-  filename?: string;
-  totalBytes?: number;
-  error?: string;
-}> {
-  return downloadHqArchiveChunked(
+export async function apiDownloadStandaloneBreakfastPosZip(): Promise<HqDownloadResult> {
+  return apiRequestHqDirectDownload(
     'breakfast',
-    '請先以總部管理員身分登入，再下載獨立早餐店 POS 客製樣本 (.zip)',
-    onProgress
+    '請先以總部管理員身分登入，再下載獨立早餐店 POS 客製樣本 (.zip)'
   );
 }
 

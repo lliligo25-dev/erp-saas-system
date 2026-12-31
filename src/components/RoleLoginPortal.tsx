@@ -286,9 +286,9 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-between">
       <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-10 lg:py-16 space-y-8">
         {/* Top Portal Identity (Zero internal trade-secret terminology) */}
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-6 border-b border-slate-800">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-4 sm:pb-6 border-b border-slate-800">
           <div className="space-y-2 max-w-2xl">
-            <div className="text-xs font-medium text-slate-400 flex flex-wrap items-center gap-2">
+            <div className="ais-mobile-hide-desc text-xs font-medium text-slate-400 flex flex-wrap items-center gap-2">
               <span>企業智能雲端營運平台</span>
               <span aria-hidden="true">·</span>
               <span className="text-emerald-400 flex items-center gap-1">
@@ -299,14 +299,14 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
             <h1 className="text-2xl sm:text-3xl font-bold text-slate-100 tracking-tight">
               {lockedRole ? activeConfig.title : '專屬雲端服務登入中心'}
             </h1>
-            <p className="text-sm text-slate-400 leading-relaxed">
+            <p className="ais-mobile-hide-desc text-sm text-slate-400 leading-relaxed">
               {lockedRole
                 ? `您目前正使用「${activeConfig.title}」獨立安全入口，請輸入您的授權帳號與驗證密碼登入專屬工作區。`
                 : '請選擇您的服務身分進行安全驗證登入。系統採取嚴格資料隔離機制，確保您的個人與團隊資訊安全無虞。'}
             </p>
           </div>
           {!isHqPortal && (
-            <div className="text-xs text-slate-400 flex items-center gap-2 shrink-0">
+            <div className="ais-mobile-hide-desc text-xs text-slate-400 flex items-center gap-2 shrink-0">
               <CalendarClock className="w-4 h-4 text-sky-400" />
               <span>AI 智能 CRM · 活動行銷 · 個人預約雲端服務</span>
             </div>
@@ -343,7 +343,7 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                   </div>
                   <div>
                     <div className="text-sm font-bold text-slate-100">{cfg.title}</div>
-                    <div className="text-xs text-slate-400 mt-1 line-clamp-2">{cfg.subtitle}</div>
+                    <div className="ais-mobile-hide-desc text-xs text-slate-400 mt-1 line-clamp-2">{cfg.subtitle}</div>
                   </div>
                 </button>
               );
@@ -368,7 +368,7 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                   <div className="text-sm font-bold text-amber-100">
                     {loadBreakfastPosCustomTexts().systemTitle}
                   </div>
-                  <div className="text-xs text-amber-200/80 mt-1 line-clamp-2">
+                  <div className="ais-mobile-hide-desc text-xs text-amber-200/80 mt-1 line-clamp-2">
                     點餐 POS · 廚房出餐 · 結帳日結 · 進銷存（月租 500）
                   </div>
                 </div>
@@ -391,7 +391,7 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
                   </div>
                   <div>
                     <h2 className="text-lg font-bold text-slate-100">{activeConfig.title}</h2>
-                    <p className="text-xs text-slate-400">{activeConfig.subtitle}</p>
+                    <p className="ais-mobile-hide-desc text-xs text-slate-400">{activeConfig.subtitle}</p>
                   </div>
                 </div>
 
@@ -730,13 +730,13 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
               </form>
             </div>
 
-            <div className="mt-6 pt-4 border-t border-slate-800/80 text-[11px] text-slate-500 flex items-center justify-between gap-2">
+            <div className="ais-mobile-hide-desc mt-6 pt-4 border-t border-slate-800/80 text-[11px] text-slate-500 flex items-center justify-between gap-2">
               <span>所有登入憑證均經由後端加密驗簽，未授權帳號將無法存取任何系統資料。</span>
             </div>
           </div>
 
           {/* Right: Confidentiality & Security Policy Summary */}
-          <div className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-6 sm:p-8 flex flex-col justify-between space-y-6">
+          <div className="ais-mobile-hide-desc lg:col-span-5 bg-slate-900 border border-slate-800 rounded-xl p-6 sm:p-8 flex flex-col justify-between space-y-6">
             <div className="space-y-5">
               <div>
                 <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
@@ -785,17 +785,21 @@ export const RoleLoginPortal: React.FC<RoleLoginPortalProps> = ({
         </div>
 
         {/* Desktop / Home-Screen Shortcut Guide for LINE In-App Browser & Mobile Users */}
-        {!isHqPortal && <DesktopShortcutGuideCard />}
+        {!isHqPortal && (
+          <div className="ais-mobile-hide-desc">
+            <DesktopShortcutGuideCard />
+          </div>
+        )}
       </main>
 
-      <footer className="border-t border-slate-800/80 bg-slate-900/40 py-5 text-xs text-slate-500">
+      <footer className="border-t border-slate-800/80 bg-slate-900/40 py-4 sm:py-5 text-xs text-slate-500">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-3">
-          <span>企業智能雲端營運平台 · 商業機密安全防護架構</span>
+          <span className="ais-mobile-hide-desc">企業智能雲端營運平台 · 商業機密安全防護架構</span>
           <div className="flex flex-wrap items-center gap-3">
-            <span>HttpOnly 加密憑證 · 角色權限嚴格隔離</span>
+            <span className="ais-mobile-hide-desc">HttpOnly 加密憑證 · 角色權限嚴格隔離</span>
             {!lockedRole && (
               <>
-                <span aria-hidden="true" className="text-slate-700">|</span>
+                <span aria-hidden="true" className="ais-mobile-hide-desc text-slate-700">|</span>
                 {selectedRole === 'HQ_STAFF' ? (
                   <button
                     type="button"

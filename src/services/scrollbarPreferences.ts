@@ -228,3 +228,40 @@ export function applyScrollbarPreferencesToDocument(prefs: ScrollbarPreferences)
   root.style.setProperty('--ais-scrollbar-radius', `${radius}px`);
   root.style.setProperty('--ais-scrollbar-moz-width', clampedSize <= 10 ? 'thin' : 'auto');
 }
+
+const MOBILE_HIDE_DESC_STORAGE_KEY = 'ais_mobile_hide_descriptions_v1';
+export const MOBILE_HIDE_DESC_UPDATED_EVENT = 'ais-mobile-hide-desc-updated';
+
+/**
+ * 手機版樂齡清晰模式：預設開啟（true），在手機螢幕與手機模擬版自動隱藏所有冗長說明文字、提示段落與政策說明卡，
+ * 只保留清晰大字標題、照片圖卡、輸入欄位與主要操作按鈕。
+ */
+export function loadMobileHideDescriptions(): boolean {
+  try {
+    const raw = localStorage.getItem(MOBILE_HIDE_DESC_STORAGE_KEY);
+    if (raw === '0' || raw === 'false') return false;
+    return true;
+  } catch {
+    return true;
+  }
+}
+
+export function applyMobileHideDescriptionsToDocument(enabled: boolean): void {
+  if (typeof document === 'undefined') return;
+  document.documentElement.dataset.mobileHideDesc = enabled ? 'on' : 'off';
+}
+
+export function saveMobileHideDescriptions(enabled: boolean): void {
+  try {
+    localStorage.setItem(MOBILE_HIDE_DESC_STORAGE_KEY, enabled ? '1' : '0');
+  } catch {
+    // ignore storage errors
+  }
+  applyMobileHideDescriptionsToDocument(enabled);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent<boolean>(MOBILE_HIDE_DESC_UPDATED_EVENT, { detail: enabled })
+    );
+  }
+}
+

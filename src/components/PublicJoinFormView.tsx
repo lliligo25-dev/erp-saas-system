@@ -186,7 +186,7 @@ export const PublicJoinFormView: React.FC<PublicJoinFormViewProps> = ({
           <h1 className="text-xl sm:text-2xl font-bold text-slate-100 tracking-tight">
             新夥伴掃碼免費開通申請表
           </h1>
-          <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
+          <p className="ais-mobile-hide-desc text-xs sm:text-sm text-slate-400 leading-relaxed">
             填寫姓名與手機即可立即領取專屬會員編號，自動開通<strong className="text-teal-300">智能通訊錄 CRM</strong>與<strong className="text-blue-300">活動行銷管理</strong>兩大雲端工具，並同步綁定您的專屬推薦人服務窗口。
           </p>
 
