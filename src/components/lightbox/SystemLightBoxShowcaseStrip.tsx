@@ -83,20 +83,20 @@ export const SystemLightBoxShowcaseStrip: React.FC<SystemLightBoxShowcaseStripPr
   }, [previewAttachment]);
 
   const cardSurface = isLightTheme
-    ? 'bg-white border-slate-200 text-slate-900'
+    ? 'bg-[#ffffff] border-[#cbd5e1] text-[#000000] font-sans'
     : 'bg-[#15181F] border-[#262B36] text-[#F3F4F6]';
 
-  const mutedText = isLightTheme ? 'text-slate-500' : 'text-[#9CA3AF]';
+  const mutedText = isLightTheme ? 'text-[#334155] font-bold' : 'text-[#9CA3AF]';
 
   return (
     <>
       <section className={`rounded-xl border ${cardSurface} ${compact ? 'p-3' : 'p-3.5 sm:p-4'} space-y-3`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
-            <div className="flex items-center gap-2 text-xs sm:text-sm font-bold">
-              <Camera className="w-4 h-4 text-[#E5A93B] shrink-0" />
+            <div className="flex items-center gap-2 text-xs sm:text-sm font-black">
+              <Camera className="w-4 h-4 text-[#b45309] shrink-0" />
               <span className="truncate">{systemLabel}・光匣實拍與錄影牆</span>
-              <span className={`font-mono tabular-nums text-xs font-normal ${mutedText}`}>
+              <span className={`font-mono tabular-nums text-xs ${mutedText}`}>
                 ({items.length} 件)
               </span>
             </div>
@@ -110,9 +110,9 @@ export const SystemLightBoxShowcaseStrip: React.FC<SystemLightBoxShowcaseStripPr
           <button
             type="button"
             onClick={onOpenLightBox}
-            className="h-9 px-3.5 rounded-lg bg-[#E5A93B] hover:bg-[#D4972C] text-[#0B0C0E] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+            className="h-9 px-3.5 rounded-lg bg-[#fde68a] hover:bg-[#fcd34d] border-2 border-[#b45309] text-[#000000] text-xs font-black inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
           >
-            <Camera className="w-3.5 h-3.5" />
+            <Camera className="w-3.5 h-3.5 text-[#000000]" />
             <span>光匣拍照／錄影</span>
           </button>
         </div>
@@ -123,7 +123,7 @@ export const SystemLightBoxShowcaseStrip: React.FC<SystemLightBoxShowcaseStripPr
               <div
                 key={att.id}
                 className={`rounded-lg border overflow-hidden flex flex-col ${
-                  isLightTheme ? 'bg-slate-50 border-slate-200' : 'bg-[#0B0C0E] border-[#262B36]'
+                  isLightTheme ? 'bg-[#f8fafc] border-[#cbd5e1] text-[#000000]' : 'bg-[#0B0C0E] border-[#262B36]'
                 }`}
               >
                 <button

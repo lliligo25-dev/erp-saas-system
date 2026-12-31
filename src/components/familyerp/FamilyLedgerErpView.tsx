@@ -4,6 +4,7 @@
  */
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   ArrowDownLeft,
@@ -28,6 +29,7 @@ import {
   Package,
   Plane,
   Plus,
+  Radio,
   Receipt,
   Search,
   ShieldCheck,
@@ -38,6 +40,7 @@ import {
   Trash2,
   TrendingUp,
   Utensils,
+  Video,
   Wallet,
   X,
 } from 'lucide-react';
@@ -518,9 +521,25 @@ export const FamilyLedgerErpView: React.FC<FamilyLedgerErpViewProps> = ({
   const [fullscreenZoomed, setFullscreenZoomed] = useState<boolean>(false);
   // 13 大分類隱藏浮貼卡片（預設隱藏，空白處連點 3 下喚出／隱藏）
   const [floatingCategoryCardOpen, setFloatingCategoryCardOpen] = useState<boolean>(false);
+  // 頂部系統標題列收納成高對比白色背板浮貼功能卡（讓手機空間更適合長者瀏覽照片卡片）
+  const [panelFloatingMenuOpen, setPanelFloatingMenuOpen] = useState<boolean>(false);
+  const [panelLightBoxWallOpen, setPanelLightBoxWallOpen] = useState<boolean>(false);
+  const familyPanelRef = useRef<HTMLElement | null>(null);
   // 頂部「家庭收支與生活進銷存」導覽列與「全家收支明細與家庭日用品進銷存總管系統」總覽列：選擇完成自動同時隱藏
   const [topChromeHidden, setTopChromeHidden] = useState<boolean>(false);
   const blankTapTimestampsRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    if (!panelFloatingMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPanelFloatingMenuOpen(false);
+        setPanelLightBoxWallOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [panelFloatingMenuOpen]);
 
   const ledgerAmountInputRef = useRef<HTMLInputElement | null>(null);
   const cmTitleInputRef = useRef<HTMLInputElement | null>(null);
@@ -548,6 +567,8 @@ export const FamilyLedgerErpView: React.FC<FamilyLedgerErpViewProps> = ({
     categoryLabel: string;
     targetMasterId?: string;
     presetTag?: string;
+    initialCaptureKind?: 'photo' | 'video';
+    initialTab?: 'studio' | 'live';
   } | null>(null);
   const [lightBoxTick, setLightBoxTick] = useState<number>(0);
 
@@ -1711,242 +1732,441 @@ export const FamilyLedgerErpView: React.FC<FamilyLedgerErpViewProps> = ({
         {/* TAB 1: 活動花絮系統同款五段式版型（13 大生活收支：主檔/副檔切換＋光匣拍照＋橫向分類快篩＋快速按鈕＋日期快篩＋4:3 照片大圖卡＋右側抽屜表單） */}
         {!loading && activeTab === 'ledger' && (
           <div className="space-y-4">
-            <section className="rounded-2xl border border-slate-800 bg-slate-900/90 p-3.5 sm:p-5 space-y-3.5">
-              {/* 1. 頂部工具列：標題與總筆數 ＋ 主檔(N)/副檔(N)切換 ＋ 光匣拍照錄影 ＋ 拍照記帳（免打字）＋ 新增主檔/副檔 */}
-              <div className="flex flex-wrap items-center justify-between gap-2.5 pb-3 border-b border-slate-800">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  {selectedFilterCard ? (
-                    <img
-                      src={selectedFilterCard.coverImageUrl}
-                      alt={selectedFilterCard.shortTitle}
-                      referrerPolicy="no-referrer"
-                      className="w-10 h-10 rounded-xl object-cover border border-white/20 shrink-0"
-                    />
-                  ) : (
-                    <span
-                      className={`w-9 h-9 rounded-xl text-white flex items-center justify-center shrink-0 ${
-                        categoryPanelMode === 'master' ? 'bg-sky-600' : 'bg-emerald-600'
-                      }`}
-                    >
-                      <Wallet className="w-4 h-4" />
-                    </span>
-                  )}
-                  <div className="min-w-0">
-                    <div className="text-sm sm:text-base font-bold text-slate-100 truncate">
-                      {selectedFilterCard
-                        ? `${selectedFilterCard.shortTitle}｜${selectedFilterCard.subtitle}`
-                        : '全家生活收支系統（13 大分類）'}
-                    </div>
-                    <div className="text-xs text-slate-400 truncate tabular-nums">
-                      {categoryPanelMode === 'master'
-                        ? `主檔管理 · 共 ${filteredHighlightMasters.length} 筆`
-                        : `副檔明細 · 共 ${filteredHighlightDetails.length} 筆 · 小計 ${formatNtd(
-                            filteredHighlightDetails.reduce(
-                              (sum, e) => sum + (e.direction === 'INCOME' ? e.amountNtd : -e.amountNtd),
-                              0
-                            )
-                          )}`}
-                    </div>
-                  </div>
-                </div>
+            <section
+              ref={familyPanelRef}
+              className="rounded-2xl border border-slate-800 bg-slate-900/90 p-3 sm:p-4 space-y-3"
+            >
+              {/* 1. Compact Senior-Friendly Clickable System Header (Tap Once -> High-Contrast White Backed Floating Menu Card) */}
+              {(() => {
+                const familyPanelTitle = selectedFilterCard
+                  ? `${selectedFilterCard.shortTitle}｜${selectedFilterCard.subtitle}`
+                  : '全家生活收支系統（13 大分類）';
+                const familyPanelSummary =
+                  categoryPanelMode === 'master'
+                    ? `主檔 · 共 ${filteredHighlightMasters.length} 筆`
+                    : `副檔 · 共 ${filteredHighlightDetails.length} 筆 · ${formatNtd(
+                        filteredHighlightDetails.reduce(
+                          (sum, e) => sum + (e.direction === 'INCOME' ? e.amountNtd : -e.amountNtd),
+                          0
+                        )
+                      )}`;
+                const hasFamilyFilters = Boolean(selectedFilterCard || highlightSearch.trim());
+                const familyPortalTarget =
+                  typeof document !== 'undefined'
+                    ? (familyPanelRef.current?.closest('.ais-viewport-frame') as HTMLElement | null) ||
+                      document.body
+                    : null;
+                const closeFamilyPanelMenu = () => {
+                  setPanelFloatingMenuOpen(false);
+                  setPanelLightBoxWallOpen(false);
+                };
 
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                  {/* Paired 主檔 (N) ↔ 副檔 (N) Quick Switcher */}
-                  <div
-                    className="inline-flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5"
-                    role="group"
-                    aria-label="主檔與副檔切換"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setCategoryPanelMode('master')}
-                      className={`h-7 px-2.5 rounded-md text-xs font-bold whitespace-nowrap transition-colors cursor-pointer tabular-nums ${
-                        categoryPanelMode === 'master'
-                          ? 'bg-sky-600 text-white shadow-sm'
-                          : 'text-slate-300 hover:text-slate-100'
-                      }`}
-                    >
-                      主檔 ({scopedMasterCount})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCategoryPanelMode('detail')}
-                      className={`h-7 px-2.5 rounded-md text-xs font-bold whitespace-nowrap transition-colors cursor-pointer tabular-nums ${
-                        categoryPanelMode === 'detail'
-                          ? 'bg-emerald-600 text-white shadow-sm'
-                          : 'text-slate-300 hover:text-slate-100'
-                      }`}
-                    >
-                      副檔 ({scopedDetailCount})
-                    </button>
-                  </div>
+                const openFamilyLightBox = (modeKind: 'photo' | 'video' | 'live') => {
+                  closeFamilyPanelMenu();
+                  setLightBoxModal({
+                    mode: 'category_wall',
+                    categoryCode: selectedCategoryFilter,
+                    categoryLabel: selectedFilterCard
+                      ? `${selectedFilterCard.shortTitle}（${selectedFilterCard.subtitle}）`
+                      : '全家生活收支實拍牆',
+                    initialCaptureKind: modeKind === 'photo' ? 'photo' : 'video',
+                    initialTab: modeKind === 'live' ? 'live' : 'studio',
+                  });
+                };
 
-                  {/* Unified LightBox Pro Camera & Video Launcher */}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setLightBoxModal({
-                        mode: 'category_wall',
-                        categoryCode: selectedCategoryFilter,
-                        categoryLabel: selectedFilterCard
-                          ? `${selectedFilterCard.shortTitle}（${selectedFilterCard.subtitle}）`
-                          : '全家生活收支實拍牆',
-                      })
-                    }
-                    className="h-8 px-3 rounded-lg bg-[#15181F] hover:bg-[#1E232D] border border-[#E5A93B]/75 text-[#F3F4F6] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                  >
-                    <Camera className="w-3.5 h-3.5 text-[#E5A93B]" />
-                    <span>光匣拍照錄影</span>
-                  </button>
-
-                  {/* Zero-Typing Quick Photo Receipt Button (same amber CTA as 活動花絮) */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const targetCard = selectedFilterCard || activeQuickCard;
-                      setLightBoxModal({
-                        mode: 'quick_photo_detail',
-                        categoryCode: targetCard.code,
-                        categoryLabel: `${targetCard.shortTitle}・拍照記帳`,
-                      });
-                    }}
-                    className="h-8 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors cursor-pointer shadow-sm"
-                  >
-                    <Camera className="w-3.5 h-3.5" />
-                    <span>拍照記帳（免打字）</span>
-                  </button>
-
-                  {/* Direct Create Button opening Right Slide-Over Drawer */}
-                  <button
-                    type="button"
-                    onClick={() => openCreateDrawer(categoryPanelMode)}
-                    className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{categoryPanelMode === 'master' ? '新增主檔' : '新增副檔'}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Per-Category LightBox Captured Photo & Video Showcase */}
-              {activeLightBoxAttachmentsCount > 0 && (
-                <SystemLightBoxShowcaseStrip
-                  systemId={activeLightBoxSystemId}
-                  systemLabel={
-                    selectedFilterCard
-                      ? `${selectedFilterCard.shortTitle}・${selectedFilterCard.subtitle}`
-                      : '全家生活收支實拍牆'
-                  }
-                  compact
-                  onOpenLightBox={() =>
-                    setLightBoxModal({
-                      mode: 'category_wall',
-                      categoryCode: selectedCategoryFilter,
-                      categoryLabel: selectedFilterCard
-                        ? `${selectedFilterCard.shortTitle}（${selectedFilterCard.subtitle}）`
-                        : '全家生活收支實拍牆',
-                    })
-                  }
-                />
-              )}
-
-              {/* 2. 13 大分類已改為隱藏浮貼卡片（空白處連點 3 下喚出）＋ 即時搜尋 ＋ 手機單圖／雙圖切換 */}
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
-                <div className="min-w-0 flex-1 flex flex-wrap items-center gap-2">
-                  {selectedFilterCard ? (
-                    <div className="inline-flex items-center gap-2 h-8 pl-1.5 pr-2 rounded-lg bg-emerald-600/20 border border-emerald-500/50 text-xs text-emerald-100 font-bold">
-                      <img
-                        src={selectedFilterCard.coverImageUrl}
-                        alt={selectedFilterCard.shortTitle}
-                        referrerPolicy="no-referrer"
-                        className="w-5 h-5 rounded object-cover shrink-0 border border-white/20"
-                      />
-                      <span>
-                        目前分類：{selectedFilterCard.shortTitle}（{selectedFilterCard.subtitle}）
-                      </span>
+                return (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-slate-800">
                       <button
                         type="button"
-                        onClick={() => handleSelectCategoryTab('ALL')}
-                        aria-label="顯示全部分類"
-                        className="ml-0.5 p-0.5 rounded hover:bg-emerald-500/30 text-emerald-200 cursor-pointer"
+                        data-no-triple-tap="true"
+                        onClick={() => setPanelFloatingMenuOpen((prev) => !prev)}
+                        aria-expanded={panelFloatingMenuOpen}
+                        aria-label={`開啟或隱藏「${familyPanelTitle}」功能與篩選背板卡片`}
+                        className="flex items-center gap-2.5 min-w-0 flex-1 text-left hover:bg-slate-800/45 rounded-xl px-1.5 py-1 -mx-1.5 transition-colors cursor-pointer"
                       >
-                        <X className="w-3.5 h-3.5" />
+                        {selectedFilterCard ? (
+                          <img
+                            src={selectedFilterCard.coverImageUrl}
+                            alt={selectedFilterCard.shortTitle}
+                            referrerPolicy="no-referrer"
+                            className="w-9 h-9 rounded-xl object-cover border border-white/20 shrink-0"
+                          />
+                        ) : (
+                          <span
+                            className={`w-9 h-9 rounded-xl text-white flex items-center justify-center shrink-0 ${
+                              categoryPanelMode === 'master' ? 'bg-sky-600' : 'bg-emerald-600'
+                            }`}
+                          >
+                            <Wallet className="w-4 h-4" />
+                          </span>
+                        )}
+                        <div className="min-w-0">
+                          <div className="text-sm sm:text-base font-extrabold text-slate-100 truncate">
+                            {familyPanelTitle}
+                          </div>
+                          <div className="text-xs font-semibold text-emerald-300 truncate tabular-nums">
+                            {familyPanelSummary}
+                            {highlightSearch.trim() ? ` · 搜「${highlightSearch.trim()}」` : ''}
+                          </div>
+                        </div>
                       </button>
+
+                      <div
+                        data-no-triple-tap="true"
+                        className="flex flex-wrap items-center gap-1.5 shrink-0 font-sans"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => openFamilyLightBox('live')}
+                          aria-label={`${familyPanelTitle} 直播/視訊`}
+                          className="h-9 px-3 rounded-xl bg-[#e9d5ff] hover:bg-[#d8b4fe] border-2 border-[#7e22ce] text-[#000000] text-xs sm:text-sm font-black inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs transition-colors"
+                        >
+                          <Radio className="w-4 h-4 text-[#000000] shrink-0" />
+                          <span>直播/視訊</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => openFamilyLightBox('photo')}
+                          aria-label={`${familyPanelTitle} 拍照`}
+                          className="h-9 px-3 rounded-xl bg-[#fde68a] hover:bg-[#fcd34d] border-2 border-[#b45309] text-[#000000] text-xs sm:text-sm font-black inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs transition-colors"
+                        >
+                          <Camera className="w-4 h-4 text-[#000000] shrink-0" />
+                          <span>拍照</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => openFamilyLightBox('video')}
+                          aria-label={`${familyPanelTitle} 攝影`}
+                          className="h-9 px-3 rounded-xl bg-[#fecdd3] hover:bg-[#fda4af] border-2 border-[#e11d48] text-[#000000] text-xs sm:text-sm font-black inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs transition-colors"
+                        >
+                          <Video className="w-4 h-4 text-[#000000] shrink-0" />
+                          <span>攝影</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setPanelFloatingMenuOpen((prev) => !prev)}
+                          aria-expanded={panelFloatingMenuOpen}
+                          aria-label={`開啟或隱藏「${familyPanelTitle}」功能與篩選`}
+                          className={`h-9 px-3 rounded-xl border-2 text-xs sm:text-sm font-black inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs transition-colors ${
+                            panelFloatingMenuOpen
+                              ? 'bg-[#a7f3d0] border-[#059669] text-[#000000]'
+                              : hasFamilyFilters
+                                ? 'bg-[#fef3c7] hover:bg-[#fde68a] border-[#d97706] text-[#000000]'
+                                : 'bg-[#ffffff] hover:bg-[#ecfdf5] border-[#059669] text-[#000000]'
+                          }`}
+                        >
+                          <SlidersHorizontal className="w-4 h-4 text-[#000000] shrink-0" />
+                          <span>{panelFloatingMenuOpen ? '隱藏選單' : '功能與篩選'}</span>
+                          <ChevronDown
+                            className={`w-4 h-4 text-[#000000] transition-transform ${
+                              panelFloatingMenuOpen ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </button>
+                      </div>
                     </div>
-                  ) : (
-                    <span className="text-xs font-semibold text-slate-300 tabular-nums">
-                      目前顯示：全部 13 大分類（
-                      {categoryPanelMode === 'master'
-                        ? visibleCategoryMasters.length
-                        : visibleLedgerEntries.length}
-                      ）
-                    </span>
-                  )}
-                  <span className="text-[11px] text-slate-400">
-                    空白處連點 3 下喚出「13 大分類浮貼卡片」與頂部系統選單
-                  </span>
-                </div>
 
-                {/* Right: Inline Quick Search + Mobile 單圖/雙圖 Toggle */}
-                <div className="flex items-center gap-2 shrink-0">
-                  <div className="relative flex-1 md:w-56">
-                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <input
-                      type="text"
-                      value={highlightSearch}
-                      onChange={(e) => setHighlightSearch(e.target.value)}
-                      placeholder="快搜品名、店家、成員、編號..."
-                      aria-label="快搜生活收支圖卡"
-                      className="w-full h-8 pl-8 pr-7 rounded-lg bg-slate-950 border border-slate-800 focus:border-emerald-500 text-xs text-slate-100 placeholder:text-slate-500 outline-none transition-colors"
-                    />
-                    {highlightSearch && (
-                      <button
-                        type="button"
-                        onClick={() => setHighlightSearch('')}
-                        aria-label="清除搜尋"
-                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-200 cursor-pointer"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
+                    {panelFloatingMenuOpen &&
+                      familyPortalTarget &&
+                      createPortal(
+                        <div
+                          data-no-triple-tap="true"
+                          role="dialog"
+                          aria-modal="true"
+                          aria-label={`${familyPanelTitle} 功能與篩選卡片`}
+                          onClick={closeFamilyPanelMenu}
+                          className="fixed inset-0 z-[120] bg-slate-950/55 flex items-center justify-center p-3.5 sm:p-4"
+                        >
+                          <div
+                            data-no-triple-tap="true"
+                            onClick={(e) => e.stopPropagation()}
+                            className="w-full max-w-[430px] max-h-full overflow-y-auto rounded-2xl bg-[#ffffff] border-2 border-[#059669] shadow-2xl text-[#000000] font-sans"
+                          >
+                            {/* Backed Card Sticky Header */}
+                            <div className="sticky top-0 z-10 px-4 py-3 bg-[#ecfdf5] border-b-2 border-[#a7f3d0] flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-base font-black text-[#000000] truncate">
+                                  {familyPanelTitle}
+                                </div>
+                                <div className="text-xs font-extrabold text-[#000000] truncate tabular-nums">
+                                  {familyPanelSummary}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={closeFamilyPanelMenu}
+                                aria-label="隱藏功能背板卡片"
+                                className="h-9 px-3 rounded-lg bg-[#e2e8f0] hover:bg-[#cbd5e1] border-2 border-[#334155] text-[#000000] text-sm font-black inline-flex items-center gap-1 cursor-pointer shrink-0 shadow-xs"
+                              >
+                                <X className="w-4 h-4 text-[#000000]" />
+                                <span>隱藏</span>
+                              </button>
+                            </div>
 
-                  <div
-                    className="flex sm:hidden items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5 shrink-0"
-                    role="group"
-                    aria-label="圖卡欄位切換"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => setMobileCardCols(1)}
-                      aria-pressed={mobileCardCols === 1}
-                      title="單圖顯示"
-                      className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
-                        mobileCardCols === 1
-                          ? 'bg-emerald-600 text-white'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      <Square className="w-3 h-3" />
-                      <span>單圖</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setMobileCardCols(2)}
-                      aria-pressed={mobileCardCols === 2}
-                      title="雙圖顯示"
-                      className={`h-7 px-2 rounded-md text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap cursor-pointer ${
-                        mobileCardCols === 2
-                          ? 'bg-emerald-600 text-white'
-                          : 'text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      <LayoutGrid className="w-3 h-3" />
-                      <span>雙圖</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
+                            {/* Backed Card Body */}
+                            <div className="p-3.5 space-y-3 bg-[#ffffff] text-[#000000]">
+                              {/* Paired 主檔 / 副檔 Switcher */}
+                              <div
+                                className="grid grid-cols-2 gap-2"
+                                role="group"
+                                aria-label="主檔與副檔切換"
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCategoryPanelMode('master');
+                                    closeFamilyPanelMenu();
+                                  }}
+                                  className={`min-h-[44px] px-3 rounded-xl border-2 text-sm font-black tabular-nums transition-colors cursor-pointer ${
+                                    categoryPanelMode === 'master'
+                                      ? 'bg-[#bae6fd] border-[#0284c7] text-[#000000] shadow-xs'
+                                      : 'bg-[#ffffff] hover:bg-[#f1f5f9] border-[#94a3b8] text-[#000000]'
+                                  }`}
+                                >
+                                  主檔 ({scopedMasterCount})
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setCategoryPanelMode('detail');
+                                    closeFamilyPanelMenu();
+                                  }}
+                                  className={`min-h-[44px] px-3 rounded-xl border-2 text-sm font-black tabular-nums transition-colors cursor-pointer ${
+                                    categoryPanelMode === 'detail'
+                                      ? 'bg-[#a7f3d0] border-[#059669] text-[#000000] shadow-xs'
+                                      : 'bg-[#ffffff] hover:bg-[#f1f5f9] border-[#94a3b8] text-[#000000]'
+                                  }`}
+                                >
+                                  副檔 ({scopedDetailCount})
+                                </button>
+                              </div>
+
+                              {/* Primary Actions */}
+                              <div className="grid grid-cols-2 gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    closeFamilyPanelMenu();
+                                    openCreateDrawer(categoryPanelMode);
+                                  }}
+                                  className="min-h-[44px] px-3 rounded-xl bg-[#86efac] hover:bg-[#4ade80] border-2 border-[#047857] text-[#000000] text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer shadow-xs transition-colors"
+                                >
+                                  <Plus className="w-4 h-4 text-[#000000] shrink-0" />
+                                  <span>{categoryPanelMode === 'master' ? '新增主檔' : '新增副檔'}</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    closeFamilyPanelMenu();
+                                    setLightBoxModal({
+                                      mode: 'category_wall',
+                                      categoryCode: selectedCategoryFilter,
+                                      categoryLabel: selectedFilterCard
+                                        ? `${selectedFilterCard.shortTitle}（${selectedFilterCard.subtitle}）`
+                                        : '全家生活收支實拍牆',
+                                    });
+                                  }}
+                                  className="min-h-[44px] px-3 rounded-xl bg-[#fde68a] hover:bg-[#fcd34d] border-2 border-[#b45309] text-[#000000] text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer shadow-xs transition-colors"
+                                >
+                                  <Camera className="w-4 h-4 text-[#000000] shrink-0" />
+                                  <span>光匣拍照錄影</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    closeFamilyPanelMenu();
+                                    const targetCard = selectedFilterCard || activeQuickCard;
+                                    setLightBoxModal({
+                                      mode: 'quick_photo_detail',
+                                      categoryCode: targetCard.code,
+                                      categoryLabel: `${targetCard.shortTitle}・拍照記帳`,
+                                    });
+                                  }}
+                                  className="col-span-2 min-h-[44px] px-3 rounded-xl bg-[#fcd34d] hover:bg-[#fbbf24] border-2 border-[#b45309] text-[#000000] text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer shadow-xs transition-colors"
+                                >
+                                  <Camera className="w-4 h-4 text-[#000000] shrink-0" />
+                                  <span>拍照記帳（免打字）</span>
+                                </button>
+                              </div>
+
+                              {/* 13 大分類浮貼卡片入口 */}
+                              <div className="pt-2.5 border-t-2 border-[#e2e8f0] grid grid-cols-1 gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    closeFamilyPanelMenu();
+                                    setFloatingCategoryCardOpen(true);
+                                  }}
+                                  className="min-h-[44px] px-3 rounded-xl bg-[#e0f2fe] hover:bg-[#bae6fd] border-2 border-[#0284c7] text-[#000000] text-sm font-black flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                                >
+                                  <LayoutGrid className="w-4 h-4 text-[#000000] shrink-0" />
+                                  <span>
+                                    {selectedFilterCard
+                                      ? `切換 13 大分類（目前：${selectedFilterCard.shortTitle}）`
+                                      : '選擇 13 大生活分類卡片'}
+                                  </span>
+                                </button>
+                                {selectedFilterCard && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      handleSelectCategoryTab('ALL');
+                                      closeFamilyPanelMenu();
+                                    }}
+                                    className="min-h-[40px] px-3 rounded-xl bg-[#ffffff] hover:bg-[#f1f5f9] border-2 border-[#94a3b8] text-[#000000] text-sm font-black cursor-pointer transition-colors"
+                                  >
+                                    顯示全部 13 大分類（
+                                    {categoryPanelMode === 'master'
+                                      ? visibleCategoryMasters.length
+                                      : visibleLedgerEntries.length}
+                                    ）
+                                  </button>
+                                )}
+                              </div>
+
+                              {/* Hidden-by-default LightBox Media Wall */}
+                              {activeLightBoxAttachmentsCount > 0 && (
+                                <div className="pt-2.5 border-t-2 border-[#e2e8f0] space-y-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setPanelLightBoxWallOpen((prev) => !prev)}
+                                    className="w-full min-h-[44px] px-3 rounded-xl bg-[#fef3c7] hover:bg-[#fde68a] border-2 border-[#d97706] text-[#000000] text-sm font-black flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                                  >
+                                    <span className="inline-flex items-center gap-1.5 min-w-0">
+                                      <Camera className="w-4 h-4 text-[#000000] shrink-0" />
+                                      <span className="truncate">
+                                        {selectedFilterCard
+                                          ? `${selectedFilterCard.shortTitle}・光匣實拍與錄影牆`
+                                          : '全家生活收支・光匣實拍與錄影牆'}{' '}
+                                        ({activeLightBoxAttachmentsCount} 件)
+                                      </span>
+                                    </span>
+                                    <span className="shrink-0 inline-flex items-center gap-0.5 text-sm font-black text-[#000000]">
+                                      <span>{panelLightBoxWallOpen ? '隱藏' : '展開'}</span>
+                                      <ChevronDown
+                                        className={`w-4 h-4 text-[#000000] transition-transform ${
+                                          panelLightBoxWallOpen ? 'rotate-180' : ''
+                                        }`}
+                                      />
+                                    </span>
+                                  </button>
+
+                                  {panelLightBoxWallOpen && (
+                                    <SystemLightBoxShowcaseStrip
+                                      systemId={activeLightBoxSystemId}
+                                      systemLabel={
+                                        selectedFilterCard
+                                          ? `${selectedFilterCard.shortTitle}・${selectedFilterCard.subtitle}`
+                                          : '全家生活收支實拍牆'
+                                      }
+                                      isLightTheme
+                                      compact
+                                      onOpenLightBox={() => {
+                                        closeFamilyPanelMenu();
+                                        setLightBoxModal({
+                                          mode: 'category_wall',
+                                          categoryCode: selectedCategoryFilter,
+                                          categoryLabel: selectedFilterCard
+                                            ? `${selectedFilterCard.shortTitle}（${selectedFilterCard.subtitle}）`
+                                            : '全家生活收支實拍牆',
+                                        });
+                                      }}
+                                    />
+                                  )}
+                                </div>
+                              )}
+
+                              {/* Quick Search + Mobile 單圖/雙圖 Toggle */}
+                              <div className="pt-2.5 border-t-2 border-[#e2e8f0] space-y-2.5">
+                                <div className="flex items-center gap-1.5">
+                                  <div className="relative flex-1">
+                                    <Search className="w-4 h-4 text-[#000000] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                    <input
+                                      type="text"
+                                      value={highlightSearch}
+                                      onChange={(e) => setHighlightSearch(e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          closeFamilyPanelMenu();
+                                        }
+                                      }}
+                                      placeholder="快搜品名、店家、成員、編號..."
+                                      aria-label="快搜生活收支圖卡"
+                                      className="w-full h-11 pl-9 pr-8 rounded-xl bg-[#ffffff] border-2 border-[#64748b] focus:border-[#059669] text-sm font-black text-[#000000] placeholder:text-[#475569] outline-none transition-colors"
+                                    />
+                                    {highlightSearch && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setHighlightSearch('')}
+                                        aria-label="清除搜尋"
+                                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#000000] cursor-pointer"
+                                      >
+                                        <X className="w-4 h-4" />
+                                      </button>
+                                    )}
+                                  </div>
+                                  <button
+                                    type="button"
+                                    onClick={closeFamilyPanelMenu}
+                                    className="h-11 px-4 rounded-xl bg-[#86efac] hover:bg-[#4ade80] border-2 border-[#047857] text-[#000000] text-sm font-black shrink-0 cursor-pointer shadow-xs"
+                                  >
+                                    套用
+                                  </button>
+                                </div>
+
+                                <div
+                                  className="grid grid-cols-2 gap-1.5"
+                                  role="group"
+                                  aria-label="手機圖卡欄位切換"
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setMobileCardCols(1);
+                                      closeFamilyPanelMenu();
+                                    }}
+                                    aria-pressed={mobileCardCols === 1}
+                                    className={`min-h-[42px] px-3 rounded-xl border-2 text-sm font-black inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                                      mobileCardCols === 1
+                                        ? 'bg-[#a7f3d0] border-[#059669] text-[#000000] shadow-xs'
+                                        : 'bg-[#ffffff] hover:bg-[#f1f5f9] border-[#94a3b8] text-[#000000]'
+                                    }`}
+                                  >
+                                    <Square className="w-4 h-4 text-[#000000]" />
+                                    <span>單圖大卡</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setMobileCardCols(2);
+                                      closeFamilyPanelMenu();
+                                    }}
+                                    aria-pressed={mobileCardCols === 2}
+                                    className={`min-h-[42px] px-3 rounded-xl border-2 text-sm font-black inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                                      mobileCardCols === 2
+                                        ? 'bg-[#a7f3d0] border-[#059669] text-[#000000] shadow-xs'
+                                        : 'bg-[#ffffff] hover:bg-[#f1f5f9] border-[#94a3b8] text-[#000000]'
+                                    }`}
+                                  >
+                                    <LayoutGrid className="w-4 h-4 text-[#000000]" />
+                                    <span>雙圖並排</span>
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>,
+                        familyPortalTarget
+                      )}
+                  </>
+                );
+              })()}
 
               {/* 2.5 副檔專屬快速按鈕列（可修改／新增，一鍵帶入標籤並開啟記帳或拍照） */}
               {categoryPanelMode === 'detail' && (
@@ -4468,6 +4688,8 @@ export const FamilyLedgerErpView: React.FC<FamilyLedgerErpViewProps> = ({
           returnTargetLabel={lightBoxModal.categoryLabel}
           autoReturnOnAttach
           photoOnly={lightBoxModal.mode !== 'category_wall'}
+          initialCaptureKind={lightBoxModal.initialCaptureKind || 'photo'}
+          initialTab={lightBoxModal.initialTab || 'studio'}
           initialContext={{
             scenario: 'product_catalog',
             tenantId: 'TENANT-FAMILY-ERP',

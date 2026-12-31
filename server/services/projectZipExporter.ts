@@ -315,6 +315,68 @@ export function buildGitHubWebPartZip(
   return encodeZipEntries(entries);
 }
 
+/**
+ * Lightweight full-source ZIP containing ALL frontend/backend code + configs + Code-v4.0.gs
+ * (~1.6 MB, excludes the 38 MB static jpg image folder) for instant browser-native download.
+ */
+export function buildCodeOnlySourceZip(
+  rootDir = process.cwd(),
+  extraFiles: ZipExtraFile[] = []
+): {
+  buffer: Buffer;
+  fileCount: number;
+} {
+  const diskFiles = collectProjectFiles(rootDir).filter(
+    (f) => !f.relPath.startsWith('src/assets/images/')
+  );
+  const extraPaths = new Set(extraFiles.map((e) => e.relPath));
+  const entries: ZipEntryInput[] = diskFiles
+    .filter((f) => !extraPaths.has(f.relPath))
+    .map((f) => ({
+      relPath: f.relPath,
+      raw: fs.readFileSync(f.absPath),
+      mtime: fs.statSync(f.absPath).mtime,
+    }));
+
+  const now = new Date();
+  for (const extra of extraFiles) {
+    entries.push({
+      relPath: extra.relPath,
+      raw: Buffer.isBuffer(extra.content) ? extra.content : Buffer.from(extra.content, 'utf8'),
+      mtime: now,
+    });
+  }
+
+  return encodeZipEntries(entries);
+}
+
+/**
+ * Splits Part 3 (src/assets/images/, 46 JPGs / ~37.5 MB) into two deterministic halves
+ * ('a' and 'b', each ~19 MB) so both stay safely below Cloud Run's 32 MiB single-response cap
+ * and support direct browser-native HTTP downloads without Blob memory limits.
+ */
+export function buildGitHubWebPart3HalfZip(
+  half: 'a' | 'b',
+  rootDir = process.cwd()
+): {
+  buffer: Buffer;
+  fileCount: number;
+} {
+  const imageFiles = collectProjectFiles(rootDir)
+    .filter((f) => classifyGitHubWebPart(f.relPath) === 3)
+    .sort((x, y) => x.relPath.localeCompare(y.relPath));
+  const mid = Math.ceil(imageFiles.length / 2);
+  const selected = half === 'a' ? imageFiles.slice(0, mid) : imageFiles.slice(mid);
+
+  const entries: ZipEntryInput[] = selected.map((f) => ({
+    relPath: f.relPath,
+    raw: fs.readFileSync(f.absPath),
+    mtime: fs.statSync(f.absPath).mtime,
+  }));
+
+  return encodeZipEntries(entries);
+}
+
 const STANDALONE_BREAKFAST_DISK_FILES = [
   'vite.config.ts',
   'tsconfig.json',
