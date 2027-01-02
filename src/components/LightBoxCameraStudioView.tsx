@@ -17,6 +17,7 @@ import {
   KeyRound,
   Link2,
   Lock,
+  Maximize2,
   Menu,
   Mic,
   MicOff,
@@ -28,6 +29,7 @@ import {
   Settings,
   SlidersHorizontal,
   Square,
+  SwitchCamera,
   Unlock,
   Video,
   X,
@@ -387,6 +389,43 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
   const [elderPureMode, setElderPureMode] = useState(false);
   const tapTimestampsRef = useRef<number[]>([]);
 
+  // Full-Screen Capture Mode (拍照 & 攝影共用：畫面全開 + 點一下浮貼【拍照/攝影・V・X・自拍】按鈕 + 按 V 自動回傳該系統存檔)
+  const [fullscreenPhotoMode, setFullscreenPhotoMode] = useState<boolean>(
+    () => initialTab === 'studio'
+  );
+  const [floatingPhotoDockOpen, setFloatingPhotoDockOpen] = useState<boolean>(false);
+  const [pendingPhotoDraft, setPendingPhotoDraft] = useState<{
+    item: LightBoxMediaItem;
+    previewUrl: string;
+  } | null>(null);
+  const pendingPhotoUrlRef = useRef<string | null>(null);
+  const discardVideoOnStopRef = useRef<boolean>(false);
+  const autoConfirmVideoOnStopRef = useRef<boolean>(false);
+  const handleAttachToErpRef = useRef<
+    ((item: LightBoxMediaItem, scenario: LightBoxErpScenario) => Promise<void>) | null
+  >(null);
+
+  useEffect(() => {
+    pendingPhotoUrlRef.current = pendingPhotoDraft?.previewUrl || null;
+  }, [pendingPhotoDraft]);
+
+  useEffect(() => {
+    return () => {
+      if (pendingPhotoUrlRef.current) {
+        URL.revokeObjectURL(pendingPhotoUrlRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (initialTab === 'studio') {
+      setFullscreenPhotoMode(true);
+      setFloatingPhotoDockOpen(false);
+    } else {
+      setFullscreenPhotoMode(false);
+    }
+  }, [initialTab, initialCaptureKind]);
+
   // DOM & Engine Refs
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const recordCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -425,6 +464,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
     tenantId: erpContext.tenantId || '',
     isRecording,
     cameraSource,
+    fullscreenPhotoMode,
   });
 
   useEffect(() => {
@@ -452,6 +492,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
       tenantId: erpContext.tenantId || '',
       isRecording,
       cameraSource,
+      fullscreenPhotoMode,
     };
   }, [
     aspectId,
@@ -477,6 +518,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
     erpContext.tenantId,
     isRecording,
     cameraSource,
+    fullscreenPhotoMode,
   ]);
 
   const showToast = useCallback((msg: string) => {
@@ -577,7 +619,8 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
   // Manage hardware camera lifecycle strictly when Studio tab is active (prevents competing with Live Room webcam!)
   useEffect(() => {
     if (activeTab === 'studio') {
-      void startHardwareCamera(facingMode, micEnabled, true);
+      const requestAudio = !photoOnly && initialCaptureKind === 'video' && micEnabled;
+      void startHardwareCamera(facingMode, requestAudio, true);
     } else {
       stopHardwareStream();
     }
@@ -606,23 +649,36 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
       setCameraNotice(null);
       showToast('已切換為虛擬攝影棚預覽');
     } else {
-      const ok = await startHardwareCamera(facingMode, micEnabled, false);
+      const requestAudio = !photoOnly && captureKind === 'video' && micEnabled;
+      const ok = await startHardwareCamera(facingMode, requestAudio, false);
       if (ok) {
         showToast('已啟用實體光學鏡頭');
       }
     }
-  }, [cameraSource, facingMode, micEnabled, showToast, startHardwareCamera, stopHardwareStream]);
+  }, [cameraSource, captureKind, facingMode, micEnabled, photoOnly, showToast, startHardwareCamera, stopHardwareStream]);
 
   const handleSwitchFacingMode = useCallback(async () => {
+    if (isRecording) {
+      showToast('錄影中無法切換前後鏡頭，請先停止錄影');
+      return;
+    }
     const next = facingMode === 'environment' ? 'user' : 'environment';
     setFacingMode(next);
     setMirror(next === 'user');
-    if (cameraSource === 'hardware') {
-      await startHardwareCamera(next, micEnabled, false);
+    setPendingPhotoDraft((prev) => {
+      if (prev?.previewUrl) {
+        URL.revokeObjectURL(prev.previewUrl);
+      }
+      return null;
+    });
+    const requestAudio = !photoOnly && captureKind === 'video' && micEnabled;
+    const ok = await startHardwareCamera(next, requestAudio, true);
+    if (ok) {
+      showToast(next === 'user' ? '已切換為自拍前鏡頭' : '已切換為後置主鏡頭');
     } else {
-      showToast(next === 'user' ? '已預設前置鏡頭（自拍鏡像）' : '已預設後置主鏡頭');
+      showToast(next === 'user' ? '已切換為自拍鏡像模式' : '已切換為後置主鏡頭模式');
     }
-  }, [cameraSource, facingMode, micEnabled, showToast, startHardwareCamera]);
+  }, [captureKind, facingMode, isRecording, micEnabled, photoOnly, showToast, startHardwareCamera]);
 
   // Build dynamic watermark lines from the Watermark Layer Editor settings
   const buildWatermarkLines = useCallback(
@@ -714,7 +770,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
 
         const wmLines = p.watermarkEnabled ? buildWatermarkLines(p) : [];
 
-        // 1. Render HUD-assisted live viewfinder canvas
+        // 1. Render HUD-assisted live viewfinder canvas (clean edge-to-edge in Full-Screen Photo Mode)
         renderOpticalFrame(previewCanvas, srcEl, srcW, srcH, {
           aspectId: p.aspectId,
           centerLock: p.centerLock,
@@ -722,7 +778,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
           mirror: p.mirror,
           colorPresetId: p.colorPresetId,
           grading: p.grading,
-          gridOverlay: p.gridOverlay,
+          gridOverlay: p.fullscreenPhotoMode ? 'none' : p.gridOverlay,
           cinemaMode: p.cinemaMode,
           cinemaAssists: p.cinemaAssists,
           rollDegrees: p.rollDegrees,
@@ -730,7 +786,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
           watermarkLines: wmLines,
           watermarkPosition: p.watermarkPosition,
           watermarkOpacity: p.watermarkOpacity,
-          includeHudOverlays: true,
+          includeHudOverlays: !p.fullscreenPhotoMode,
         });
 
         // 2. If actively recording, also render clean output frame (no zebra/grid HUD) onto recordCanvas
@@ -782,9 +838,11 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
     return () => window.cancelAnimationFrame(rafId);
   }, [activeTab, buildWatermarkLines]);
 
-  // Capture a clean full-resolution photo to IndexedDB
-  const capturePhotoNow = useCallback(
-    async (suffix?: string): Promise<LightBoxMediaItem | null> => {
+  // Render a clean full-resolution photo draft (does NOT commit to IndexedDB/ERP until confirmed)
+  const renderPhotoDraft = useCallback(
+    async (
+      suffix?: string
+    ): Promise<{ item: LightBoxMediaItem; previewUrl: string } | null> => {
       const p = renderParamsRef.current;
       const spec = getAspectSpec(p.aspectId);
       const preset = getColorPresetSpec(p.colorPresetId);
@@ -883,6 +941,22 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
         thumbnailDataUrl,
       };
 
+      const previewUrl = URL.createObjectURL(blob);
+      return { item, previewUrl };
+    },
+    [
+      buildWatermarkLines,
+      erpContext.scenario,
+      erpContext.tenantId,
+      settings.photoFormat,
+      settings.photoQuality,
+      settings.watermarkOrderCode,
+    ]
+  );
+
+  // Commit a photo item to IndexedDB + optional auto-publish
+  const commitPhotoItem = useCallback(
+    async (item: LightBoxMediaItem): Promise<LightBoxMediaItem> => {
       await saveLightBoxMedia(item);
       setMediaItems((prev) => [item, ...prev]);
 
@@ -912,20 +986,25 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
       return item;
     },
     [
-      buildWatermarkLines,
       elderPureMode,
       erpContext.distributorId,
       erpContext.operatorName,
-      erpContext.scenario,
-      erpContext.tenantId,
       interfaceMode,
-      settings.photoFormat,
-      settings.photoQuality,
       settings.seniorVoiceEnabled,
       settings.watermarkOperator,
-      settings.watermarkOrderCode,
       showToast,
     ]
+  );
+
+  // Capture a clean full-resolution photo to IndexedDB immediately
+  const capturePhotoNow = useCallback(
+    async (suffix?: string): Promise<LightBoxMediaItem | null> => {
+      const draft = await renderPhotoDraft(suffix);
+      if (!draft) return null;
+      URL.revokeObjectURL(draft.previewUrl);
+      return commitPhotoItem(draft.item);
+    },
+    [commitPhotoItem, renderPhotoDraft]
   );
 
   // Trigger single photo (with optional self-timer countdown)
@@ -1098,6 +1177,17 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
       recorder.onstop = async () => {
         setIsRecording(false);
         setIsRecordPaused(false);
+        const shouldDiscard = discardVideoOnStopRef.current;
+        const shouldAutoConfirm = autoConfirmVideoOnStopRef.current;
+        discardVideoOnStopRef.current = false;
+        autoConfirmVideoOnStopRef.current = false;
+
+        if (shouldDiscard) {
+          recordChunksRef.current = [];
+          showToast('已取消本次錄影');
+          return;
+        }
+
         const finalType = recorder.mimeType || 'video/webm';
         const ext = finalType.includes('mp4') ? 'mp4' : 'webm';
         const blob = new Blob(recordChunksRef.current, { type: finalType });
@@ -1127,6 +1217,47 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
           blob,
           thumbnailDataUrl: posterThumb,
         };
+
+        // Full-Screen Video Mode: either auto-save & return on V press, or freeze full-screen preview for V/X decision
+        if (renderParamsRef.current.fullscreenPhotoMode) {
+          if (shouldAutoConfirm) {
+            await saveLightBoxMedia(item);
+            setMediaItems((prev) => [item, ...prev]);
+            const currentAutoCfg = autoPublishConfigRef.current;
+            if (currentAutoCfg.enabled) {
+              try {
+                const pubResult = await publishLightBoxMediaToNativeSystem(item, currentAutoCfg, {
+                  memberMid: erpContext.distributorId || 'A-00064',
+                  operatorName: settings.watermarkOperator || erpContext.operatorName,
+                });
+                autoPublishConfigRef.current = pubResult.nextConfig;
+                setAutoPublishConfig(pubResult.nextConfig);
+              } catch {
+                // ignore auto-publish errors
+              }
+            }
+            speakSeniorGuidance(
+              `影片已自動回傳${returnTargetLabel || '系統'}存檔`,
+              settings.seniorVoiceEnabled
+            );
+            if (handleAttachToErpRef.current) {
+              await handleAttachToErpRef.current(
+                item,
+                erpContext.scenario === 'general' ? 'product_catalog' : erpContext.scenario
+              );
+            }
+            return;
+          }
+
+          const previewUrl = URL.createObjectURL(blob);
+          setPendingPhotoDraft((prev) => {
+            if (prev?.previewUrl) URL.revokeObjectURL(prev.previewUrl);
+            return { item, previewUrl };
+          });
+          setFloatingPhotoDockOpen(true);
+          speakSeniorGuidance('錄影完成，按 V 即可自動回傳該系統存檔', settings.seniorVoiceEnabled);
+          return;
+        }
 
         await saveLightBoxMedia(item);
         setMediaItems((prev) => [item, ...prev]);
@@ -1181,6 +1312,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
     erpContext.tenantId,
     interfaceMode,
     micEnabled,
+    returnTargetLabel,
     settings.seniorVoiceEnabled,
     settings.videoBitrateMbps,
     settings.watermarkEnabled,
@@ -1347,6 +1479,10 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
       stopHardwareStream,
     ]
   );
+
+  useEffect(() => {
+    handleAttachToErpRef.current = handleAttachToErp;
+  }, [handleAttachToErp]);
 
   // Derived Layout Values
   const activeDeviceSpec = useMemo(
@@ -1530,6 +1666,179 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
     [handleToggleElderPureMode]
   );
 
+  const clearPendingPhotoDraft = useCallback(() => {
+    setPendingPhotoDraft((prev) => {
+      if (prev?.previewUrl) {
+        URL.revokeObjectURL(prev.previewUrl);
+      }
+      return null;
+    });
+  }, []);
+
+  const handleFullscreenPrimaryCapture = useCallback(async () => {
+    if (attachingReturn) return;
+    if (captureKind === 'video' && !photoOnly) {
+      if (isRecording) {
+        stopRecording();
+        return;
+      }
+      if (pendingPhotoDraft) {
+        clearPendingPhotoDraft();
+        setFloatingPhotoDockOpen(true);
+        showToast('已切回即時畫面，按「攝影」開始重新錄影');
+        return;
+      }
+      startRecording();
+      return;
+    }
+
+    if (pendingPhotoDraft) {
+      clearPendingPhotoDraft();
+      setFloatingPhotoDockOpen(true);
+      showToast('已切回即時取景，請按「拍照」重新拍攝');
+      return;
+    }
+    const draft = await renderPhotoDraft();
+    if (!draft) {
+      showToast('相機尚未就緒，請稍候再拍');
+      return;
+    }
+    setPendingPhotoDraft(draft);
+    setFloatingPhotoDockOpen(true);
+    speakSeniorGuidance('已拍照，按 V 即可自動回傳該系統存檔', settings.seniorVoiceEnabled);
+  }, [
+    attachingReturn,
+    captureKind,
+    clearPendingPhotoDraft,
+    isRecording,
+    pendingPhotoDraft,
+    photoOnly,
+    renderPhotoDraft,
+    settings.seniorVoiceEnabled,
+    showToast,
+    startRecording,
+    stopRecording,
+  ]);
+
+  const handleFullscreenConfirmSave = useCallback(async () => {
+    if (attachingReturn) return;
+
+    if (captureKind === 'video' && !photoOnly) {
+      if (isRecording) {
+        autoConfirmVideoOnStopRef.current = true;
+        discardVideoOnStopRef.current = false;
+        stopRecording();
+        return;
+      }
+      if (!pendingPhotoDraft) {
+        showToast('請先按「攝影」開始錄影，錄完再按「V」自動回傳存檔');
+        return;
+      }
+      const saved = await commitPhotoItem(pendingPhotoDraft.item);
+      clearPendingPhotoDraft();
+      speakSeniorGuidance(
+        `影片已自動回傳${returnTargetLabel || '系統'}存檔`,
+        settings.seniorVoiceEnabled
+      );
+      await handleAttachToErp(
+        saved,
+        erpContext.scenario === 'general' ? 'product_catalog' : erpContext.scenario
+      );
+      return;
+    }
+
+    let targetItem = pendingPhotoDraft?.item || null;
+    if (!targetItem) {
+      const draft = await renderPhotoDraft();
+      if (!draft) {
+        showToast('無法取得畫面，請再試一次');
+        return;
+      }
+      URL.revokeObjectURL(draft.previewUrl);
+      targetItem = draft.item;
+    }
+    const saved = await commitPhotoItem(targetItem);
+    clearPendingPhotoDraft();
+    speakSeniorGuidance(
+      `照片已自動回傳${returnTargetLabel || '系統'}存檔`,
+      settings.seniorVoiceEnabled
+    );
+    await handleAttachToErp(
+      saved,
+      erpContext.scenario === 'general' ? 'product_catalog' : erpContext.scenario
+    );
+  }, [
+    attachingReturn,
+    captureKind,
+    clearPendingPhotoDraft,
+    commitPhotoItem,
+    erpContext.scenario,
+    handleAttachToErp,
+    isRecording,
+    pendingPhotoDraft,
+    photoOnly,
+    renderPhotoDraft,
+    returnTargetLabel,
+    settings.seniorVoiceEnabled,
+    showToast,
+    stopRecording,
+  ]);
+
+  const handleFullscreenCancelOrClose = useCallback(() => {
+    if (isRecording) {
+      discardVideoOnStopRef.current = true;
+      autoConfirmVideoOnStopRef.current = false;
+      stopRecording();
+      setFloatingPhotoDockOpen(true);
+      return;
+    }
+    if (pendingPhotoDraft) {
+      const wasVideo = pendingPhotoDraft.item.kind === 'video';
+      clearPendingPhotoDraft();
+      setFloatingPhotoDockOpen(true);
+      showToast(wasVideo ? '已取消該段影片，請重新攝影' : '已取消該張照片，請重新拍照');
+      return;
+    }
+    stopHardwareStream();
+    if (onExit) {
+      onExit();
+    } else {
+      setFullscreenPhotoMode(false);
+    }
+  }, [clearPendingPhotoDraft, isRecording, onExit, pendingPhotoDraft, showToast, stopHardwareStream, stopRecording]);
+
+  const handleFullscreenStageTap = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const targetEl = e.target as HTMLElement | null;
+    if (
+      targetEl &&
+      targetEl.closest('button, a, input, select, [data-floating-photo-dock="true"]')
+    ) {
+      return;
+    }
+    setFloatingPhotoDockOpen((prev) => !prev);
+  }, []);
+
+  useEffect(() => {
+    if (!fullscreenPhotoMode || activeTab !== 'studio') return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        handleFullscreenCancelOrClose();
+      } else if (e.key === 'Enter' && pendingPhotoDraft) {
+        e.preventDefault();
+        void handleFullscreenConfirmSave();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    activeTab,
+    fullscreenPhotoMode,
+    handleFullscreenCancelOrClose,
+    handleFullscreenConfirmSave,
+    pendingPhotoDraft,
+  ]);
+
   const activeAutoTargetMeta = useMemo(
     () => getSystemTargetMeta(autoPublishConfig.activeTargetId),
     [autoPublishConfig.activeTargetId]
@@ -1547,22 +1856,26 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
   }, [activeAutoOutline.autoSequence, activeAutoOutline.nextSeq, activeAutoOutline.titlePrefix, activeAutoTargetMeta.label]);
 
   const showOnlyPhotoVideoBottom = bottomConfig.hideExtraControlsInDrawers;
+  const isFullscreenPhotoActive = activeTab === 'studio' && fullscreenPhotoMode;
   const hideOuterChromeForMobileLive =
     activeTab === 'live' &&
     livePhase === 'live' &&
     (isCompactViewport || (devicePreview === 'desktop' && windowWidth < 1024));
-  const hideOuterHeader = elderPureMode || hideOuterChromeForMobileLive;
+  const hideOuterHeader = elderPureMode || hideOuterChromeForMobileLive || isFullscreenPhotoActive;
 
   const studioContent = (
     <div
-      style={{ backgroundColor: activeTheme.canvasHex }}
+      style={{ backgroundColor: isFullscreenPhotoActive ? '#000000' : activeTheme.canvasHex }}
       className={`h-[100dvh] w-full ${shellText} flex flex-col items-center justify-center overflow-hidden select-none transition-colors duration-200`}
     >
       {/* Device-Responsive Workstation Shell */}
       <div
-        style={{ ...frameStyle, backgroundColor: activeTheme.canvasHex }}
+        style={{
+          ...(isFullscreenPhotoActive ? { width: '100%', maxWidth: '100%' } : frameStyle),
+          backgroundColor: isFullscreenPhotoActive ? '#000000' : activeTheme.canvasHex,
+        }}
         className={`relative h-full flex flex-col overflow-hidden transition-[max-width] duration-200 ${
-          devicePreview !== 'desktop' ? `border-x ${shellBorder}` : ''
+          !isFullscreenPhotoActive && devicePreview !== 'desktop' ? `border-x ${shellBorder}` : ''
         }`}
       >
         {/* ================= TOP BAR (Hidden in Elder Pure Mode or Active Mobile Live Room) ================= */}
@@ -1666,8 +1979,25 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
             </nav>
           )}
 
-          {/* Right Zone: Return-to-Origin (when captured) + CRUD Unlock + Camera Source Toggle + Right Three-Line (≡) */}
+          {/* Right Zone: Fullscreen Photo + Return-to-Origin + CRUD Unlock + Camera Source Toggle + Right Three-Line (≡) */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {activeTab === 'studio' && !isRecording && (
+              <button
+                type="button"
+                onClick={() => {
+                  setLeftDrawerOpen(false);
+                  setRightDrawerOpen(false);
+                  setFullscreenPhotoMode(true);
+                  setFloatingPhotoDockOpen(false);
+                }}
+                title="切換為畫面全開模式（點一下浮貼 拍照/攝影・V・X・自拍）"
+                className="h-9 px-2.5 rounded-lg bg-[#fde68a] hover:bg-[#fcd34d] border-2 border-[#b45309] text-[#000000] text-xs font-black flex items-center gap-1 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <Maximize2 className="w-3.5 h-3.5 text-[#000000] shrink-0" />
+                <span>{captureKind === 'video' && !photoOnly ? '全螢幕攝影' : '全螢幕拍照'}</span>
+              </button>
+            )}
+
             {latestItem && returnTargetLabel && onAttachToErp && (
               <button
                 type="button"
@@ -1865,30 +2195,261 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
         {/* ================= MAIN WORKSPACE BODY ================= */}
         {activeTab === 'studio' && (
           <div
-            style={{ backgroundColor: activeTheme.canvasHex }}
+            style={{ backgroundColor: isFullscreenPhotoActive ? '#000000' : activeTheme.canvasHex }}
             className="flex-1 min-h-0 flex flex-col overflow-hidden"
           >
-            {/* Center Optical Viewfinder Stage (Triple-tap anywhere to toggle Elder Pure Mode) */}
+            {/* Center Optical Viewfinder Stage */}
             <div
-              onClick={handleViewfinderTap}
+              onClick={isFullscreenPhotoActive ? handleFullscreenStageTap : handleViewfinderTap}
               className={`flex-1 min-h-0 relative flex items-center justify-center overflow-hidden cursor-pointer ${
-                elderPureMode ? 'p-0 bg-black' : 'p-2 sm:p-3'
+                isFullscreenPhotoActive || elderPureMode ? 'p-0 bg-black' : 'p-2 sm:p-3'
               }`}
             >
               <canvas
                 ref={previewCanvasRef}
-                className={`max-w-full max-h-full object-contain bg-black block ${
-                  elderPureMode ? '' : 'border border-[#262B36]'
-                }`}
+                className={
+                  isFullscreenPhotoActive
+                    ? 'w-full h-full object-cover bg-black block'
+                    : `max-w-full max-h-full object-contain bg-black block ${
+                        elderPureMode ? '' : 'border border-[#262B36]'
+                      }`
+                }
               />
+
+              {/* Frozen Full-Screen Media Review Overlay (Photo or Looping Video — Confirm V to auto-save & return, X to retake) */}
+              {isFullscreenPhotoActive && pendingPhotoDraft && (
+                pendingPhotoDraft.item.kind === 'video' ? (
+                  <video
+                    src={pendingPhotoDraft.previewUrl}
+                    autoPlay
+                    loop
+                    playsInline
+                    className="absolute inset-0 z-10 w-full h-full object-contain bg-black"
+                  />
+                ) : (
+                  <img
+                    src={pendingPhotoDraft.previewUrl}
+                    alt="已拍攝照片預覽"
+                    className="absolute inset-0 z-10 w-full h-full object-contain bg-black"
+                  />
+                )
+              )}
+
+              {/* Active Recording Pill in Full-Screen Video Mode */}
+              {isFullscreenPhotoActive && isRecording && (
+                <div className="pointer-events-none absolute top-5 left-1/2 -translate-x-1/2 z-30 bg-[#ffffff] border-2 border-[#e11d48] text-[#000000] px-4 py-1.5 rounded-2xl shadow-2xl text-sm sm:text-base font-black flex items-center gap-2 font-mono tabular-nums">
+                  <span className="w-3 h-3 rounded-full bg-[#e11d48] animate-pulse shrink-0" />
+                  <span className="font-sans">錄影中</span>
+                  <span>{formatDuration(recordSeconds)}</span>
+                </div>
+              )}
 
               {/* Shutter Flash Feedback */}
               {shutterFlash && (
                 <div className="pointer-events-none absolute inset-0 bg-white/80 z-20" />
               )}
 
-              {/* Subtle Top-Left Optical Readout (Hidden in Elder Pure Mode except active REC) */}
-              {!elderPureMode ? (
+              {/* Full-Screen Mode: Tap-Once Hint OR Floating High-Contrast Solid White Card [拍照/攝影 | V | X | 自拍] */}
+              {isFullscreenPhotoActive && !floatingPhotoDockOpen && (
+                <div className="pointer-events-none absolute bottom-6 left-1/2 -translate-x-1/2 z-30 max-w-[92vw]">
+                  <div className="bg-[#ffffff]/95 border-2 border-[#0f172a] text-[#000000] px-4 py-2.5 rounded-2xl shadow-2xl text-sm sm:text-base font-black tracking-wide whitespace-nowrap flex items-center gap-2">
+                    {captureKind === 'video' && !photoOnly ? (
+                      <Video className="w-4 h-4 text-[#000000] shrink-0" />
+                    ) : (
+                      <Camera className="w-4 h-4 text-[#000000] shrink-0" />
+                    )}
+                    <span>
+                      {captureKind === 'video' && !photoOnly
+                        ? isRecording
+                          ? `錄影中 ${formatDuration(recordSeconds)}・點一下浮貼【停止・V・X】`
+                          : pendingPhotoDraft
+                            ? '點一下畫面・浮貼【V 回傳存檔・X 重錄】'
+                            : '點一下畫面・浮貼【攝影・V・X・自拍】'
+                        : pendingPhotoDraft
+                          ? '點一下畫面・浮貼【V 回傳存檔・X 重拍】'
+                          : '點一下畫面・浮貼【拍照・V・X・自拍】'}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {isFullscreenPhotoActive && floatingPhotoDockOpen && (
+                <div
+                  data-floating-photo-dock="true"
+                  onClick={(e) => e.stopPropagation()}
+                  className="absolute bottom-5 sm:bottom-7 left-1/2 -translate-x-1/2 z-30 w-[min(94vw,470px)] bg-[#ffffff] border-2 border-[#0f172a] rounded-3xl p-3 sm:p-4 shadow-2xl text-[#000000] font-sans space-y-2.5"
+                >
+                  {/* Compact Destination & Status Header */}
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b-2 border-[#e2e8f0]">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs sm:text-sm font-black text-[#000000] truncate">
+                        {captureKind === 'video' && !photoOnly
+                          ? isRecording
+                            ? `錄影中 ${formatDuration(recordSeconds)}・按「停止」或「V」自動回傳存檔`
+                            : pendingPhotoDraft
+                              ? `已錄好（${formatDuration(pendingPhotoDraft.item.durationSec || 1)}）！按 V 自動回傳「${returnTargetLabel || '該系統'}」存檔`
+                              : `攝影回傳：${returnTargetLabel || '目前系統'}（${
+                                  facingMode === 'user' ? '自拍前鏡' : '後置主鏡'
+                                }）`
+                          : pendingPhotoDraft
+                            ? `已拍好！按 V 自動回傳「${returnTargetLabel || '該系統'}」存檔`
+                            : `回傳目標：${returnTargetLabel || '目前系統'}（${
+                                facingMode === 'user' ? '自拍前鏡' : '後置主鏡'
+                              }）`}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {cameraSource !== 'hardware' && !isRecording && (
+                        <button
+                          type="button"
+                          onClick={handleToggleCameraSource}
+                          className="px-2.5 py-1 rounded-xl bg-[#fef3c7] hover:bg-[#fde68a] border-2 border-[#b45309] text-[#000000] text-[11px] font-black cursor-pointer whitespace-nowrap"
+                        >
+                          啟用鏡頭
+                        </button>
+                      )}
+                      {!isRecording && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            clearPendingPhotoDraft();
+                            setFullscreenPhotoMode(false);
+                          }}
+                          className="px-2.5 py-1 rounded-xl bg-[#f1f5f9] hover:bg-[#e2e8f0] border-2 border-[#64748b] text-[#000000] text-[11px] font-black cursor-pointer whitespace-nowrap"
+                        >
+                          完整光匣
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 4 High-Contrast Bold-Black Floating Buttons: 拍照/攝影 | V | X | 自拍 */}
+                  <div className="grid grid-cols-4 gap-2 sm:gap-2.5">
+                    {captureKind === 'video' && !photoOnly ? (
+                      <button
+                        type="button"
+                        disabled={attachingReturn}
+                        onClick={() => void handleFullscreenPrimaryCapture()}
+                        aria-label={
+                          isRecording ? '停止攝影' : pendingPhotoDraft ? '重新攝影' : '開始攝影'
+                        }
+                        className={`rounded-2xl py-3 px-1 active:scale-95 border-2 text-[#000000] flex flex-col items-center justify-center gap-1 cursor-pointer shadow-sm transition-transform disabled:opacity-50 ${
+                          isRecording
+                            ? 'bg-[#fca5a5] hover:bg-[#f87171] border-[#dc2626] ring-4 ring-[#dc2626]/40'
+                            : 'bg-[#fde68a] hover:bg-[#fcd34d] border-[#b45309]'
+                        }`}
+                      >
+                        {isRecording ? (
+                          <Square className="w-6 h-6 fill-[#000000] text-[#000000] shrink-0" />
+                        ) : (
+                          <Video className="w-6 h-6 text-[#000000] shrink-0" />
+                        )}
+                        <span className="text-base sm:text-lg font-black leading-none text-[#000000]">
+                          {isRecording ? '停止' : '攝影'}
+                        </span>
+                        <span className="text-[11px] font-extrabold leading-none text-[#000000] font-mono tabular-nums">
+                          {isRecording
+                            ? formatDuration(recordSeconds)
+                            : pendingPhotoDraft
+                              ? '重新錄影'
+                              : '開始錄影'}
+                        </span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={attachingReturn}
+                        onClick={() => void handleFullscreenPrimaryCapture()}
+                        aria-label={pendingPhotoDraft ? '重新拍照' : '拍照'}
+                        className="rounded-2xl py-3 px-1 bg-[#fde68a] hover:bg-[#fcd34d] active:scale-95 border-2 border-[#b45309] text-[#000000] flex flex-col items-center justify-center gap-1 cursor-pointer shadow-sm transition-transform disabled:opacity-50"
+                      >
+                        <Camera className="w-6 h-6 text-[#000000] shrink-0" />
+                        <span className="text-base sm:text-lg font-black leading-none text-[#000000]">
+                          拍照
+                        </span>
+                        <span className="text-[11px] font-extrabold leading-none text-[#000000]">
+                          {pendingPhotoDraft ? '再拍一張' : '點擊快門'}
+                        </span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={attachingReturn}
+                      onClick={() => void handleFullscreenConfirmSave()}
+                      aria-label={
+                        captureKind === 'video' && !photoOnly
+                          ? 'V 確認影片並自動回傳該系統存檔'
+                          : 'V 確認照片並自動回傳該系統存檔'
+                      }
+                      className={`rounded-2xl py-3 px-1 bg-[#86efac] hover:bg-[#4ade80] active:scale-95 border-2 border-[#059669] text-[#000000] flex flex-col items-center justify-center gap-1 cursor-pointer shadow-sm transition-transform disabled:opacity-50 ${
+                        pendingPhotoDraft || isRecording ? 'ring-4 ring-[#059669]/50' : ''
+                      }`}
+                    >
+                      <Check className="w-6 h-6 stroke-[3] text-[#000000] shrink-0" />
+                      <span className="text-lg sm:text-xl font-black leading-none text-[#000000]">
+                        V
+                      </span>
+                      <span className="text-[11px] font-extrabold leading-none text-[#000000]">
+                        {attachingReturn
+                          ? '回傳中...'
+                          : isRecording
+                            ? '停並存檔'
+                            : '回傳存檔'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={attachingReturn}
+                      onClick={handleFullscreenCancelOrClose}
+                      aria-label={
+                        isRecording
+                          ? 'X 取消錄影'
+                          : pendingPhotoDraft
+                            ? captureKind === 'video'
+                              ? 'X 取消重錄'
+                              : 'X 取消重拍'
+                            : 'X 關閉返回系統'
+                      }
+                      className="rounded-2xl py-3 px-1 bg-[#fecdd3] hover:bg-[#fda4af] active:scale-95 border-2 border-[#e11d48] text-[#000000] flex flex-col items-center justify-center gap-1 cursor-pointer shadow-sm transition-transform disabled:opacity-50"
+                    >
+                      <X className="w-6 h-6 stroke-[3] text-[#000000] shrink-0" />
+                      <span className="text-lg sm:text-xl font-black leading-none text-[#000000]">
+                        X
+                      </span>
+                      <span className="text-[11px] font-extrabold leading-none text-[#000000]">
+                        {isRecording
+                          ? '取消錄影'
+                          : pendingPhotoDraft
+                            ? captureKind === 'video'
+                              ? '取消重錄'
+                              : '取消重拍'
+                            : '關閉返回'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={attachingReturn || isRecording}
+                      onClick={() => void handleSwitchFacingMode()}
+                      aria-label="自拍切換前後鏡頭"
+                      className="rounded-2xl py-3 px-1 bg-[#bae6fd] hover:bg-[#7dd3fc] active:scale-95 border-2 border-[#0284c7] text-[#000000] flex flex-col items-center justify-center gap-1 cursor-pointer shadow-sm transition-transform disabled:opacity-45"
+                    >
+                      <SwitchCamera className="w-6 h-6 text-[#000000] shrink-0" />
+                      <span className="text-base sm:text-lg font-black leading-none text-[#000000]">
+                        自拍
+                      </span>
+                      <span className="text-[11px] font-extrabold leading-none text-[#000000]">
+                        {facingMode === 'user' ? '目前前鏡' : '切換前鏡'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Subtle Top-Left Optical Readout (Hidden in Full-Screen Photo Mode and Elder Pure Mode except active REC) */}
+              {!isFullscreenPhotoActive && !elderPureMode ? (
                 <div className="pointer-events-none absolute top-3 left-4 right-4 flex items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-[#E5E7EB]/90">
                   <div className="bg-[#0B0C0E]/75 px-2 py-1 rounded flex items-center gap-2 min-w-0 truncate">
                     <span className="text-[#E5A93B] font-sans font-semibold">{activeAspectSpec.label}</span>
@@ -1928,6 +2489,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
                   </div>
                 </div>
               ) : (
+                !isFullscreenPhotoActive &&
                 isRecording && (
                   <div className="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 bg-[#E11D48] text-white px-4 py-1.5 rounded-full font-mono text-base font-bold flex items-center gap-2 z-20">
                     <span>錄影中</span>
@@ -1936,8 +2498,8 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
                 )
               )}
 
-              {/* Locked Form Outline Auto-Publish Live Ribbon (Hidden in Elder Pure Mode to keep screen 100% spotless) */}
-              {!elderPureMode && autoPublishConfig.enabled && (
+              {/* Locked Form Outline Auto-Publish Live Ribbon (Hidden in Full-Screen Photo Mode & Elder Pure Mode) */}
+              {!isFullscreenPhotoActive && !elderPureMode && autoPublishConfig.enabled && (
                 <div className="absolute bottom-3 left-3 right-3 flex flex-wrap items-center justify-between gap-2 bg-[#0B0C0E]/88 border border-emerald-500/70 text-white px-3 py-1.5 rounded-lg text-xs z-20">
                   <div className="flex items-center gap-2 min-w-0">
                     <Lock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -1992,7 +2554,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
               )}
 
               {/* Graceful Camera Fallback Notice */}
-              {!elderPureMode && cameraNotice && (
+              {!isFullscreenPhotoActive && !elderPureMode && cameraNotice && (
                 <div className="absolute bottom-3 left-1/2 -translate-x-1/2 max-w-[92%] bg-[#15181F]/95 border border-[#262B36] px-3 py-1.5 rounded-lg text-xs text-[#E5E7EB] flex items-center gap-2 z-20">
                   <span className="truncate">{cameraNotice}</span>
                   <button
@@ -2006,8 +2568,8 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
               )}
             </div>
 
-            {/* ================= BOTTOM SHOOTING CONTROL DECK ================= */}
-            {elderPureMode ? (
+            {/* ================= BOTTOM SHOOTING CONTROL DECK (Hidden in Full-Screen Photo Mode) ================= */}
+            {!isFullscreenPhotoActive && (elderPureMode ? (
               /* Elder Triple-Tap Ultra-Clean Mode: ONLY Giant 拍照 & 攝影 buttons, zero menus/chrome */
               <div className="shrink-0 bg-black px-4 pt-3 pb-4 flex flex-col items-center justify-center gap-2">
                 <div className="w-full max-w-md flex items-center justify-center gap-4">
@@ -2375,7 +2937,7 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
                 </div>
               )}
             </div>
-            )}
+            ))}
           </div>
         )}
 
@@ -2642,7 +3204,11 @@ export const LightBoxCameraStudioView: React.FC<LightBoxCameraStudioViewProps> =
         {toastMsg && (
           <div
             role="status"
-            className="pointer-events-none absolute top-16 left-1/2 -translate-x-1/2 z-[60] max-w-[90%] bg-[#15181F] border border-[#E5A93B] text-white px-3.5 py-2 rounded-lg text-xs font-semibold truncate"
+            className={
+              isFullscreenPhotoActive
+                ? 'pointer-events-none absolute top-5 left-1/2 -translate-x-1/2 z-[60] max-w-[92vw] bg-[#ffffff] border-2 border-[#0f172a] text-[#000000] px-4 py-2 rounded-2xl text-xs sm:text-sm font-black shadow-2xl truncate'
+                : 'pointer-events-none absolute top-16 left-1/2 -translate-x-1/2 z-[60] max-w-[90%] bg-[#15181F] border border-[#E5A93B] text-white px-3.5 py-2 rounded-lg text-xs font-semibold truncate'
+            }
           >
             {toastMsg}
           </div>

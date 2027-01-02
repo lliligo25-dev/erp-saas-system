@@ -33,6 +33,7 @@ import {
 import { LightBoxCameraStudioView } from './LightBoxCameraStudioView';
 import { SystemLightBoxShowcaseStrip } from './lightbox/SystemLightBoxShowcaseStrip';
 import { InlineLightBoxVideoModal } from './lightbox/InlineLightBoxVideoModal';
+import { MediaQuickMenuButton } from './shared/MediaQuickMenuButton';
 import {
   NATIVE_PUBLISHED_EVENT,
   compressLightBoxPhotoToDataUrl,
@@ -4809,35 +4810,12 @@ export const MemberFiveStarWorkspace: React.FC<MemberFiveStarWorkspaceProps> = (
                           data-no-triple-tap="true"
                           className="flex flex-wrap items-center gap-1.5 shrink-0 font-sans"
                         >
-                          <button
-                            type="button"
-                            onClick={() => openPanelLightBox('live')}
-                            aria-label={`${panelTitle} 直播/視訊`}
-                            className="h-9 px-3 rounded-xl bg-[#e9d5ff] hover:bg-[#d8b4fe] border-2 border-[#7e22ce] text-[#000000] text-xs sm:text-sm font-black inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs transition-colors"
-                          >
-                            <Radio className="w-4 h-4 text-[#000000] shrink-0" />
-                            <span>直播/視訊</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => openPanelLightBox('photo')}
-                            aria-label={`${panelTitle} 拍照`}
-                            className="h-9 px-3 rounded-xl bg-[#fde68a] hover:bg-[#fcd34d] border-2 border-[#b45309] text-[#000000] text-xs sm:text-sm font-black inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs transition-colors"
-                          >
-                            <Camera className="w-4 h-4 text-[#000000] shrink-0" />
-                            <span>拍照</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => openPanelLightBox('video')}
-                            aria-label={`${panelTitle} 攝影`}
-                            className="h-9 px-3 rounded-xl bg-[#fecdd3] hover:bg-[#fda4af] border-2 border-[#e11d48] text-[#000000] text-xs sm:text-sm font-black inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer shadow-xs transition-colors"
-                          >
-                            <Video className="w-4 h-4 text-[#000000] shrink-0" />
-                            <span>攝影</span>
-                          </button>
+                          <MediaQuickMenuButton
+                            contextLabel={panelTitle}
+                            onOpenLive={() => openPanelLightBox('live')}
+                            onOpenPhoto={() => openPanelLightBox('photo')}
+                            onOpenVideo={() => openPanelLightBox('video')}
+                          />
 
                           <button
                             type="button"

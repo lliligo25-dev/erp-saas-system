@@ -1138,6 +1138,8 @@ export default function App() {
         }
       >
         <LightBoxCameraStudioView
+          returnTargetLabel={session ? 'ERP 系統' : '系統首頁'}
+          autoReturnOnAttach
           initialContext={{
             tenantId: 'TENANT-HQ-01',
             scenario:

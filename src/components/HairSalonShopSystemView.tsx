@@ -60,6 +60,7 @@ import { HairSalonPosCheckoutTab } from './HairSalonPosCheckoutTab';
 import { HairSalonPosInventoryClientTab } from './HairSalonPosInventoryClientTab';
 import { LightBoxCameraStudioView } from './LightBoxCameraStudioView';
 import { SystemLightBoxShowcaseStrip } from './lightbox/SystemLightBoxShowcaseStrip';
+import { MediaQuickMenuButton } from './shared/MediaQuickMenuButton';
 import {
   NATIVE_PUBLISHED_EVENT,
   compressLightBoxPhotoToDataUrl,
@@ -619,9 +620,9 @@ export const HairSalonShopSystemView: React.FC<HairSalonShopSystemViewProps> = (
 
           {/* Right: LightBox Studio, QR Standee & Exit */}
           <div className="flex shrink-0 items-center gap-1.5 font-sans">
-            <button
-              type="button"
-              onClick={() =>
+            <MediaQuickMenuButton
+              contextLabel={`${shopName} POS`}
+              onOpenLive={() =>
                 setLightBoxModal({
                   mode: 'main',
                   returnLabel: `${shopName} POS 主頁`,
@@ -629,16 +630,7 @@ export const HairSalonShopSystemView: React.FC<HairSalonShopSystemViewProps> = (
                   initialTab: 'live',
                 })
               }
-              title="開啟光匣即時直播與雙向視訊間"
-              className="flex h-9 items-center gap-1.5 rounded-xl bg-[#e9d5ff] hover:bg-[#d8b4fe] border-2 border-[#7e22ce] px-2.5 sm:px-3 text-xs sm:text-sm font-black text-[#000000] transition cursor-pointer whitespace-nowrap"
-            >
-              <Radio className="h-4 w-4 text-[#000000]" />
-              <span>直播/視訊</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
+              onOpenPhoto={() =>
                 setLightBoxModal({
                   mode: 'main',
                   returnLabel: `${shopName} POS 主頁`,
@@ -646,16 +638,7 @@ export const HairSalonShopSystemView: React.FC<HairSalonShopSystemViewProps> = (
                   initialTab: 'studio',
                 })
               }
-              title="開啟光匣拍照，完成後自動回傳至美髮沙龍 POS 主頁"
-              className="flex h-9 items-center gap-1.5 rounded-xl bg-[#fde68a] hover:bg-[#fcd34d] border-2 border-[#b45309] px-2.5 sm:px-3 text-xs sm:text-sm font-black text-[#000000] transition cursor-pointer whitespace-nowrap"
-            >
-              <Camera className="h-4 w-4 text-[#000000]" />
-              <span>拍照</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() =>
+              onOpenVideo={() =>
                 setLightBoxModal({
                   mode: 'main',
                   returnLabel: `${shopName} POS 主頁`,
@@ -663,12 +646,7 @@ export const HairSalonShopSystemView: React.FC<HairSalonShopSystemViewProps> = (
                   initialTab: 'studio',
                 })
               }
-              title="開啟光匣攝影錄影，完成後自動回傳至美髮沙龍 POS 主頁"
-              className="flex h-9 items-center gap-1.5 rounded-xl bg-[#fecdd3] hover:bg-[#fda4af] border-2 border-[#e11d48] px-2.5 sm:px-3 text-xs sm:text-sm font-black text-[#000000] transition cursor-pointer whitespace-nowrap"
-            >
-              <Video className="h-4 w-4 text-[#000000]" />
-              <span>攝影</span>
-            </button>
+            />
 
             <button
               type="button"
